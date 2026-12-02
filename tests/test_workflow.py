@@ -528,24 +528,28 @@ class PilotWorkflow(unittest.TestCase):
                 row = db.execute("SELECT id,pw,status,revision FROM users").fetchone()
                 self.assertEqual(tuple(row), ("legacy", digest, "active", 1))
 
-    def test_course_uploads_share_a_one_gib_limit(self):
+    def test_course_uploads_share_the_configured_limit(self):
         from unittest.mock import patch
 
         self.login("trainer")
         path = "/api/upload"
-        limit = 1024 ** 3
+        limit = server.COURSE_UPLOAD_MAX_BYTES
+        _, _, page = self.req("/", "trainer")
+        self.assertIn(f'"courseUploadMaxBytes":{limit}'.encode(), page)
         before = set((server.CONFIG/"media").iterdir())
         with patch.object(server, "MEDIA_WORKER", True):
             for ext in ("mp4", "webm", "pptx", "pdf"):
                 with self.subTest(extension=ext):
-                    headers = {"HTTP_X_FILE_NAME": f"lesson.{ext}", "CONTENT_LENGTH": str(limit)}
-                    status, _, body = self.req(path, "trainer", "POST", raw=b"", headers=headers)
-                    self.assertEqual(status, 400)
-                    self.assertIn("上传中断", json.loads(body)["error"])
+                    headers = {"HTTP_X_FILE_NAME": f"lesson.{ext}"}
+                    for size in (min(1024 ** 3 + 1, limit), limit):
+                        headers["CONTENT_LENGTH"] = str(size)
+                        status, _, body = self.req(path, "trainer", "POST", raw=b"", headers=headers)
+                        self.assertEqual(status, 400)
+                        self.assertIn("上传中断", json.loads(body)["error"])
                     headers["CONTENT_LENGTH"] = str(limit + 1)
                     status, _, body = self.req(path, "trainer", "POST", raw=b"", headers=headers)
                     self.assertEqual(status, 413)
-                    self.assertIn("1 GB", json.loads(body)["error"])
+                    self.assertIn(f"{limit // 1024 ** 3} GiB", json.loads(body)["error"])
             for ext, maximum in (("png", 5 * 1024 ** 2), ("vtt", 1024 ** 2)):
                 headers = {"HTTP_X_FILE_NAME": f"asset.{ext}", "CONTENT_LENGTH": str(maximum + 1)}
                 self.assertEqual(self.req(path, "trainer", "POST", raw=b"", headers=headers)[0], 413)
@@ -658,7 +662,7 @@ class PilotWorkflow(unittest.TestCase):
         self.assertEqual(self.req(f"/api/slide-image/{asset}/1/0", "student")[0], 404)
 
         before = set((server.CONFIG/"media").iterdir())
-        oversized = {**headers, "CONTENT_LENGTH": str(1024*1024*1024+1)}
+        oversized = {**headers, "CONTENT_LENGTH": str(server.COURSE_UPLOAD_MAX_BYTES + 1)}
         self.assertEqual(self.req("/api/upload", "trainer", "POST", raw=b"", headers=oversized)[0], 413)
         incomplete = {**headers, "CONTENT_LENGTH": "5000"}
         self.assertEqual(self.req("/api/upload", "trainer", "POST", raw=b"short", headers=incomplete)[0], 400)

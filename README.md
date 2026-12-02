@@ -20,6 +20,8 @@ curl -fsS http://127.0.0.1:8765/healthz
 
 默认数据目录为部署账号下的 `~/.local/share/zhixu-academy/data`，包含 SQLite 数据库、上传文件和预览产物。部署、备份恢复和升级迁移见 [试点说明](试点说明.md)。
 
+容器版单个视频或课件默认最大 5 GiB。部署时可通过 `ACADEMY_COURSE_UPLOAD_MAX_GIB` 调整，详见[大文件上传](试点说明.md#大文件上传)。
+
 ## 目录
 
 | 路径 | 用途 |

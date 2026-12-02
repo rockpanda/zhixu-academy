@@ -32,7 +32,12 @@ ROOT=Path(__file__).resolve().parents[1]
 PUBLIC=ROOT/"dist"
 CONFIG=ROOT/"runtime"
 MIME_PPT=media.PPTX
-COURSE_UPLOAD_MAX_BYTES = 1024 ** 3
+try:
+    COURSE_UPLOAD_MAX_BYTES = int(os.environ.get("ACADEMY_COURSE_UPLOAD_MAX_GIB", "5")) * 1024 ** 3
+    if COURSE_UPLOAD_MAX_BYTES <= 0:
+        raise ValueError
+except ValueError as error:
+    raise ValueError("ACADEMY_COURSE_UPLOAD_MAX_GIB 必须是正整数。") from error
 MIMES={".pptx":MIME_PPT,".pdf":media.PDF,".webm":"video/webm",".mp4":"video/mp4",".vtt":"text/vtt"}
 MEDIA_WORKER=os.environ.get("ACADEMY_MEDIA_WORKER")=="1"
 PUBLIC_ORIGIN=os.environ.get("ACADEMY_PUBLIC_ORIGIN","").rstrip("/")
@@ -191,7 +196,7 @@ def upload_asset(db, env, user):
     elif mime == "text/vtt":
         limit, label = 1024 ** 2, "1 MB"
     else:
-        limit, label = COURSE_UPLOAD_MAX_BYTES, "1 GB"
+        limit, label = COURSE_UPLOAD_MAX_BYTES, f"{COURSE_UPLOAD_MAX_BYTES // 1024 ** 3} GiB"
     size = content_length(env, limit, f"此文件超过上传上限 {label}。")
     require(size > 0, "文件为空。")
 
@@ -462,7 +467,8 @@ def routes(db,env):
         db.execute("DELETE FROM sessions WHERE token=?",(hashlib.sha256(cookie_token(env).encode()).hexdigest(),));return redirect("/login",[("Set-Cookie","academy_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict")])
     if path in ("/","/index.html") and method!="POST":
         cfg=dumps(dict(site_snapshot(db,u), supportsCovers=True, supportsRepublish=True, supportsLargePptx=True,
-                       supportsOperations=True, supportsConversion=MEDIA_WORKER)).replace("<","\\u003c")
+                       supportsOperations=True, supportsConversion=MEDIA_WORKER,
+                       courseUploadMaxBytes=COURSE_UPLOAD_MAX_BYTES)).replace("<","\\u003c")
         content=(PUBLIC/"index.html").read_text().replace('<script src="art.js">','<script>window.academyServer='+cfg+';</script><script src="art.js">')
         return reply(200,content,"text/html; charset=utf-8")
     if path=="/api/state" and method=="GET":return json_reply(site_snapshot(db,u))

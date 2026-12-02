@@ -2,22 +2,25 @@
  async function requestJson(url,options={}){const r=await fetch(url,{credentials:'same-origin',cache:'no-store',...options});let value;try{value=await r.json()}catch{throw Error('未收到服务响应，请检查网络后重试。')}
   if(r.status===401){location.assign('/login');throw Error('登录已过期。')}if(!r.ok)throw Error(value.error||'保存失败，请重试。');return value}
  const post=(op,body)=>requestJson('/api/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),keepalive:op==='progress'&&JSON.stringify(body).length<16000});
- function uploadToService(file,duration){return requestJson('/api/upload',{method:'POST',headers:{'X-File-Name':encodeURIComponent(file.name),...(duration?{'X-Video-Duration':String(duration)}:{})},body:file})}
- function uploadPptx(file, updateStatus) {
+ function uploadToService(file, {duration, updateStatus} = {}) {
   return new Promise((resolve, reject) => {
    const request = new XMLHttpRequest();
    request.open('POST', '/api/upload');
    request.responseType = 'json';
    request.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
-   request.upload.onprogress = event => {
-    if (event.lengthComputable) updateStatus(`正在上传 PPTX ${Math.floor(100 * event.loaded / event.total)}%`);
-   };
-   request.upload.onload = () => updateStatus('上传完成，正在准备课件…');
+   if (duration) request.setRequestHeader('X-Video-Duration', String(duration));
+   if (updateStatus) {
+    updateStatus('正在上传课件…');
+    request.upload.onprogress = event => {
+     if (event.lengthComputable) updateStatus(`正在上传课件 ${Math.floor(100 * event.loaded / event.total)}%`);
+    };
+    request.upload.onload = () => updateStatus('上传完成，正在检测文件…');
+   }
    request.onload = () => {
     if (request.status === 401) location.assign('/login');
     const result = request.response;
-    if (request.status === 201 && result?.id && Array.isArray(result.slides)) resolve(result);
-    else reject(Error(result?.error || '未能准备课件，请重试。'));
+    if (request.status === 201 && result?.id) resolve(result);
+    else reject(Error(result?.error || '未能完成上传，请重试。'));
    };
    request.onerror = request.onabort = () => reject(Error('上传连接中断，请重试。'));
    request.send(file);

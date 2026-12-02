@@ -1,6 +1,8 @@
 
  let editDraft=null,editorKey='',editorRoute='',editorStep=0,uploading=false;
  const editorSteps=['基本信息','章节与资源','学习规则','预览发布'];
+ const courseUploadMaxBytes=connected?.courseUploadMaxBytes??1024**3;
+ const courseUploadLimit=`${courseUploadMaxBytes/1024**3} GiB`;
  const scopedTasks=()=>S.tasks.filter(t=>S.managedTasks?S.managedTasks.includes(t.id):S.role!=='部门管理员'||(t.source===myDept&&t.people.every(id=>people.find(p=>p[0]===id)?.[2]===myDept)));
  function table(head,body){return `<div class="tablewrap"><table><thead><tr>${head.map(v=>`<th>${esc(v)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`}
  function newDraft(){return {id:uid(),art:'cloud',title:'',category:subjects.includes('技术研发')?'技术研发':subjects[0],author:displayName,owner:'me',dept:myDept,intro:'',chapters:[],tags:[],visible:'全公司',threshold:S.siteSettings?.threshold||90,dwell:S.siteSettings?.dwell||2,download:false,status:'草稿',date:day(),version:0}}
@@ -243,7 +245,7 @@
    </div>`;
   });
   return `<div class="chapter-toolbar">
-   <p class="footnote">支持 MP4、WebM、PPTX${connected?.supportsConversion?' 和 PDF':''}，单个课件最大 1 GB。</p>
+   <p class="footnote">支持 MP4、WebM、PPTX${connected?.supportsConversion?' 和 PDF':''}，单个课件最大 ${courseUploadLimit}。</p>
    <div class="actions">
     ${btn('上传课件', 'choose-resource', 'plus', true)}
     <input type="file" id="media-upload" hidden accept=".mp4,.webm,.pptx${connected?.supportsConversion?',.pdf':''}">
@@ -468,14 +470,16 @@
    const ext=file.name.split('.').pop().toLowerCase();
    const isSlide=ext==='pptx'||(ext==='pdf'&&connected?.supportsConversion);
    if(!isSlide&&!['mp4','webm'].includes(ext))throw Error('请选择支持的课件格式。');
-   if(file.size>1024**3)throw Error('单个课件上传上限为 1 GB。');
+   if(file.size>courseUploadMaxBytes)throw Error(`单个课件上传上限为 ${courseUploadLimit}。`);
    const chapter={id:uid(),title:file.name.replace(/\.[^.]+$/,'').slice(0,100),filename:file.name};
+   const updateStatus=message=>{result.textContent=message;};
    let storage, quickPreview;
    if(isSlide){
     chapter.kind='slides';
     if(connected){
      if(!connected.supportsLargePptx)throw Error('请重启知序学堂服务并刷新页面后上传 PPTX。');
-     const preview=await uploadPptx(file,message=>{result.textContent=message;});
+     const preview=await uploadToService(file,{updateStatus});
+     if(!Array.isArray(preview.slides))throw Error('未能准备课件，请重试。');
      chapter.asset=preview.id;
      chapter.slides=preview.slides;
      chapter.pptImages=preview.pptImages;
@@ -489,8 +493,7 @@
    if(editDraft!==draft)return;
    if(!chapter.asset){
     if(connected){
-     result.textContent='正在上传并检测视频…';
-     const uploaded=await uploadToService(file,chapter.duration);
+     const uploaded=await uploadToService(file,{duration:chapter.duration,updateStatus});
      chapter.asset=uploaded.id;
      chapter.duration=uploaded.duration??chapter.duration;
      storage=uploaded.status;

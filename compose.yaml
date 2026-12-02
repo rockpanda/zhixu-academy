@@ -18,12 +18,12 @@ x-runtime: &runtime
         create_host_path: false
 
 x-image-labels: &image-labels
-  org.opencontainers.image.version: "${ACADEMY_VERSION:-v0.3.23}"
+  org.opencontainers.image.version: "${ACADEMY_VERSION:-v0.3.24}"
 
 services:
   academy:
     <<: *runtime
-    image: "zhixu-academy-academy:${ACADEMY_VERSION:-v0.3.23}"
+    image: "zhixu-academy-academy:${ACADEMY_VERSION:-v0.3.24}"
     build:
       context: .
       target: academy
@@ -34,6 +34,7 @@ services:
       ACADEMY_DEMO: "${ACADEMY_DEMO:-0}"
       ACADEMY_MEDIA_WORKER: "1"
       ACADEMY_PUBLIC_ORIGIN: "${ACADEMY_PUBLIC_ORIGIN:-}"
+      ACADEMY_COURSE_UPLOAD_MAX_GIB: "${ACADEMY_COURSE_UPLOAD_MAX_GIB:-5}"
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8765/healthz', timeout=3).read()"]
       interval: 20s
@@ -42,7 +43,7 @@ services:
       start_period: 30s
   media-worker:
     <<: *runtime
-    image: "zhixu-academy-media-worker:${ACADEMY_VERSION:-v0.3.23}"
+    image: "zhixu-academy-media-worker:${ACADEMY_VERSION:-v0.3.24}"
     build:
       context: .
       target: media-worker
