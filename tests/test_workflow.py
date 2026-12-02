@@ -1,0 +1,1028 @@
+"""Integration tests use independent authenticated WSGI sessions and a temporary database."""
+import copy
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+import urllib.parse
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
+from wsgiref.util import setup_testing_defaults
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"service"))
+import server
+from model import initialize,today
+
+class PilotWorkflow(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp=tempfile.TemporaryDirectory()
+        server.CONFIG=Path(cls.tmp.name)
+        (server.CONFIG/"media").mkdir()
+        cls.creds={key:pw for key,_,_,pw in initialize(server.CONFIG/"academy.sqlite3")}
+
+    @classmethod
+    def tearDownClass(cls):cls.tmp.cleanup()
+
+    def setUp(self):self.cookies={}
+
+    def req(self,path,person=None,method="GET",data=None,raw=None,mime=None,headers=None,source=None):
+        env={};setup_testing_defaults(env)
+        body=raw if raw is not None else (json.dumps(data).encode() if data is not None else b"")
+        pp,_,q=path.partition("?")
+        env.update(PATH_INFO=pp,QUERY_STRING=q,REQUEST_METHOD=method,CONTENT_LENGTH=str(os.fstat(source.fileno()).st_size if source is not None else len(body)),CONTENT_TYPE=mime or "application/json",HTTP_HOST="test.local")
+        env["wsgi.input"]=source if source is not None else io.BytesIO(body)
+        if person and person in self.cookies:env["HTTP_COOKIE"]=self.cookies[person]
+        env.update(headers or {})
+        result=[]
+        def start(s,h):result.extend([int(s.split()[0]),dict(h)])
+        b=b"".join(server.app(env,start))
+        return result[0],result[1],b
+
+    def login(self,p):
+        s,h,_=self.req("/login",method="POST",raw=urllib.parse.urlencode(dict(username=p,password=self.creds[p])).encode(),mime="application/x-www-form-urlencoded")
+        self.assertEqual(s,303);self.cookies[p]=h["Set-Cookie"].split(";")[0]
+
+    def state(self,p):
+        s,_,b=self.req("/api/state",p);self.assertEqual(s,200);return json.loads(b)["state"]
+
+    def post(self,p,name,data,code=200):
+        s,_,b=self.req("/api/"+name,p,"POST",data);self.assertEqual(s,code,b);return json.loads(b)
+
+    def test_course_trash_purge_and_automatic_retention(self):
+        import datetime as dt
+        from contextlib import closing
+        from unittest.mock import patch
+
+        from course_admin import purge_expired_courses
+        from model import database
+
+        for user in ("admin", "trainer", "student"):
+            self.login(user)
+        manual, expired, recent = "manual-trash", "expired-trash", "recent-trash"
+        for key in (manual, expired, recent):
+            course = dict(id=key, title=key, intro="回收站清理测试", author="讲师",
+                          dept="研发中心", category="通用能力", visible="全公司",
+                          chapters=[dict(id="lesson", kind="slides", title="课件", slides=[["开始"]])])
+            self.post("admin", "course", dict(course=course, publish=True))
+
+        def operate(user, operation, item, code=200, **options):
+            payload = dict(operation=operation, items=[dict(id=item["id"], revision=item["revision"])], **options)
+            return self.post(user, "course-organize", payload, code)
+
+        active = {row["id"]: row for row in self.state("admin")["courses"]}
+        operate("admin", "purge", active[manual], 409, confirm=True)
+        self.post("student", "note", dict(course=manual, chapter="lesson", value="测试笔记"))
+        self.post("student", "fav", dict(course=manual, value=True))
+        self.post("student", "progress", dict(course=manual, chapter="lesson", version=active[manual]["version"],
+                                            record=dict(page=0, times=[3], seconds=3)))
+        self.post("admin", "task", dict(id="purge-course-task", course=manual, people=["student"], due=today(), late=True))
+        for key in (manual, expired, recent):
+            operate("admin", "delete", active[key])
+        trash = {row["id"]: row for row in self.state("admin")["deletedCourses"]}
+        operate("trainer", "purge", trash[manual], 403, confirm=True)
+        operate("admin", "purge", trash[manual], 400)
+        operate("admin", "purge", trash[manual], confirm=True)
+        operate("admin", "restore", trash[manual], 404)
+
+        now = dt.datetime.now(dt.timezone.utc)
+        with closing(database(server.CONFIG/"academy.sqlite3")) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM records WHERE course=?", (manual,)).fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM personal WHERE key IN (?,?)", (manual, manual+":lesson")).fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM lesson_notes WHERE course=?", (manual,)).fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM tasks WHERE id='purge-course-task'").fetchone())
+            with db:
+                db.execute("UPDATE courses SET deleted_at=? WHERE id=?", ((now-dt.timedelta(days=8)).isoformat(), expired))
+            self.assertEqual(purge_expired_courses(db, now), 0)
+            with patch.object(server, "MEDIA_WORKER", True):
+                settings = self.state("admin")["siteSettings"]
+                self.post("trainer", "course-trash-settings", dict(days=7, revision=settings["revision"]), 403)
+                self.post("admin", "course-trash-settings", dict(days=8, revision=settings["revision"]), 400)
+                self.post("admin", "course-trash-settings", dict(days=7, revision=settings["revision"]))
+                self.assertGreaterEqual(purge_expired_courses(db, now), 1)
+                self.assertIsNone(db.execute("SELECT 1 FROM courses WHERE id=?", (expired,)).fetchone())
+                self.assertIsNotNone(db.execute("SELECT 1 FROM courses WHERE id=?", (recent,)).fetchone())
+                self.assertEqual(purge_expired_courses(db, now), 0)
+                self.post("admin", "course-trash-settings", dict(days=0, revision=settings["revision"]+1))
+
+    def test_course_management_accepts_one_course_and_preserves_records(self):
+        for person in ("admin", "student", "manager"):
+            self.login(person)
+
+        def from_state(person, collection, course_id):
+            return next((c for c in self.state(person).get(collection, []) if c["id"] == course_id), None)
+
+        def operate(operation, courses, code=200, actor="admin"):
+            entries = [dict(id=c["id"], revision=c["revision"]) for c in courses]
+            return self.post(actor, "course-organize", dict(operation=operation, items=entries), code)
+
+        template = dict(intro="管理操作测试", author="讲师", category="通用能力",
+                        dept="研发中心", visible="全公司", dwell=2,
+                        chapters=[dict(id="p", kind="slides", title="课件", slides=[["开始"]])])
+        first, second = "organize-alpha", "organize-beta"
+        for course_id in (first, second):
+            self.post("admin", "course", dict(course=dict(template, id=course_id, title=course_id), publish=True))
+        a, b = [from_state("admin", "courses", course_id) for course_id in (first, second)]
+        record = dict(course=first, chapter="p", version=a["version"], record=dict(page=0, times=[3], seconds=3))
+        self.assertTrue(self.post("student", "progress", record)["record"]["done"])
+        self.post("student", "note", dict(course=first, chapter="p", value="课件笔记"))
+        self.post("admin", "task", dict(id="organize-task", course=first, people=["student"], due=today(), late=True))
+        self.post("admin", "unpublish", dict(id=second, revision=b["revision"]))
+        b = from_state("admin", "courses", second)
+
+        operate("pin", [a], 403, "student")
+        operate("delete", [a], 403, "manager")
+        operate("delete", [a, b], 400)
+        self.assertIsNone(from_state("admin", "deletedCourses", first))
+        self.assertIsNone(from_state("admin", "deletedCourses", second))
+        operate("pin", [a])
+        pinned = from_state("admin", "courses", first)
+        self.assertTrue(pinned["managementPinned"])
+        self.assertFalse(pinned["featured"])
+        self.assertEqual(pinned["version"], a["version"])
+        self.assertNotIn("managementPinned", from_state("student", "courses", first))
+        self.assertTrue(from_state("student", "courses", first)["recommendationPinned"])
+        operate("delete", [a], 409)
+        self.assertIsNotNone(from_state("student", "courses", first))
+        self.assertIsNone(from_state("admin", "deletedCourses", first))
+
+        operate("delete", [pinned])
+        operate("delete", [b])
+        trashed = [from_state("admin", "deletedCourses", course_id) for course_id in (first, second)]
+        self.assertEqual([c["status"] for c in trashed], ["已发布", "已下架"])
+        self.assertNotIn("deletedCourses", self.state("student"))
+        self.assertIsNone(from_state("manager", "deletedCourses", first))
+        hidden = self.state("student")
+        self.assertNotIn(first, {c["id"] for c in hidden["courses"]})
+        self.assertNotIn("organize-task", {t["id"] for t in hidden["tasks"]})
+        self.assertNotIn("me:organize-alpha:p", hidden["records"])
+        self.post("student", "progress", record, 404)
+        self.post("admin", "course", dict(course=pinned, publish=True), 409)
+
+        for item in trashed:
+            operate("restore", [item])
+        restored = from_state("admin", "courses", first)
+        self.assertTrue(restored["managementPinned"])
+        self.assertEqual(restored["version"], a["version"])
+        self.assertEqual(from_state("admin", "courses", second)["status"], "已下架")
+        self.assertIsNone(from_state("admin", "deletedCourses", first))
+        visible = self.state("student")
+        self.assertTrue(visible["records"]["me:organize-alpha:p"]["done"])
+        self.assertEqual([note["value"] for note in visible["notes"]["organize-alpha:p"]], ["课件笔记"])
+        self.assertIn("organize-task", {t["id"] for t in visible["tasks"]})
+        operate("unpin", [restored])
+        self.assertFalse(from_state("admin", "courses", first)["managementPinned"])
+        self.assertFalse(from_state("student", "courses", first)["recommendationPinned"])
+
+    def test_featured_updates_preserve_revision_and_visibility(self):
+        for key in ("admin","student","engineer","manager"):
+            self.login(key)
+        data = dict(id="featured-internal",title="首页精选验证",intro="仅本部门可见",author="讲师",
+                    category="通用能力", dept="研发中心", visible="研发中心",
+                    chapters=[dict(id="p",kind="slides",title="课件",slides=[["开始"]])])
+        self.post("admin","course",dict(course=data,publish=True))
+        course=next(c for c in self.state("admin")["courses"] if c["id"]==data["id"])
+        update=dict(id=course["id"],revision=course["revision"],featured=True)
+        self.post("student","feature-course",update,403)
+        self.post("manager","feature-course",update,403)
+        self.post("admin","feature-course",dict(update,featured="true"),400)
+        self.post("admin","feature-course",update)
+        self.post("admin","feature-course",update,409)
+        visible_course=next(c for c in self.state("engineer")["courses"] if c["id"]==course["id"])
+        self.assertTrue(visible_course["featured"])
+        self.assertEqual(visible_course["version"],course["version"])
+        self.assertNotIn(course["id"],[c["id"] for c in self.state("student")["courses"]])
+        self.post("admin","feature-course",dict(update,revision=visible_course["revision"],featured=False))
+        self.assertEqual(initialize(server.CONFIG/"academy.sqlite3"),[])
+        visible_course=next(c for c in self.state("engineer")["courses"] if c["id"]==course["id"])
+        self.assertFalse(visible_course["featured"])
+
+    def test_password_shortcut_changes_only_credentials(self):
+        for key in ("admin", "student"):
+            self.login(key)
+        account = next(r for r in self.state("admin")["accounts"] if r["id"]=="student")
+        password = "Reset!ab"
+        update = dict(id="student", revision=account["revision"], password=password)
+        self.post("student","account-password",update,403)
+        for weak in ("", "Short!a", "lowercase!", "UPPERCASE!", "LettersOnly", "Letters  "):
+            with self.subTest(weak=weak):
+                self.post("admin","account-password",dict(update,password=weak),400)
+        self.post("admin","account-password",dict(update,name="不应修改",dept="研发中心",role="超级管理员"))
+        self.post("admin","account-password",update,409)
+        self.assertEqual(self.req("/api/state","student")[0],401)
+        current = next(r for r in self.state("admin")["accounts"] if r["id"]=="student")
+        self.assertEqual(current,dict(account,revision=account["revision"]+1))
+        previous = self.creds["student"]
+        try:
+            data = urllib.parse.urlencode(dict(username="student",password=previous)).encode()
+            self.assertEqual(self.req("/login",method="POST",raw=data)[0],401)
+            self.creds["student"]=password
+            self.login("student")
+        finally:
+            self.creds["student"]=previous
+            self.post("admin","account-password",dict(update,revision=current["revision"],password=previous))
+
+    def test_custom_login_logo_upload_keep_and_restore(self):
+        import base64
+        self.login("admin")
+        self.login("student")
+        original = self.state("admin")["loginCopy"]
+        payload = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO9ZWqkAAAAASUVORK5CYII="
+        logo = dict(original,logoAction="upload",logoMime="image/png",logoData=payload)
+        self.post("student","login-copy",logo,403)
+        self.post("admin","login-copy",dict(logo,logoMime="image/svg+xml"),400)
+        self.post("admin","login-copy",dict(logo,logoData="broken"),400)
+        self.assertEqual(self.req("/login-logo")[0],404)
+        self.post("admin","login-copy",logo)
+        current = self.state("admin")["loginCopy"]
+        self.assertTrue(current["hasLogo"])
+        self.assertNotIn("logoData",current)
+        page=self.req("/login")[2].decode()
+        self.assertIn(f'/login-logo?v={current["revision"]}',page)
+        status,headers,content=self.req("/login-logo")
+        self.assertEqual((status,headers["Content-Type"],content),(200,"image/png",base64.b64decode(payload)))
+        self.post("admin","login-copy",dict(current,message="共学共进。"))
+        self.assertEqual(self.req("/login-logo")[2],content)
+        current=self.state("admin")["loginCopy"]
+        self.post("admin","login-copy",dict(current,logoAction="reset"))
+        self.assertFalse(self.state("admin")["loginCopy"]["hasLogo"])
+        self.assertEqual(self.req("/login-logo")[0],404)
+        self.assertIn("语景橙 Orange English",self.req("/login")[2].decode())
+        self.post("admin","login-copy",dict(original,revision=current["revision"]+1))
+
+    def test_login_copy_defaults_permissions_and_rendering(self):
+        self.login("admin")
+        self.login("student")
+        defaults = self.state("admin")["loginCopy"]
+        self.assertEqual(defaults, dict(siteTitle="知序学院", formTitle="登录知序学院",
+                                        message="使用账号登录。", revision=defaults["revision"], hasLogo=False))
+        self.assertNotIn("loginCopy", self.state("student"))
+        code, _, page = self.req("/login")
+        self.assertEqual(code, 200)
+        for value in ("知序学院", "登录知序学院", "使用账号登录。"):
+            self.assertIn(value, page.decode())
+        proposal = dict(defaults, siteTitle="知序学院 & 语景橙", formTitle="欢迎来到知序学院",
+                        message="每天进步 < 一点点")
+        self.post("student", "login-copy", proposal, 403)
+        self.post(None, "login-copy", proposal, 401)
+        self.post("admin", "login-copy", dict(proposal, message="  "), 400)
+        self.post("admin", "login-copy", dict(proposal, formTitle="新" * 41), 400)
+        self.post("admin", "login-copy", proposal)
+        self.post("admin", "login-copy", proposal, 409)
+        saved = self.state("admin")["loginCopy"]
+        self.assertEqual(saved, dict(proposal, revision=defaults["revision"]+1))
+        code, _, page = self.req("/login")
+        self.assertEqual(code, 200)
+        for expected in ("<h1>知序学院 &amp; 语景橙</h1>", "<h2>欢迎来到知序学院</h2>", "每天进步 &lt; 一点点"):
+            self.assertIn(expected, page.decode())
+        code, _, page = self.req("/login", method="POST", raw=b"username=unknown&password=wrong",
+                                  mime="application/x-www-form-urlencoded")
+        self.assertEqual(code, 401)
+        self.assertIn("每天进步 &lt; 一点点", page.decode())
+        self.assertIn("账号或密码有误。", page.decode())
+
+    def test_review_assign_complete_and_revisions(self):
+        for p in ("author","trainer","student"):self.login(p)
+        c=copy.deepcopy(next(c for c in self.state("author")["courses"] if c["id"]=="cloud"))
+        c.update(id="test-course",title="试点协作流程",intro="按页完成阅读",visible="解决方案部",dept="研发中心",chapters=[dict(id="slide",kind="slides",title="练习",slides=[["第一页","阅读"],["第二页","复盘"]])],dwell=2)
+        c.pop("revision");self.post("author","course",dict(course=c,publish=True))
+        self.assertNotIn(c["id"],[x["id"] for x in self.state("student")["courses"]])
+        c=next(x for x in self.state("trainer")["courses"] if x["id"]==c["id"]);self.assertEqual(c["status"],"待审核")
+        pending_args = dict(id=c["id"], revision=c["revision"])
+        self.post("trainer", "unpublish", pending_args, 409)
+        self.post("trainer", "republish", pending_args, 409)
+        self.post("author", "course-review-publish", pending_args, 403)
+        self.post("trainer", "course-review-publish", dict(pending_args, revision=c["revision"]-1), 409)
+        self.assertEqual(self.post("trainer", "course-review-publish", pending_args)["status"], "已发布")
+        self.post("trainer", "course-review-publish", pending_args, 409)
+        live=next(x for x in self.state("student")["courses"] if x["id"]==c["id"])
+        self.post("trainer", "course-review-publish", dict(id=c["id"], revision=live["revision"]), 409)
+        task=dict(id="test-task",course=c["id"],people=["student"],due=today(),late=True)
+        for _ in range(2):self.post("trainer","task",task)
+        self.assertEqual(sum(x["id"]==task["id"] for x in self.state("student")["tasks"]),1)
+        self.assertEqual(self.post("trainer","remind",dict(id=task["id"]))["count"],1)
+        reading=dict(course=c["id"],chapter="slide",version=live["version"],record=dict(page=1,times=[0,3],done=True,seconds=3))
+        self.assertFalse(self.post("student","progress",reading)["record"]["done"])
+        reading["record"].update(page=0,times=[3,0],seconds=6)
+        completed=self.post("student","progress",reading)["record"];self.assertTrue(completed["done"])
+        self.post("student","progress",reading)
+        self.assertEqual(self.post("trainer","remind",dict(id=task["id"]))["count"],0)
+        self.assertEqual(self.state("trainer")["records"]["student:test-course:slide"]["seconds"],6)
+        note_saved = self.post("student","note",dict(course=c["id"],chapter="slide",value="我的笔记"))
+        self.assertIn("savedAt", note_saved)
+        self.assertNotIn("test-course:slide",self.state("trainer")["notes"])
+        self.post("student","fav",dict(course=c["id"],value=True))
+        self.req("/logout","student","POST");self.login("student")
+        self.assertIn(c["id"],self.state("student")["fav"])
+        self.assertEqual(self.state("student")["notes"]["test-course:slide"], [
+            dict(id=note_saved["id"], value="我的笔记", savedAt=note_saved["savedAt"])
+        ])
+        self.post("trainer", "unpublish", dict(id=c["id"], revision=live["revision"]))
+        self.assertFalse(any(x["id"] == c["id"] for x in self.state("student")["courses"]))
+        old = next(x for x in self.state("author")["courses"] if x["id"] == c["id"])
+        old["title"] = "待审修订"
+        self.post("author", "course", dict(course=old, publish=True))
+        manager_view = self.state("trainer")
+        off_shelf = next(x for x in manager_view["courses"] if x["id"] == c["id"])
+        self.assertEqual(off_shelf["status"], "已下架")
+        self.assertEqual(manager_view["edits"][c["id"]]["status"], "待审核")
+        republish_args = dict(id=c["id"], revision=off_shelf["revision"])
+        self.post("author", "republish", republish_args, 403)
+        self.post("trainer", "republish", dict(id=c["id"], revision=live["revision"]), 409)
+        self.post("trainer", "republish", republish_args)
+        self.post("trainer", "republish", republish_args, 409)
+        student_view = self.state("student")
+        restored = next(x for x in student_view["courses"] if x["id"] == c["id"])
+        self.assertEqual(restored["status"], "已发布")
+        self.assertEqual(restored["version"], live["version"])
+        self.assertEqual(restored["title"], "试点协作流程")
+        self.assertEqual(restored["chapters"], live["chapters"])
+        self.assertTrue(student_view["records"]["me:test-course:slide"]["done"])
+        self.assertTrue(any(t["id"] == task["id"] for t in student_view["tasks"]))
+        draft = self.state("trainer")["edits"][c["id"]]
+        self.assertEqual(draft["title"], "待审修订")
+        self.post("trainer","course-review-publish",dict(id=c["id"],revision=draft["revision"]))
+        live=next(x for x in self.state("trainer")["courses"] if x["id"]==c["id"]);self.assertEqual(live["title"],"待审修订")
+        self.assertIn("student:test-course:slide",self.state("trainer")["records"])
+        self.post("trainer","unpublish",dict(id=c["id"],revision=live["revision"]))
+        self.assertNotIn(c["id"],[x["id"] for x in self.state("student")["courses"]])
+
+    def test_lesson_notes_append_and_keep_legacy_entries(self):
+        from contextlib import closing
+        from model import database
+
+        for person in ("student", "admin"):
+            self.login(person)
+        published = next(c for c in self.state("student")["courses"] if c["id"] == "ops")
+        first_chapter, second_chapter = (ch["id"] for ch in published["chapters"][:2])
+        key = "ops:" + first_chapter
+        saved_at = "2026-01-02T03:04:05+00:00"
+        with closing(database(server.CONFIG/"academy.sqlite3")) as db, db:
+            db.executemany("INSERT INTO personal VALUES(?,?,?,?)", [
+                ("student", "note", key, "旧版笔记"),
+                ("student", "note-saved-at", key, saved_at),
+            ])
+        lesson = dict(course="ops", chapter=first_chapter)
+        first = self.post("student", "note", dict(lesson, requestId="note-first", value="第一条笔记"))
+        second = self.post("student", "note", dict(lesson, requestId="note-second", value="第二条笔记\n第二行"))
+        self.assertEqual(self.post("student", "note", dict(lesson, requestId="note-first", value="第一条笔记")), first)
+        self.post("student", "note", dict(lesson, requestId="note-first", value="不同的内容"), 409)
+        self.post("student", "note", dict(lesson, value="  "), 400)
+        other = self.post("student", "note", dict(lesson, chapter=second_chapter, value="另一节的笔记"))
+        notes = self.state("student")["notes"]
+        self.assertEqual(notes[key], [
+            dict(id=second["id"], value="第二条笔记\n第二行", savedAt=second["savedAt"]),
+            dict(id=first["id"], value="第一条笔记", savedAt=first["savedAt"]),
+            dict(id="legacy", value="旧版笔记", savedAt=saved_at),
+        ])
+        self.assertEqual([note["id"] for note in notes["ops:"+second_chapter]], [other["id"]])
+        self.assertNotIn(key, self.state("admin")["notes"])
+
+    def test_csv_import_is_atomic_and_preserves_password(self):
+        from contextlib import closing
+        from model import database, import_users, Problem
+        content=Path(self.tmp.name)/"accounts.csv"
+        content.write_text("账号,姓名,部门,角色\npilot-import,练习员,试点一部,学员\n")
+        with closing(database(server.CONFIG/"academy.sqlite3")) as db:
+            with db:new,_=import_users(db,content)
+            self.assertEqual(len(new),1);self.creds["pilot-import"]=new[0][3]
+            with db:new,changed=import_users(db,content)
+            self.assertEqual((len(new),changed),(0,0))
+            content.write_text("账号,姓名,部门,角色\nrolledback,练习员,试点一部,学员\nrolledback,练习员,试点一部,学员\n")
+            with self.assertRaises(Problem):
+                with db:import_users(db,content)
+            self.assertFalse(db.execute("SELECT 1 FROM users WHERE id='rolledback'").fetchone())
+        self.login("pilot-import")
+        s,_,b=self.req("/","pilot-import");self.assertEqual(s,200)
+        self.assertIn("window.academyServer=",b.decode())
+        self.assertIn("试点一部",self.req("/api/state","pilot-import")[2].decode())
+
+    def test_account_and_department_boundaries(self):
+        s,_,_=self.req("/api/state");self.assertEqual(s,401)
+        for p in ("student","auditor","manager","trainer"):self.login(p)
+        target=dict(id="scope-test",course="ops",people=["engineer"],due=today(),late=True)
+        for p in ("student","auditor","manager"):self.post(p,"task",target,403)
+        c=next(x for x in self.state("manager")["courses"] if x["id"]=="cloud")
+        self.post("manager","course",dict(course=c,publish=True),403)
+        self.post("student","course",dict(course=c,publish=True),403)
+        res=json.loads(self.req("/api/state","student")[2])
+        self.assertEqual([p[0] for p in res["people"]],["me"]);self.assertTrue(all(k.startswith("me:") for k in res["state"]["records"]))
+        self.assertTrue(all(p[2]=="解决方案部" for p in json.loads(self.req("/api/state","manager")[2])["people"]))
+        self.assertEqual(self.req("/logout","student","POST")[0],303)
+        self.assertEqual(self.req("/api/state","student")[0],401)
+
+    def test_user_management_keeps_history_and_revokes_sessions(self):
+        for person in ("admin", "trainer", "student"):
+            self.login(person)
+        key = "lifecycle-learner"
+        original = "Trial!ab"
+        new = dict(id=key, name="新员工", dept="解决方案部", role="学员", password=original)
+        self.post("trainer", "account", new, 403)
+        self.assertNotIn("accounts", self.state("trainer"))
+        for weak in ("Short!a", "lowercase!", "UPPERCASE!", "Letters123"):
+            with self.subTest(weak=weak):
+                rejected = self.post("admin", "account", dict(new, password=weak), 400)
+                self.assertIn("至少 8 位", rejected["error"])
+        self.post("admin", "account", new)
+        self.post("admin", "account", new, 409)
+
+        def account():
+            return next(a for a in self.state("admin")["accounts"] if a["id"] == key)
+
+        self.assertEqual(set(account()), {"id", "name", "dept", "role", "status", "revision"})
+        self.creds[key] = original
+        self.login(key)
+        task = dict(id="account-history", course="ops", due=today(), people=[key], late=True)
+        self.post("trainer", "task", task)
+        c = next(c for c in self.state(key)["courses"] if c["id"] == "ops")
+        ch = next(ch for ch in c["chapters"] if ch["kind"] == "video")
+        self.post(key, "progress", dict(course=c["id"], chapter=ch["id"], version=c["version"],
+                                        record=dict(position=1, ranges=[[0, 1]], seconds=1)))
+
+        self.post("admin", "account", dict(id=key, revision=account()["revision"], status="disabled"))
+        self.assertEqual(self.req("/api/state", key)[0], 401)
+        rejected = urllib.parse.urlencode(dict(username=key, password=original)).encode()
+        self.assertEqual(self.req("/login", method="POST", raw=rejected)[0], 401)
+        self.assertNotIn(key, self.state("trainer")["assignable"])
+        self.post("trainer", "task", dict(task, id="no-disabled"), 403)
+        self.assertEqual(self.post("trainer", "remind", dict(id=task["id"]))["count"], 0)
+
+        redacted = account()
+        self.post("admin", "account", dict(id=key, revision=redacted["revision"], status="removed"))
+        self.post("admin", "account", dict(id=key, revision=redacted["revision"], status="active"), 409)
+        current = account()
+        self.assertEqual(current["status"], "removed")
+        reports = self.state("trainer")
+        self.assertIn(f"{key}:{c['id']}:{ch['id']}", reports["records"])
+        self.assertIn(key, next(t for t in reports["tasks"] if t["id"] == task["id"])["people"])
+        self.post("admin", "account", dict(id=key, revision=current["revision"], status="active"))
+        self.login(key)
+        self.creds[key] = "Updated-password-29"
+        self.post("admin", "account", dict(id=key, revision=account()["revision"], name="更新姓名",
+                                          dept="研发中心", role="讲师/内容作者", password=self.creds[key]))
+        self.assertEqual(self.req("/api/state", key)[0], 401)
+        self.assertEqual(self.req("/login", method="POST", raw=rejected)[0], 401)
+        self.login(key)
+        self.assertEqual(self.state(key)["role"], "讲师/内容作者")
+        self.assertEqual(account()["dept"], "研发中心")
+        own = next(a for a in self.state("admin")["accounts"] if a["id"] == "admin")
+        self.post("admin", "account", dict(id="admin", revision=own["revision"], status="removed"), 409)
+        self.post("admin", "account", dict(id="admin", revision=own["revision"], role="学员"), 409)
+
+    def test_role_policy_controls_operations_and_data_scope(self):
+        for person in ("admin", "manager", "trainer", "student"):
+            self.login(person)
+        roles = self.state("admin")["rolePolicies"]
+        global_role = next(r for r in roles if r["role"] == "超级管理员")
+        trainer = next(r for r in roles if r["role"] == "培训管理员")
+        self.post("admin", "role-policy", global_role, 403)
+        self.post("manager", "role-policy", trainer, 403)
+        self.post("admin", "role-policy", dict(trainer, permissions=["course.publish"]), 400)
+        limited = dict(trainer, scope="department", permissions=["course.edit", "task.assign", "report.view"])
+        live = next(c for c in self.state("trainer")["courses"] if c["id"] == "ops")
+        task = dict(id="role-limited", course="ops", people=["student"], due=today(), late=True)
+
+        def update(permissions, **extra):
+            active = next(r for r in self.state("admin")["rolePolicies"] if r["role"] == trainer["role"])
+            self.post("admin", "role-policy", dict(active, permissions=permissions, **extra))
+
+        try:
+            self.post("admin", "role-policy", limited)
+            self.post("admin", "role-policy", limited, 409)
+            self.assertEqual(self.state("trainer")["dataScope"], "department")
+            self.assertTrue(all(p[2] == "培训中心" for p in json.loads(self.req("/api/state","trainer")[2])["people"]))
+            self.post("trainer", "task", task, 403)
+            self.post("trainer", "course", dict(course=live, publish=True), 403)
+            c = next(c for c in self.state("trainer")["courses"] if c["dept"] == "培训中心")
+            self.post("trainer", "unpublish", dict(id=c["id"], revision=c["revision"]), 403)
+            draft = dict(c, id="role-policy-review", title="权限配置演练")
+            draft.pop("revision")
+            self.post("trainer", "course", dict(course=draft, publish=True))
+            self.assertEqual(next(c for c in self.state("trainer")["courses"] if c["id"] == draft["id"])["status"], "待审核")
+            update([])
+            self.assertNotIn(draft["id"], [c["id"] for c in self.state("trainer")["courses"]])
+            self.post("trainer", "course", dict(course=draft, publish=True), 403)
+            self.post("trainer", "task", dict(task, people=["me"]), 403)
+            self.post("trainer", "remind", {"id":"pilot-intro"}, 403)
+            self.assertFalse(any(not k.startswith("me:") for k in self.state("trainer")["records"]))
+        finally:
+            update(trainer["permissions"], scope=trainer["scope"])
+
+    def test_existing_user_schema_migrates_without_reseeding(self):
+        from contextlib import closing
+        from model import database, pw_hash
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "legacy.sqlite3"
+            salt = "aba1" * 8
+            digest = pw_hash("Old-password-29", salt)
+            with closing(database(path)) as db, db:
+                db.execute("CREATE TABLE users(id TEXT PRIMARY KEY,name TEXT,dept TEXT,role TEXT,salt TEXT,pw TEXT)")
+                db.execute("INSERT INTO users VALUES(?,?,?,?,?,?)",
+                           ("legacy", "既有超管", "试点部", "超级管理员", salt, digest))
+            self.assertEqual(initialize(path), [])
+            self.assertEqual(initialize(path), [])
+            with closing(database(path)) as db:
+                row = db.execute("SELECT id,pw,status,revision FROM users").fetchone()
+                self.assertEqual(tuple(row), ("legacy", digest, "active", 1))
+
+    def test_course_uploads_share_a_one_gib_limit(self):
+        from unittest.mock import patch
+
+        self.login("trainer")
+        path = "/api/upload"
+        limit = 1024 ** 3
+        before = set((server.CONFIG/"media").iterdir())
+        with patch.object(server, "MEDIA_WORKER", True):
+            for ext in ("mp4", "webm", "pptx", "pdf"):
+                with self.subTest(extension=ext):
+                    headers = {"HTTP_X_FILE_NAME": f"lesson.{ext}", "CONTENT_LENGTH": str(limit)}
+                    status, _, body = self.req(path, "trainer", "POST", raw=b"", headers=headers)
+                    self.assertEqual(status, 400)
+                    self.assertIn("上传中断", json.loads(body)["error"])
+                    headers["CONTENT_LENGTH"] = str(limit + 1)
+                    status, _, body = self.req(path, "trainer", "POST", raw=b"", headers=headers)
+                    self.assertEqual(status, 413)
+                    self.assertIn("1 GB", json.loads(body)["error"])
+            for ext, maximum in (("png", 5 * 1024 ** 2), ("vtt", 1024 ** 2)):
+                headers = {"HTTP_X_FILE_NAME": f"asset.{ext}", "CONTENT_LENGTH": str(maximum + 1)}
+                self.assertEqual(self.req(path, "trainer", "POST", raw=b"", headers=headers)[0], 413)
+        self.assertEqual(set((server.CONFIG/"media").iterdir()), before)
+
+    def test_video_upload_above_the_previous_pilot_limit(self):
+        self.login("trainer")
+        size = 100 * 1024 ** 2 + 1
+        with tempfile.TemporaryFile() as source:
+            source.write((ROOT/"dist/assets/cloud.webm").read_bytes())
+            source.truncate(size)
+            source.seek(0)
+            status, _, body = self.req("/api/upload", "trainer", "POST", source=source,
+                                       headers={"HTTP_X_FILE_NAME": "large-lesson.webm"})
+        self.assertEqual(status, 201)
+        self.assertEqual((server.CONFIG/"media"/json.loads(body)["id"]).stat().st_size, size)
+
+    def test_media_upload_share_and_seek(self):
+        for p in ("author","trainer","student","engineer"):self.login(p)
+        video=(ROOT/"dist/assets/cloud.webm").read_bytes()
+        path="/api/upload";headers={"HTTP_X_FILE_NAME":"lesson.webm"}
+        s,_,b=self.req(path,"student","POST",raw=video,headers=headers);self.assertEqual(s,403)
+        s,_,b=self.req(path,"author","POST",raw=video,headers=headers);self.assertEqual(s,201);k=json.loads(b)["id"]
+        s,_,_=self.req("/api/media/"+k,"student");self.assertEqual(s,403)
+        c=dict(id="media-test",author="周明",category="技术研发",dept="研发中心",intro="视频试学",art="cloud",visible="解决方案部",title="上传视频",chapters=[dict(id="v",kind="video",title="导读",asset=k,duration=30)],threshold=90,dwell=2)
+        self.post("author","course",dict(course=c,publish=True));c=self.state("trainer")["courses"][0]
+        self.post("trainer","course",dict(course=c,publish=True))
+        s,h,b=self.req("/api/media/"+k,"student",headers={"HTTP_RANGE":"bytes=7-31"})
+        self.assertEqual((s,b),(206,video[7:32]));self.assertIn("7-31/",h["Content-Range"])
+        self.assertEqual(self.req("/api/media/"+k,"engineer")[0],403)
+        self.assertEqual(self.req("/api/media/"+k+"?download=1","student")[0],403)
+        live=next(x for x in self.state("student")["courses"] if x["id"]=="media-test")
+        key=dict(course=live["id"],chapter="v",version=live["version"])
+        for num in range(2):
+            mark=self.post("student","progress",dict(**key,record=dict(position=30,ranges=[[22,30]],seconds=8)))["record"]
+            self.assertFalse(mark["done"])
+        mark=self.post("student","progress",dict(**key,record=dict(position=23,ranges=[[0,23]],seconds=30)))["record"]
+        self.assertTrue(mark["done"]);self.assertEqual(mark["ranges"],[[0,30]])
+
+    def test_large_pptx_previews_and_blocks_original_download(self):
+        from contextlib import closing
+        from unittest.mock import patch
+        from model import database
+        from media import PPTX
+        from worker import process_one
+
+        for person in ("trainer", "student", "engineer"):
+            self.login(person)
+        path = Path(self.tmp.name) / "training.pptx"
+        ns_p = "http://schemas.openxmlformats.org/presentationml/2006/main"
+        ns_a = "http://schemas.openxmlformats.org/drawingml/2006/main"
+        ns_r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        with ZipFile(path, "w", ZIP_DEFLATED) as slides:
+            slides.writestr("ppt/presentation.xml",
+                f'<p:presentation xmlns:p="{ns_p}" xmlns:r="{ns_r}" xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">'
+                '<p:sldIdLst><p:sldId r:id="r2"/><p:sldId r:id="r1"/></p:sldIdLst>'
+                '<p:extLst><p:ext><p14:sectionLst><p14:section><p14:sldIdLst>'
+                '<p14:sldId id="256"/><p14:sldId id="257"/>'
+                '</p14:sldIdLst></p14:section></p14:sectionLst></p:ext></p:extLst></p:presentation>')
+            slides.writestr("ppt/_rels/presentation.xml.rels",
+                '<Relationships><Relationship Id="r1" Target="/ppt/slides/slide1.xml"/><Relationship Id="r2" Target="slides/slide2.xml"/></Relationships>')
+            slides.writestr("ppt/slides/slide1.xml",
+                f'<p:sld xmlns:p="{ns_p}" xmlns:a="{ns_a}"><a:p><a:r><a:t>大页文字预览成功</a:t></a:r></a:p><!--' + 'x'*(5*1024*1024) + '--></p:sld>')
+            slides.writestr("ppt/slides/slide2.xml",
+                f'<p:sld xmlns:p="{ns_p}" xmlns:a="{ns_a}" xmlns:r="{ns_r}"><a:blip r:embed="pic"/></p:sld>')
+            slides.writestr("ppt/slides/_rels/slide2.xml.rels",
+                '<Relationships><Relationship Id="pic" Target="../media/picture.jpg"/></Relationships>')
+            image = (ROOT/"dist/assets/cloud.jpg").read_bytes()
+            slides.writestr("ppt/media/picture.jpg", image)
+            member = ZipInfo("ppt/media/video.mp4")
+            member.compress_type = ZIP_STORED
+            with slides.open(member, "w") as embedded:
+                block = bytes(1024*1024)
+                for _ in range(128):
+                    embedded.write(block)
+        self.assertGreater(path.stat().st_size, 100*1024*1024)
+        headers = {"HTTP_X_FILE_NAME": "training.pptx"}
+        with patch.object(server, "MEDIA_WORKER", True), path.open("rb") as original:
+            status, _, body = self.req("/api/upload", "trainer", "POST", source=original, headers=headers)
+        self.assertEqual(status, 201, body)
+        preview = json.loads(body)
+        self.assertEqual(preview["slides"], [["第 1 页"], ["大页文字预览成功"]])
+        self.assertEqual(preview["pptImages"], [1, 0])
+        self.assertEqual(preview["status"], "queued")
+        self.assertTrue(preview["quickPreview"])
+        asset = preview["id"]
+        self.assertEqual((server.CONFIG/"media"/asset).stat().st_size, path.stat().st_size)
+
+        image_url = f"/api/slide-image/{asset}/0/0"
+        original_url = "/api/media/" + asset
+        self.assertEqual(self.req(image_url, "student")[0], 403)
+        self.assertEqual(self.req(original_url, "trainer")[0], 403)
+        course = {
+            "id": "large-pptx", "title": "大课件培训", "intro": "查看带图片的课件",
+            "author": "陈思", "category": "通用能力", "dept": "培训中心", "visible": "解决方案部",
+            "art": "cloud", "threshold": 90, "dwell": 2, "download": True, "chapters": [{
+                "id": "large-slides", "kind": "slides", "title": "培训课件", "asset": asset,
+                "slides": preview["slides"], "pptImages": preview["pptImages"],
+            }]
+        }
+        saved = self.post("trainer", "course", {"course": course, "publish": True})
+        self.assertEqual((saved["status"], saved["conversion"]), ("已发布", None))
+        visible = next(item for item in self.state("student")["courses"] if item["id"] == course["id"])
+        self.assertEqual(visible["chapters"][0]["pptImages"], [1, 0])
+        self.assertEqual(self.req(image_url, "student")[2], image)
+        self.assertEqual(self.req(image_url, "engineer")[0], 403)
+        for suffix in ("", "?download=1"):
+            self.assertEqual(self.req(original_url+suffix, "student")[0], 403)
+        self.assertEqual(self.req(image_url, "student", "HEAD")[0], 200)
+        self.assertEqual(self.req(f"/api/slide-image/{asset}/1/0", "student")[0], 404)
+
+        before = set((server.CONFIG/"media").iterdir())
+        oversized = {**headers, "CONTENT_LENGTH": str(1024*1024*1024+1)}
+        self.assertEqual(self.req("/api/upload", "trainer", "POST", raw=b"", headers=oversized)[0], 413)
+        incomplete = {**headers, "CONTENT_LENGTH": "5000"}
+        self.assertEqual(self.req("/api/upload", "trainer", "POST", raw=b"short", headers=incomplete)[0], 400)
+        self.assertEqual(set((server.CONFIG/"media").iterdir()), before)
+
+        (server.CONFIG/"rendered").mkdir(exist_ok=True)
+
+        def rendered(source, mime, output, progress):
+            self.assertEqual((source.name, mime), (asset, PPTX))
+            for page in (1, 2):
+                (output/f"page-{page}.jpg").write_bytes(image)
+            return dict(kind="slides", pages=2)
+
+        with closing(database(server.CONFIG/"academy.sqlite3")) as db, patch("worker.render_slides", rendered):
+            self.assertTrue(process_one(db, server.CONFIG))
+        self.assertEqual(self.state("student")["renditions"][asset], dict(kind="slides", pages=2))
+        self.assertEqual(self.req(f"/api/stream/{asset}/page-2.jpg", "student")[2], image)
+
+    def test_course_covers_follow_publication_and_visibility(self):
+        for person in ("author", "trainer", "student", "engineer"):
+            self.login(person)
+        photo = (ROOT / "dist/assets/cloud.jpg").read_bytes()
+        self.assertEqual(self.req("/assets/cloud.jpg", "student")[2], photo)
+        headers = {"HTTP_X_FILE_NAME": "cover.jpg"}
+        self.assertEqual(self.req("/api/upload", "author", "POST", raw=b"not an image", headers=headers)[0], 400)
+        self.assertEqual(self.req("/api/upload", "student", "POST", raw=photo, headers=headers)[0], 403)
+
+        def upload_image():
+            status, _, body = self.req("/api/upload", "author", "POST", raw=photo, headers=headers)
+            self.assertEqual(status, 201)
+            return json.loads(body)["id"]
+
+        poster, cover = upload_image(), upload_image()
+        cover_url = "/api/media/" + cover
+        self.assertEqual(self.req(cover_url, "student")[0], 403)
+        draft = dict(
+            id="cover-test", author="周明", category="技术研发", dept="研发中心",
+            intro="从示例视频取帧", art="cloud", visible="解决方案部", title="封面测试",
+            cover=cover, chapters=[dict(id="v", kind="video", title="导读",
+                                        src="assets/cloud.webm", duration=30, poster=poster)],
+            threshold=90, dwell=2, download=False,
+        )
+        self.post("author", "course", dict(course=draft, publish=True))
+        self.assertEqual(self.req(cover_url, "student")[0], 403)
+        pending = next(c for c in self.state("trainer")["courses"] if c["id"] == "cover-test")
+        self.post("trainer", "course", dict(course=pending, publish=True))
+        status, response_headers, body = self.req(cover_url, "student")
+        self.assertEqual((status, response_headers["Content-Type"], body), (200, "image/jpeg", photo))
+        self.assertEqual(self.req(cover_url, "engineer")[0], 403)
+        self.assertEqual(self.req("/api/media/" + poster, "student")[2], photo)
+
+        published = next(c for c in self.state("trainer")["courses"] if c["id"] == "cover-test")
+        published.pop("cover")
+        self.post("trainer", "course", dict(course=published, publish=True))
+        updated = next(c for c in self.state("student")["courses"] if c["id"] == "cover-test")
+        self.assertNotIn("cover", updated)
+        self.assertEqual(updated["chapters"][0]["poster"], poster)
+        self.assertEqual(self.req(cover_url, "student")[0], 403)
+
+    def test_managed_catalog_renames_all_references_atomically(self):
+        for login in ("admin", "trainer", "student"):
+            self.login(login)
+        category, department, tag = "内部课程", "工程试点部", "入职推荐"
+        for kind, name in (("category", category), ("department", department), ("tag", tag)):
+            payload = dict(kind=kind, action="create", name=name)
+            self.post("student", "catalog", payload, 403)
+            self.post("admin", "catalog", payload)
+        self.post("trainer","catalog",dict(kind="department",action="create",name="无权新增"),403)
+        self.post("admin","account",dict(id="catalog-learner",dept=department,role="学员",name="试点学员",
+                                         password="Catalog-learner-30"))
+        self.creds["catalog-learner"]="Catalog-learner-30"
+        self.login("catalog-learner")
+        c = dict(id="catalog-course", title="分类和部门维护", intro="测试改名同步", author="林悦",
+                 dept=department, visible=department, category=category, tags=[tag],
+                 chapters=[dict(id="p",kind="slides",title="欢迎",slides=[["学堂"]])])
+        self.post("admin","course",dict(course=dict(c,category="不存在分类"),publish=True),400)
+        self.post("admin","course",dict(course=c,publish=True))
+        self.assertIn(c["id"], [i["id"] for i in self.state("catalog-learner")["courses"]])
+        for kind,name,new in (("category",category,"业务训练"),("department",department,"工程实施部"),("tag",tag,"必看推荐")):
+            self.post("admin","catalog",dict(kind=kind,action="delete",old=name),409)
+            self.post("admin","catalog",dict(kind=kind,action="rename",old=name,name=new))
+        snapshot = json.loads(self.req("/api/state","catalog-learner")[2])
+        self.assertEqual(snapshot["user"]["dept"],"工程实施部")
+        self.assertIn("工程实施部",snapshot["depts"])
+        self.assertNotIn(department,snapshot["depts"])
+        current = next(i for i in snapshot["state"]["courses"] if i["id"]==c["id"])
+        self.assertEqual((current["dept"],current["visible"],current["category"],current["tags"]),
+                         ("工程实施部","工程实施部","业务训练",["必看推荐"]))
+        self.assertEqual(current["version"],1)
+        self.assertNotIn(c["id"], [i["id"] for i in self.state("student")["courses"]])
+
+    def test_announcements_reach_users_created_after_publication(self):
+        self.login("admin")
+        bulletin = dict(title="新增账号公告验证", content="公告内容", published=True)
+        self.post("admin", "announcement", dict(bulletin, id="new-user-company", audience="全公司"))
+        self.post("admin", "announcement", dict(bulletin, id="new-user-dept", title="其他部门公告", audience="研发中心"))
+        self.post("admin", "announcement", dict(bulletin, id="new-user-draft", title="公告草稿", audience="全公司", published=False))
+        self.post("admin", "announcement", dict(bulletin, id="new-user-company", audience="全公司", revision=1))
+
+        person = "announcements-new-user"
+        self.creds[person] = "Announcement#NewUser"
+        self.post("admin", "account", dict(id=person, name="测试新学员", dept="解决方案部", role="学员",
+                                          password=self.creds[person]))
+        self.login(person)
+        self.assertIn(bulletin["title"].encode(), self.req("/", person)[2])
+        def relevant_notices():
+            titles = {bulletin["title"], "其他部门公告", "公告草稿"}
+            return [item for item in self.state(person)["notices"] if item["title"] in titles]
+
+        notices = relevant_notices()
+        self.assertEqual([item["title"] for item in notices], [bulletin["title"]])
+        self.assertFalse(notices[0]["read"])
+        self.post(person, "read", {"id": notices[0]["id"]})
+        self.post("admin", "announcement", dict(bulletin, id="new-user-company", audience="全公司", revision=2))
+        self.assertEqual(relevant_notices(), [dict(notices[0], read=True)])
+
+    def test_announcement_live_and_discussion_scopes(self):
+        for account in ("admin","manager","student","engineer"):
+            self.login(account)
+        c = dict(id="ops-social", title="课程运营演练", intro="学习社区", author="顾言",
+                 dept="解决方案部",visible="解决方案部",category="产品方案",
+                 chapters=[dict(id="a",kind="slides",title="课件",slides=[["问答"]])])
+        self.post("admin","course",dict(course=c,publish=True))
+        bulletin = dict(id="qa-news",title="课程运营公告",content="查看新课程",audience="解决方案部",published=True,pinned=True)
+        self.post("student","announcement",bulletin,403)
+        self.post("admin","announcement",bulletin)
+        self.assertIn(bulletin["id"],{r["id"] for r in self.state("student")["announcements"]})
+        self.assertNotIn(bulletin["id"],{r["id"] for r in self.state("engineer")["announcements"]})
+        live = dict(id="qa-live",title="培训直播", intro="", presenter="顾言", audience="解决方案部",
+                    starts="2026-11-30T10:00",ends="2026-11-30T11:00",published=True,
+                    joinUrl="https://example.com/meeting")
+        self.post("admin","live",dict(live,joinUrl="javascript:alert(1)"),400)
+        self.post("admin","live",live)
+        self.assertIn(live["id"], {r["id"] for r in self.state("student")["liveSessions"]})
+        self.assertNotIn(live["id"], {r["id"] for r in self.state("engineer")["liveSessions"]})
+        self.post("admin","path",dict(id="map-qa",title="解决方案入职",audience="解决方案部",courses=[c["id"]],published=True),404)
+        self.assertNotIn("paths",self.state("student"))
+        self.assertNotIn("managedPaths",self.state("admin"))
+        self.post("student","discussion",dict(course=c["id"],text="如何使用？"))
+        self.post("engineer","discussion",dict(course=c["id"],text="跨部门内容"),403)
+        url="/api/discussions?course="+c["id"]
+        item=json.loads(self.req(url,"manager")[2])["items"][0]
+        self.assertEqual(item["state"],"pending")
+        self.post("student","moderation",dict(id=item["id"],state="approved"),403)
+        self.post("manager","moderation",dict(id=item["id"],state="approved",reply="请参见第一节。"))
+        entry=json.loads(self.req(url,"student")[2])["items"][0]
+        self.assertEqual((entry["state"],entry["reply"]),("approved","请参见第一节。"))
+        self.assertEqual(self.req(url,"engineer")[0],403)
+        self.assertEqual(self.req("/api/audit","student")[0],403)
+        self.assertEqual(self.req("/api/audit","admin")[0],200)
+
+    def test_quiz_and_reward_redemption(self):
+        for account in ("admin","student","engineer"):
+            self.login(account)
+        c = dict(id="assess-course",title="可测验课程",intro="测验准备",author="陈思",
+                 dept="培训中心",visible="全公司",category="通用能力",
+                 chapters=[dict(id="lesson",kind="slides",title="章",slides=[["课件"]])])
+        self.post("admin","course",dict(course=c,publish=True))
+        quiz = dict(course=c["id"],revision=0,passing=65,maxAttempts=2,enabled=True,certificate=True,
+                    questions=[dict(type="single",prompt="1 + 1?", options=["1","2"],answers=[1]),
+                               dict(type="multiple",prompt="单数",options=["1","2","3"],answers=[0,2]),
+                               dict(type="boolean",prompt="可以学习",options=["正确","错误"],answers=[0])])
+        self.post("student","quiz",quiz,403)
+        self.post("admin","quiz",quiz)
+        learner_path="/api/quiz?course="+c["id"]
+        quiz_output=json.loads(self.req(learner_path,"student")[2])
+        self.assertTrue(all("answers" not in q for q in quiz_output["questions"]))
+        self.assertNotIn("certificate",quiz_output)
+        self.assertNotIn("certificate",json.loads(self.req(learner_path+"&edit=1","admin")[2]))
+        self.assertEqual(self.req(learner_path+"&edit=1","student")[0],403)
+        submission=dict(course=c["id"],revision=quiz_output["revision"],attempt="answers-a",answers=[[0],[0,2],[1]])
+        self.post("student","take-quiz",submission,403)
+        live = next(i for i in self.state("student")["courses"] if i["id"]==c["id"])
+        reading=dict(course=c["id"],chapter="lesson",version=live["version"],
+                     record=dict(page=0,times=[3],seconds=3))
+        for _ in range(2):
+            self.post("student","progress",reading)
+        self.assertEqual(self.post("student","take-quiz",submission)["score"],33)
+        success=dict(submission,attempt="answers-b",answers=[[1],[0,2],[0]])
+        self.assertEqual(self.post("student","take-quiz",success),{"score":100,"passed":True})
+        self.post("student","take-quiz",success)
+        self.post("student","take-quiz",dict(success,attempt="answers-c"),409)
+        self.assertNotIn("certificates",self.state("student"))
+        reward=dict(id="mug",title="纪念品",cost=10,stock=1,published=True)
+        self.post("admin","reward",reward)
+        view=json.loads(self.req("/api/rewards","student")[2])
+        earned=[x for x in view["history"] if x["reason"]=="course:"+c["id"]]
+        self.assertEqual(len(earned),1)
+        order=dict(id="mug-redemption",reward=reward["id"],revision=1)
+        self.post("engineer","redeem",dict(order,id="insufficient-balance"),409)
+        self.post("student","redeem",order)
+        self.post("student","redeem",order)
+        self.post("student","redeem",dict(order,id="new-mug-order"),409)
+        self.post("student","fulfill",dict(id=order["id"]),403)
+        self.post("admin","fulfill",dict(id=order["id"]))
+        after=json.loads(self.req("/api/rewards","student")[2])
+        self.assertEqual(after["balance"],view["balance"]-10)
+        self.assertEqual(next(r for r in after["orders"] if r["id"]==order["id"])["state"],"fulfilled")
+
+    def test_direct_video_publish_and_optional_renditions(self):
+        from contextlib import closing
+        from unittest.mock import patch
+        from media import details, save_details
+        from model import database
+        from worker import process_one
+
+        for person in ("admin", "student", "engineer"):
+            self.login(person)
+
+        probe_output = {
+            "format": {"duration": "35.5", "tags": {"major_brand": "isom"}},
+            "streams": [
+                {"codec_type": "video", "codec_name": "h264", "pix_fmt": "yuv420p"},
+                {"codec_type": "audio", "codec_name": "aac"},
+            ],
+        }
+        fixture = b"mp4-fixture-for-probing"
+        headers = {"HTTP_X_FILE_NAME": "edited.mp4", "HTTP_X_VIDEO_DURATION": "30"}
+        with patch.object(server, "MEDIA_WORKER", True), patch("worker.run", return_value=json.dumps(probe_output)):
+            status, _, raw = self.req("/api/upload", "admin", "POST", raw=fixture, headers=headers)
+        self.assertEqual(status, 201)
+        uploaded = json.loads(raw)
+        asset = uploaded["id"]
+        self.assertEqual((uploaded["status"], uploaded["duration"]), ("direct", 35.5))
+
+        def stored_asset():
+            return next(item for item in json.loads(self.req("/api/library", "admin")[2]) if item["id"] == asset)
+
+        self.assertTrue(stored_asset()["direct"])
+        self.assertEqual(stored_asset()["storage"], "direct")
+        course = dict(
+            id="media-direct-test", title="原画直播", author="陈思", intro="播放剪辑成片",
+            dept="解决方案部", category="产品方案", visible="解决方案部", download=False,
+            chapters=[dict(id="v", kind="video", title="原画", asset=asset)],
+        )
+        self.assertEqual(self.post("admin", "course", dict(course=course, publish=True))["status"], "已发布")
+        self.assertNotIn(asset, self.state("student")["renditions"])
+        stream = "/api/media/" + asset
+        self.assertEqual(self.req(stream, "student", headers={"HTTP_RANGE": "bytes=0-2"})[2], fixture[:3])
+        self.assertEqual(self.req(stream, "engineer")[0], 403)
+        self.assertEqual(self.req(stream + "?download=1", "student")[0], 403)
+
+        # An explicitly requested optimized copy is independent of the original playback path.
+        with patch.object(server, "MEDIA_WORKER", True):
+            self.post("admin", "queue-asset", {"id": asset})
+        self.assertEqual(stored_asset()["storage"], "queued")
+        self.assertTrue(stored_asset()["direct"])
+        course = next(item for item in self.state("admin")["courses"] if item["id"] == course["id"])
+        self.assertEqual(self.post("admin", "course", dict(course=course, publish=True))["status"], "已发布")
+
+        (server.CONFIG/"rendered").mkdir(exist_ok=True)
+        with closing(database(server.CONFIG/"academy.sqlite3")) as db:
+            with patch("worker.encode_video", side_effect=ValueError("encoding fixture failure")) as encoder:
+                self.assertTrue(process_one(db, server.CONFIG))
+                self.assertEqual(encoder.call_count, 1)
+            self.assertTrue(details(db, asset)["direct"])
+            self.assertEqual(details(db, asset)["status"], "failed")
+        self.assertEqual(self.req(stream, "student")[2], fixture)
+
+        def rendered(source, output, progress):
+            progress("standard-video")
+            for quality in ("standard", "high"):
+                (output/f"{quality}.mp4").write_bytes(b"compressed-fixture")
+            return {"kind": "video", "quality": ["standard", "high"]}
+
+        with patch.object(server, "MEDIA_WORKER", True):
+            self.post("admin", "queue-asset", {"id": asset})
+        with closing(database(server.CONFIG/"academy.sqlite3")) as db, patch("worker.encode_video", rendered):
+            self.assertTrue(process_one(db, server.CONFIG))
+        self.assertEqual(self.state("student")["renditions"][asset],
+                         {"kind": "video", "quality": ["standard", "high"], "direct": True})
+        self.assertEqual(self.req("/api/stream/"+asset+"/standard.mp4", "student")[2], b"compressed-fixture")
+        self.assertEqual(self.req(stream, "student")[2], fixture)
+
+        # Uploads from the previous version may already be waiting in the queue.
+        with closing(database(server.CONFIG/"academy.sqlite3")) as db, db:
+            previous = details(db, asset)
+            previous.pop("direct")
+            previous["status"] = "queued"
+            save_details(db, asset, previous)
+        with closing(database(server.CONFIG/"academy.sqlite3")) as db, \
+                patch("worker.run", return_value=json.dumps(probe_output)), patch("worker.encode_video") as encoder:
+            self.assertTrue(process_one(db, server.CONFIG))
+            encoder.assert_not_called()
+            self.assertEqual(details(db, asset)["status"], "direct")
+
+        for mime, filename, changes in (
+            ("video/mp4", "hevc.mp4", {"codec_name": "hevc"}),
+            ("video/mp4", "high10.mp4", {"pix_fmt": "yuv420p10le"}),
+            ("video/webm", "edited.webm", {"codec_name": "vp9"}),
+        ):
+            with self.subTest(mime=mime, filename=filename):
+                probe = copy.deepcopy(probe_output)
+                probe["streams"][0].update(changes)
+                with patch.object(server, "MEDIA_WORKER", True), patch("worker.run", return_value=json.dumps(probe)):
+                    status, _, raw = self.req("/api/upload", "admin", "POST", raw=fixture,
+                                              headers={"HTTP_X_FILE_NAME": filename})
+                self.assertEqual(status, 201)
+                data = json.loads(raw)
+                self.assertEqual(data["status"], "queued")
+                course["chapters"][0]["asset"] = data["id"]
+                course["id"] = "conversion-required"
+                course.pop("revision", None)
+                self.post("admin", "course", dict(course=course, publish=True), 409)
+                with closing(database(server.CONFIG/"academy.sqlite3")) as db, patch("worker.encode_video", rendered):
+                    self.assertTrue(process_one(db, server.CONFIG))
+                    self.assertEqual(details(db, data["id"])["status"], "ready")
+
+    def test_media_queue_and_scoped_renditions(self):
+        from contextlib import closing
+        from unittest.mock import patch
+        from model import database
+        from media import details, save_details
+        from worker import process_one
+        for account in ("admin","student","engineer"):
+            self.login(account)
+        self.assertEqual(self.req("/healthz")[0],200)
+        self.assertEqual(self.req("/api/library","student")[0],403)
+        with patch.object(server,"MEDIA_WORKER",True), patch("worker.pages_for_pdf",return_value=1):
+            status,_,raw = self.req("/api/upload","admin","POST",raw=b"%PDF-1.7\nfixture",
+                                    headers={"HTTP_X_FILE_NAME":"slides.pdf"})
+        self.assertEqual(status,201)
+        data=json.loads(raw)
+        asset=data["id"]
+        self.assertEqual(data["status"],"queued")
+        c = dict(id="rendition-pdf",title="转换后的课件",intro="保留原件",author="陈思",
+                 dept="解决方案部",category="产品方案",visible="解决方案部",
+                 chapters=[dict(id="doc",kind="slides",title="PDF",asset=asset,slides=data["slides"])])
+        self.post("admin","course",dict(course=c,publish=True),409)
+        saved = self.post("admin","course",dict(course=c,publish=True,saveIfConverting=True))
+        self.assertEqual(saved, {"ok":True, "status":"草稿", "conversion":"pending"})
+        c = next(course for course in self.state("admin")["courses"] if course["id"] == c["id"])
+        self.assertEqual(c["status"],"草稿")
+        self.assertNotIn(c["id"], [item["id"] for item in self.state("student")["courses"]])
+        with closing(database(server.CONFIG/"academy.sqlite3")) as db, db:
+            save_details(db,asset,{**details(db,asset),"status":"failed","stage":"page-images"})
+        saved = self.post("admin","course",dict(course=c,publish=True,saveIfConverting=True))
+        self.assertEqual(saved["conversion"],"failed")
+        self.assertEqual(saved["status"],"草稿")
+        c = next(course for course in self.state("admin")["courses"] if course["id"] == c["id"])
+        with patch.object(server,"MEDIA_WORKER",True):
+            self.post("admin","queue-asset",{"id":asset})
+        queued = next(item for item in json.loads(self.req("/api/library","admin")[2]) if item["id"]==asset)
+        self.assertEqual((queued["storage"],queued["stage"]),("queued",None))
+        (server.CONFIG/"rendered").mkdir(exist_ok=True)
+        def rendered(source,mime,out,progress):
+            progress("page-images")
+            working = next(item for item in json.loads(self.req("/api/library","admin")[2]) if item["id"]==asset)
+            self.assertEqual((working["storage"],working["stage"]),("working","page-images"))
+            (out/"page-1.jpg").write_bytes(b"demo-jpeg")
+            return dict(kind="slides",pages=1)
+        with closing(database(server.CONFIG/"academy.sqlite3")) as db, patch("worker.render_slides",rendered):
+            self.assertTrue(process_one(db,server.CONFIG))
+        published = self.post("admin","course",dict(course=c,publish=True,saveIfConverting=True))
+        self.assertEqual(published, {"ok":True, "status":"已发布", "conversion":None})
+        self.assertEqual(self.req("/api/media/"+asset,"student")[0],403)
+        self.assertEqual(self.req("/api/media/"+asset,"admin")[0],403)
+        stream="/api/stream/"+asset+"/page-1.jpg"
+        self.assertEqual(self.req(stream,"student")[2],b"demo-jpeg")
+        self.assertEqual(self.req(stream,"engineer")[0],403)
+        self.assertEqual(self.req(stream)[0],401)
+        self.assertEqual(self.state("student")["renditions"][asset],dict(kind="slides",pages=1))
+        self.assertTrue(any(it["id"]==asset and it["storage"]=="ready" and it["courses"] for it in
+                            json.loads(self.req("/api/library","admin")[2])))
+        self.assertEqual(json.loads(self.req("/api/resource?id="+asset,"admin")[2])["slides"],data["slides"])
+
+if __name__=="__main__":unittest.main(verbosity=2)

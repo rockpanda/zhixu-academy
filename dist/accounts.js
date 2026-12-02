@@ -1,0 +1,295 @@
+ const accountStates = {active:'启用', disabled:'停用', removed:'已删除'};
+ const permissionOptions = [
+  ['course.edit', '编辑课程', '新建、修改课程和上传视频、PPT 课件'],
+  ['course.publish', '发布与上下架', '审核、发布、下架及重新上架课程'],
+  ['task.assign', '指派与催办', '创建必修任务、查看任务进度及催办'],
+  ['report.view', '查看与导出报表', '查看授权范围内的学习记录和完成率']
+ ];
+ const accountScopeOptions = [
+  ['all', '全公司'],
+  ['department', '本部门'],
+  ['own', '本人范围']
+ ];
+ let accountFilters = {};
+ function usersView() {
+  const {query='', role='', dept='', status='current'} = accountFilters;
+  const users = S.accounts.filter(u =>
+   (!role || u.role===role) && (!dept || u.dept===dept) &&
+   (!status || (status==='current' ? u.status!=='removed' : u.status===status)) &&
+   (!query || [u.name,u.id].some(value=>value.toLowerCase().includes(query.toLowerCase())))
+  );
+  const rows = users.map(u => {
+   const self = u.id === connected.user.id;
+   const removed = u.status === 'removed';
+   const id = `data-id="${esc(u.id)}"`;
+   const toggle = u.status === 'active' ? '停用' : removed ? '恢复' : '启用';
+   const items = removed ? (self?'':btn(toggle,'account-toggle','',false,id)) : [
+    btn('编辑','account-edit','edit',false,id),
+    S.accountPassword ? btn('重置密码','account-password','shield',false,id) : '',
+    self ? '' : btn(toggle,'account-toggle','',false,id),
+    self ? '' : btn('删除','account-remove','trash',false,`${id} data-danger`)
+   ].join('');
+   return `<tr>
+    <td><strong>${esc(u.name)}</strong>${self?' <small class="meta">当前账号</small>':''}
+    <small class="account-id">${esc(u.id)}</small></td>
+    <td>${esc(u.dept)}</td><td>${esc(u.role)}</td>
+    <td>${chip(accountStates[u.status], u.status==='active'?'success':u.status==='disabled'?'amber':'neutral')}</td>
+    <td>${rowActions(u.name,items)}</td>
+   </tr>`;
+  }).join('');
+  return cardHead('用户管理', '维护账号、部门归属与角色。', btn('新增用户','account-add','plus',true)) +
+   `<form id="account-filters" class="panel filterbar" aria-label="用户筛选">
+    <div class="filter-search">
+     <div class="filter-query">${ic('search')}<input type="search" name="query" aria-label="搜索姓名或账号" placeholder="搜索姓名或账号" value="${esc(query)}"></div>
+     <button type="submit" class="btn primary">搜索</button>
+    </div>
+    <div class="filter-options">
+     <select name="dept" aria-label="所属部门" data-active="${Boolean(dept)}">${opt('',dept,'全部部门')}${depts.map(d=>opt(d,dept)).join('')}</select>
+     <select name="role" aria-label="用户角色" data-active="${Boolean(role)}">${opt('',role,'全部角色')}${S.rolePolicies.map(p=>opt(p.role,role)).join('')}</select>
+     <select name="status" aria-label="账号状态" data-active="${status!=='current'}">${opt('current',status,'未删除')}${opt('',status,'全部状态')}${Object.entries(accountStates).map(([v,l])=>opt(v,status,l)).join('')}</select>
+    </div>
+    ${action('重置','account-clear')}
+   </form>
+   ${filterTags([['query',query],['dept',dept],['role',role],['status',status==='current'?'':accountStates[status]||'全部状态']],'account-clear-filter')}
+   <section class="panel pad accounts-panel">
+    ${sectionHead(`用户列表 <span class="count">${users.length}</span>`)}
+    ${rows?table(['姓名 / 账号','所属部门','角色','状态','操作'],rows):empty('没有符合条件的用户。')}
+   </section>`;
+ }
+
+ const passwordHint='至少 8 位，包含大写字母、小写字母和特殊字符（如 !、@、#）。';
+
+ function editAccount(user) {
+  const self = user?.id === connected.user.id;
+  const departmentOptions = depts.map(dept => opt(dept,user?.dept??myDept)).join('');
+  modal(user ? '编辑用户' : '新增用户', `<form id="account-form">
+   <div class="formgrid">
+    <label class="field">登录账号<input name="id" maxlength="80" pattern="[a-zA-Z0-9_\\-]{1,80}" value="${esc(user?.id)}" autocomplete="off" ${user?'readonly':'required autofocus'}></label>
+    <label class="field">姓名<input name="name" maxlength="30" required value="${esc(user?.name)}" ${user?'autofocus':''}></label>
+    <label class="field">所属部门<select name="dept" required>${departmentOptions}</select></label>
+    <label class="field">角色<select name="role" ${self?'disabled':''}>${S.rolePolicies.map(p=>opt(p.role,user?.role??'学员')).join('')}</select></label>
+   </div>
+   ${user?'':`<div class="field">
+    <label for="initial-password">初始密码</label>
+    <div class="account-password-input">
+     <input id="initial-password" name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password"
+       aria-describedby="initial-password-hint" required>
+     <button type="button" class="linkbtn" data-act="account-password-visibility" aria-controls="initial-password" aria-label="显示初始密码">显示</button>
+    </div>
+    <small id="initial-password-hint">${passwordHint}</small>
+   </div>`}
+   ${user?`<input type="hidden" name="revision" value="${user.revision}">`:''}
+   <p class="error" role="alert" hidden></p>
+   <div class="actions account-form-actions">${btn('取消','close')}<button type="submit" class="btn primary">${user?'保存修改':'创建账号'}</button></div>
+  </form>`);
+ }
+
+ function changeAccountPassword(user) {
+  modal('重置密码', `<form id="account-password-form">
+   <p class="meta">${esc(user.name)} · ${esc(user.id)}</p>
+   <input type="hidden" name="id" value="${esc(user.id)}">
+   <input type="hidden" name="revision" value="${user.revision}">
+   <label class="field">新密码<input name="password" type="password" minlength="8" maxlength="128"
+    autocomplete="new-password" aria-describedby="new-password-hint" required autofocus></label>
+   <p class="footnote" id="new-password-hint">${passwordHint}</p>
+   <label class="field">确认密码<input name="confirmPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></label>
+   <p class="footnote">保存后该账号需要使用新密码重新登录。</p>
+   <p class="error" role="alert" hidden></p>
+   <div class="actions account-form-actions">${btn('取消','close')}<button type="submit" class="btn primary">保存密码</button></div>
+  </form>`);
+ }
+
+ function changeAccountStatus(user, status) {
+  const label = {active:user.status==='removed'?'恢复':'启用',disabled:'停用',removed:'删除'}[status];
+  const details = {
+   active:'账号可以使用现有密码登录。',
+   disabled:'账号将退出登录，课程、任务与学习记录会保留。',
+   removed:'账号将退出登录，课程、任务与学习记录会保留。可在「已删除」筛选中恢复。'
+  };
+  modal(label+'账号', `<form id="account-status-form">
+   ${confirmationImpact(user.name+' · '+user.id,details[status])}
+   <input type="hidden" name="id" value="${esc(user.id)}">
+   <input type="hidden" name="revision" value="${user.revision}">
+   <input type="hidden" name="status" value="${status}">
+   <p class="error" role="alert" hidden></p>
+   <div class="actions account-form-actions">${btn('取消','close')}<button type="submit" class="btn ${status==='removed'?'danger':'primary'}">确认${label}</button></div>
+  </form>`);
+ }
+
+ function rolesView(role) {
+  const policy = S.rolePolicies.find(p=>p.role===role) ?? S.rolePolicies[0];
+  const fixed = policy.role === '超级管理员';
+  return cardHead('角色权限','配置各角色可操作的功能与数据范围。') +
+   `<div class="role-settings">
+    <nav class="panel role-list" aria-label="选择角色">
+     ${S.rolePolicies.map(p=>`<a href="${href('roles',p.role)}" class="role-link" ${p===policy?'aria-current="page"':''}>
+      ${ic('shield')}<span>${esc(p.role)}</span>${ic('chevr')}</a>`).join('')}
+    </nav>
+    <section class="panel pad" aria-label="${esc(policy.role)}权限">
+     ${sectionHead(esc(policy.role), fixed?chip('固定权限','neutral'):'')}
+     <form id="role-form">
+      <input type="hidden" name="role" value="${esc(policy.role)}">
+      <input type="hidden" name="revision" value="${policy.revision}">
+      <label class="field">数据范围<select name="scope" ${fixed?'disabled':''}>
+       ${accountScopeOptions.map(([value,label])=>opt(value,policy.scope,label)).join('')}
+      </select></label>
+      <p class="footnote">${fixed?'拥有全部权限，不可修改。':'本部门可查看本部门学员在共享课程中的记录。本人范围可管理自己创建的课程、查看这些课程的报表，及向自己指派任务。'}</p>
+      <fieldset class="permission-options" ${fixed?'disabled':''}>
+       <legend>功能权限</legend>
+       ${permissionOptions.map(([value,label,detail])=>`<label class="permission-option">
+        <input type="checkbox" name="permissions" value="${value}" ${policy.permissions.includes(value)?'checked':''}>
+        <span><strong>${label}</strong><small>${detail}</small></span>
+       </label>`).join('')}
+       ${fixed?`<label class="permission-option"><input type="checkbox" checked disabled><span><strong>管理用户与角色</strong><small>维护账号和配置角色权限</small></span></label>`:''}
+      </fieldset>
+      ${fixed?'':'<p class="error" role="alert" hidden></p><div class="actions account-form-actions"><button type="submit" class="btn primary">保存权限</button></div>'}
+     </form>
+    </section>
+   </div>`;
+ }
+
+
+ function loginCopyView() {
+  const copy = S.loginCopy;
+  const fields = [
+   ['siteTitle','平台标题',32],
+   ['formTitle','登录标题',40],
+   ['message','登录提示或寄语',160]
+  ];
+
+   const logoControls = Object.hasOwn(copy,'hasLogo')?`<fieldset class="permission-options">
+    <legend>登录页 Logo</legend>
+    ${copy.hasLogo?`<img class="login-brand-image login-logo-preview" src="/login-logo?v=${copy.revision}" alt="当前登录页 Logo">`:'<p class="footnote">当前使用语景橙默认标识。</p>'}
+    <label class="field">上传 Logo<input type="file" name="logoFile" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"></label>
+    <p class="footnote">支持 PNG、JPG、WebP，最大 1 MB。</p>
+    ${copy.hasLogo?'<label class="check"><input name="resetLogo" type="checkbox">恢复语景橙默认标识</label>':''}
+   </fieldset>`:'';
+  return cardHead('平台设置', '可以填写账号提示，也可以换成一句寄语。',
+   '<a class="btn" href="/login" target="_blank" rel="noopener">查看登录页</a>') +
+   `<section class="panel pad">
+    <form id="login-copy-form">
+     <input type="hidden" name="revision" value="${copy.revision}">
+     ${fields.map(([key,label,limit])=>`<label class="field">${label}
+      <input name="${key}" value="${esc(copy[key])}" maxlength="${limit}" required>
+     </label>`).join('')}
+${logoControls}
+     <p class="error" role="alert" hidden></p>
+     <div class="actions account-form-actions"><button type="submit" class="btn primary">保存设置</button></div>
+    </form>
+   </section>`;
+ }
+
+ if (connected) {
+  document.addEventListener('click', e => {
+   const button = e.target.closest('[data-act^="account-"]');
+   if (!button || !canManageUsers()) return;
+   e.preventDefault();
+   const {act,id} = button.dataset;
+   if (act==='account-add') return editAccount();
+   if (act==='account-password-visibility') {
+    const input=button.form.elements.namedItem('password');
+    const revealed=input.type==='password';
+    input.type=revealed?'text':'password';
+    button.textContent=revealed?'隐藏':'显示';
+    button.setAttribute('aria-label',button.textContent+'初始密码');
+    return;
+   }
+   if (act==='account-clear') { accountFilters = {}; render(); return; }
+   if (act==='account-clear-filter' && ['query','dept','role','status'].includes(button.dataset.val)) {
+    const key=button.dataset.val;
+    delete accountFilters[key];
+    render();
+    document.querySelector(`#account-filters [name="${key}"]`)?.focus({preventScroll:true});
+    return;
+   }
+   const user = S.accounts.find(item=>item.id===id);
+   if (!user) return;
+   if (act==='account-edit') editAccount(user);
+   if (act==='account-password') changeAccountPassword(user);
+   if (act==='account-remove') changeAccountStatus(user,'removed');
+   if (act==='account-toggle') changeAccountStatus(user,user.status==='active'?'disabled':'active');
+  });
+  document.addEventListener('input', e => {
+   const form = e.target.closest('#role-form, #login-copy-form');
+   if (form) form.dataset.dirty = '';
+  });
+  document.addEventListener('submit', async e => {
+   const form = e.target;
+   // The login account input is named "id" and shadows the form's id property.
+   const formId = form.getAttribute('id');
+   if (!['account-filters','account-form','account-password-form','account-status-form','role-form','login-copy-form'].includes(formId)) return;
+   e.preventDefault();
+   e.stopImmediatePropagation();
+   if (!canManageUsers() || form.dataset.saving) return;
+   const fields = new FormData(form);
+   const values = Object.fromEntries(fields);
+   if (formId==='account-filters') {
+    accountFilters = {...values,query:values.query.trim()};
+    render();
+    return;
+   }
+   if (values.revision) values.revision = Number(values.revision);
+   const policy = formId==='role-form';
+   const loginCopy = formId==='login-copy-form';
+   const password = formId==='account-password-form';
+   if (policy) values.permissions = fields.getAll('permissions');
+   const submit = form.querySelector('button[type=submit]');
+   if (!submit || submit.disabled) return;
+   const error = form.querySelector('.error');
+   error.hidden = true;
+   if (password && values.password !== values.confirmPassword) {
+    error.textContent = '两次填写的密码不一致。';
+    error.hidden = false;
+    return;
+   }
+   if (password) delete values.confirmPassword;
+   const submitLabel = submit.textContent;
+   form.dataset.saving = '1';
+   submit.disabled = true;
+   submit.textContent = '正在提交…';
+   try {
+    if(loginCopy) {
+     const file=values.logoFile, reset=values.resetLogo;
+     delete values.logoFile;
+     delete values.resetLogo;
+     if(file?.name) {
+      if(reset)throw Error('请选择上传新 Logo 或恢复默认。');
+      if(!file.size||file.size>1024*1024)throw Error('请选择不超过 1 MB 的 Logo 图片。');
+      const dataUrl=await new Promise((resolve,reject)=>{
+       const reader=new FileReader();
+       reader.onload=()=>resolve(String(reader.result));
+       reader.onerror=()=>reject(Error('无法读取 Logo 文件，请重新选择。'));
+       reader.readAsDataURL(file);
+      });
+      const extension=file.name.split('.').at(-1).toLowerCase();
+      values.logoMime={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp'}[extension]||file.type;
+      values.logoAction='upload';
+      values.logoData=dataUrl.split(',',2)[1];
+     }else if(reset) values.logoAction='reset';
+    }
+    await post(password?'account-password':loginCopy?'login-copy':policy?'role-policy':'account', values);
+    if(password && values.id===connected.user.id) {
+     location.assign('/login');
+     return;
+    }
+    const success = password?'密码已修改':loginCopy?'平台设置已保存':policy?'角色权限已保存':
+     formId==='account-status-form'?{active:'账号已启用',disabled:'账号已停用',removed:'账号已删除'}[values.status]:
+     values.revision?'账号已更新':'账号已创建';
+    try {
+     await updateServerView();
+    } catch {
+     if (dlg.contains(form)) closeModal();
+     toast(success+'，请刷新页面查看。');
+     return;
+    }
+    toast(success);
+   } catch (err) {
+    error.textContent = err.message;
+    error.hidden = false;
+   } finally {
+    submit.disabled = false;
+    submit.textContent = submitLabel;
+    delete form.dataset.saving;
+   }
+  }, true);
+ }

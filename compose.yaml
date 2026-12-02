@@ -1,0 +1,53 @@
+name: zhixu-academy
+x-runtime: &runtime
+  user: "${ACADEMY_UID:-1000}:${ACADEMY_GID:-1000}"
+  init: true
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  volumes:
+    - type: bind
+      source: ${ACADEMY_DATA_DIR:-${HOME}/.local/share/zhixu-academy/data}
+      target: /data
+      bind:
+        create_host_path: false
+
+x-image-labels: &image-labels
+  org.opencontainers.image.version: "${ACADEMY_VERSION:-v0.3.23}"
+
+services:
+  academy:
+    <<: *runtime
+    image: "zhixu-academy-academy:${ACADEMY_VERSION:-v0.3.23}"
+    build:
+      context: .
+      target: academy
+      labels: *image-labels
+    ports:
+      - "${ACADEMY_HOST:-127.0.0.1}:${ACADEMY_PORT:-8765}:8765"
+    environment:
+      ACADEMY_DEMO: "${ACADEMY_DEMO:-0}"
+      ACADEMY_MEDIA_WORKER: "1"
+      ACADEMY_PUBLIC_ORIGIN: "${ACADEMY_PUBLIC_ORIGIN:-}"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8765/healthz', timeout=3).read()"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+  media-worker:
+    <<: *runtime
+    image: "zhixu-academy-media-worker:${ACADEMY_VERSION:-v0.3.23}"
+    build:
+      context: .
+      target: media-worker
+      labels: *image-labels
+    network_mode: none
+    depends_on:
+      academy:
+        condition: service_healthy

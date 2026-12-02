@@ -1,0 +1,602 @@
+"""Run with Python 3.9+ using only standard library modules."""
+import argparse
+import getpass
+import html
+import json
+import math
+import mimetypes
+import os
+import re
+import secrets
+import sys
+import tempfile
+import time
+import uuid
+from contextlib import closing
+from http.cookies import SimpleCookie
+from pathlib import Path
+from socketserver import ThreadingMixIn
+from urllib.parse import parse_qs, unquote
+from wsgiref.simple_server import WSGIServer, make_server
+from model import *
+from accounts import user_command
+from course_admin import organize_courses, publish_reviewed_course, save_trash_retention
+from catalog import catalog_command
+import assessment
+import engagement
+import media
+import operations
+from pptx_preview import PreviewError, preview_pptx, read_picture
+
+ROOT=Path(__file__).resolve().parents[1]
+PUBLIC=ROOT/"dist"
+CONFIG=ROOT/"runtime"
+MIME_PPT=media.PPTX
+COURSE_UPLOAD_MAX_BYTES = 1024 ** 3
+MIMES={".pptx":MIME_PPT,".pdf":media.PDF,".webm":"video/webm",".mp4":"video/mp4",".vtt":"text/vtt"}
+MEDIA_WORKER=os.environ.get("ACADEMY_MEDIA_WORKER")=="1"
+PUBLIC_ORIGIN=os.environ.get("ACADEMY_PUBLIC_ORIGIN","").rstrip("/")
+SAMPLE_POSTERS={str(Path(name).with_suffix(".jpg")): name for name in SAMPLE_MEDIA}
+STATUSES={200:"OK",201:"Created",206:"Partial Content",303:"See Other",400:"Bad Request",401:"Unauthorized",403:"Forbidden",404:"Not Found",405:"Method Not Allowed",409:"Conflict",413:"Payload Too Large",416:"Range Not Satisfiable",429:"Too Many Requests",500:"Internal Server Error"}
+def reply(status,body=b"",kind="application/json; charset=utf-8",headers=()):
+    if not isinstance(body,bytes):body=body.encode("utf-8")
+    return status,[("Content-Type",kind),("Content-Length",str(len(body))),*headers],[body]
+
+def json_reply(value,status=200):return reply(status,dumps(value))
+def redirect(path,extra=()):return reply(303,b"","text/plain",[("Location",path),*extra])
+def cookie_token(env):
+    h=SimpleCookie()
+    try:h.load(env.get("HTTP_COOKIE",""))
+    except Exception:return ""
+    return h["academy_session"].value if "academy_session" in h else ""
+
+def user_for(db,env):
+    token=hashlib.sha256(cookie_token(env).encode()).hexdigest()
+    row = db.execute(
+        """SELECT u.id,u.name,u.dept,u.role FROM sessions s JOIN users u ON s.user=u.id
+        WHERE s.token=? AND s.expires>? AND u.status='active'""",
+        (token, time.time()),
+    ).fetchone()
+    if row:
+        policy = role_policy(db, row["role"])
+        return dict(row, scope=policy["scope"], permissions=policy["permissions"])
+
+def content_length(env, maximum, limit_message="上传内容超出本次试用限制。"):
+    try:
+        length = int(env.get("CONTENT_LENGTH") or 0)
+    except ValueError:
+        raise Problem(400, "无效的请求长度。")
+    require(length >= 0, "无效的请求长度。")
+    require(length <= maximum, limit_message, 413)
+    return length
+
+def data_in(env, maximum):
+    return env["wsgi.input"].read(content_length(env, maximum))
+
+def login_page(db,error="",status=200):
+    settings = login_copy(db)
+    copy = {key:html.escape(settings[key]) for key in ("siteTitle","formTitle","message")}
+    brand = (
+        f'<img class="login-brand-image" src="/login-logo?v={settings["revision"]}" alt="{copy["siteTitle"]} Logo">'
+        if settings["hasLogo"] else
+        '<div class="loginbrand oen-lockup" role="img" aria-label="语景橙 Orange English">'
+        '<span class="oen-wordmark" aria-hidden="true"><strong>语景橙</strong><small>ORANGE<br>ENGLISH</small></span></div>'
+    )
+    alert = f'<p class="error" role="alert">{html.escape(error)}</p>' if error else ""
+    body = f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width,initial-scale=1">
+ <meta name="theme-color" content="#ff6600">
+ <title>账号登录 · {copy['siteTitle']}</title>
+ <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+ <main class="loginpage">
+  <section class="loginform" aria-label="账号登录">
+   <div class="loginmast">{brand}<h1>{copy['siteTitle']}</h1></div>
+   <h2>{copy['formTitle']}</h2>
+   <p class="footnote">{copy['message']}</p>
+   <form id="login-form" action="/login" method="post">
+    <label class="field">账号<input name="username" autocomplete="username" required autofocus placeholder="请输入账号"></label>
+    <label class="field">密码<input name="password" type="password" autocomplete="current-password" enterkeyhint="go" required placeholder="请输入密码"></label>
+    {alert}
+    <button type="submit" class="btn primary">登录</button>
+   </form>
+  </section>
+  <div class="loginintro" aria-hidden="true"></div>
+ </main>
+ <script>
+  const loginForm = document.getElementById('login-form');
+  document.addEventListener('keydown', event => {{
+   if (event.key !== 'Enter' || event.isComposing || event.defaultPrevented ||
+       event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+   const {{username, password}} = loginForm.elements;
+   const atPage = event.target === document.body || event.target === document.documentElement;
+   if (event.target !== username && event.target !== password && !(atPage && username.value && password.value)) return;
+   event.preventDefault();
+   if (!event.repeat) loginForm.requestSubmit();
+  }});
+ </script>
+</body>
+</html>"""
+    return reply(status,body,"text/html; charset=utf-8")
+
+
+def login(db,env):
+    vals=parse_qs(data_in(env,8192).decode(),max_num_fields=4)
+    name=vals.get("username",[""])[0];password=vals.get("password",[""])[0]
+    key=env.get("REMOTE_ADDR","local")+":"+name[:60];now=time.time()
+    db.execute("DELETE FROM throttle WHERE expires<=?",(now,))
+    prior=db.execute("SELECT count FROM throttle WHERE key=?",(key,)).fetchone()
+    if prior and prior[0]>=12:return login_page(db,"登录失败次数过多，请在 10 分钟后重试。",429)
+    u=db.execute("SELECT * FROM users WHERE id=?",(name,)).fetchone()
+    actual=pw_hash(password,u["salt"] if u else "00"*16)
+    if not u or u["status"] != "active" or not hmac.compare_digest(actual,u["pw"]):
+        db.execute("INSERT INTO throttle VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=count+1",(key,now+600))
+        return login_page(db,"账号或密码有误。",401)
+    db.execute("DELETE FROM throttle WHERE key=?",(key,));db.execute("DELETE FROM sessions WHERE expires<=?",(now,))
+    token=secrets.token_urlsafe(36);db.execute("INSERT INTO sessions VALUES(?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),u["id"],now+12*3600));audit(db,u,"登录",name)
+    secure="; Secure" if env["wsgi.url_scheme"]=="https" or PUBLIC_ORIGIN.startswith("https://") else ""
+    return redirect("/",[("Set-Cookie","academy_session="+token+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200"+secure)])
+
+def file_response(env,path,mime,name=None):
+    require(path.is_file(),"资源不存在。",404);size=path.stat().st_size;start,end=0,size-1;status=200
+    headers=[("Content-Type",mime),("Accept-Ranges","bytes")]
+    if name:
+        from urllib.parse import quote
+        headers.append(("Content-Disposition","attachment; filename*=UTF-8''"+quote(name,safe="")))
+    r=env.get("HTTP_RANGE")
+    if r:
+        m=re.fullmatch(r"bytes=(\d*)-(\d*)",r);require(m and (m[1] or m[2]),"无效的资源范围。",416)
+        if m[1]:start=int(m[1]);end=min(end,int(m[2])) if m[2] else end
+        else:start=max(0,size-int(m[2]))
+        if not 0<=start<=end<size:return reply(416,b"",mime,[("Content-Range",f"bytes */{size}")])
+        status=206;headers.append(("Content-Range",f"bytes {start}-{end}/{size}"))
+    headers.append(("Content-Length",str(end-start+1)))
+    def stream():
+        with path.open("rb") as f:
+            f.seek(start);left=end-start+1
+            while left:
+                chunk=f.read(min(left,65536))
+                if not chunk:break
+                left-=len(chunk);yield chunk
+    return status,headers,stream() if env["REQUEST_METHOD"]!="HEAD" else []
+
+def asset_allowed(db,u,field,key,download=False):
+    def references(item):
+        if field == "cover":
+            return item.get("cover") == key or any(ch.get("poster") == key for ch in item["chapters"])
+        return any(ch.get(field) == key for ch in item["chapters"])
+
+    for row in db.execute("SELECT body,draft FROM courses WHERE deleted_at IS NULL"):
+        c=json.loads(row["body"])
+        if owns_scope(u,c):
+            for item in [c]+([json.loads(row["draft"])] if row["draft"] else []):
+                if references(item):return True
+        if shared(u,c) and (not download or c.get("download")) and references(c):return True
+    return False
+
+def upload_asset(db, env, user):
+    require(allowed_editor(user), "无权上传课件。", 403)
+    filename = Path(unquote(env.get("HTTP_X_FILE_NAME", ""))).name
+    ext = Path(filename).suffix.lower()
+    mime = MIMES.get(ext) or COVER_TYPES.get(ext)
+    require(mime and len(filename) <= 240, "支持 MP4、WebM、PPTX、PDF、VTT 与 JPG、PNG、WebP 封面。")
+    require(mime != media.PDF or MEDIA_WORKER,"PDF 预览需要启用容器版转换服务。")
+    is_cover = ext in COVER_TYPES
+    if is_cover:
+        limit, label = 5 * 1024 ** 2, "5 MB"
+    elif mime == "text/vtt":
+        limit, label = 1024 ** 2, "1 MB"
+    else:
+        limit, label = COURSE_UPLOAD_MAX_BYTES, "1 GB"
+    size = content_length(env, limit, f"此文件超过上传上限 {label}。")
+    require(size > 0, "文件为空。")
+
+    files = CONFIG / "media"
+    key = str(uuid.uuid4())
+    original = files / key
+    page_index = files / (key + ".slides.json")
+    stored = False
+    pending = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=files, prefix=".upload-", delete=False) as target:
+            pending = Path(target.name)
+            remaining = size
+            while remaining:
+                chunk = env["wsgi.input"].read(min(1024 * 1024, remaining))
+                require(chunk, "上传中断，文件未接收完整，请重试。")
+                target.write(chunk)
+                remaining -= len(chunk)
+        result = {"id": key}
+        detail = {}
+        if is_cover:
+            require(cover_matches(pending.read_bytes(), mime), "封面图片格式无效。")
+        if mime == MIME_PPT:
+            try:
+                slides, pictures = preview_pptx(pending)
+            except PreviewError as error:
+                raise Problem(400, str(error)) from error
+            result.update(slides=slides, pptImages=[len(parts) for parts in pictures])
+            detail.update(slides=result["slides"],pptImages=result["pptImages"])
+            result["quickPreview"] = media.has_pptx_preview(detail)
+            page_index.write_text(dumps(pictures), encoding="utf-8")
+        elif mime == media.PDF:
+            from worker import pages_for_pdf
+            import subprocess
+            with pending.open("rb") as source:
+                require(source.read(5)==b"%PDF-","请选择有效的 PDF 文件。")
+            try:
+                pages = pages_for_pdf(pending)
+            except (ValueError,OSError,subprocess.SubprocessError):
+                raise Problem(400,"PDF 无法预览，请检查文件或移除密码保护。")
+            slides = [[f"第 {page} 页"] for page in range(1,pages+1)]
+            result.update(slides=slides)
+            detail.update(slides=slides)
+        elif mime == "text/vtt":
+            require(pending.read_text(encoding="utf-8-sig").startswith("WEBVTT"),"请选择有效的 WebVTT 字幕。")
+        elif mime.startswith("video/"):
+            if MEDIA_WORKER:
+                from worker import inspect_video
+                metadata = inspect_video(pending, mime)
+                require(metadata, "无法读取视频。请检查文件是否完整，且格式与扩展名一致。")
+                detail.update(metadata)
+                result["duration"] = metadata["duration"]
+            elif env.get("HTTP_X_VIDEO_DURATION"):
+                seconds = float(env["HTTP_X_VIDEO_DURATION"])
+                require(math.isfinite(seconds) and 0<seconds<86400,"视频时长无效。")
+                detail["duration"] = seconds
+        if MEDIA_WORKER and (mime in (MIME_PPT, media.PDF) or mime.startswith("video/")):
+            status = "direct" if detail.get("direct") else "queued"
+            detail["status"] = result["status"] = status
+
+        # Open the SQLite write transaction only after streaming and parsing.
+        db.execute("BEGIN IMMEDIATE")
+        active = user_for(db, env)
+        require(active and active["id"] == user["id"] and allowed_editor(active), "登录已过期或上传权限已变更。", 403)
+        pending.replace(original)
+        db.execute("INSERT INTO assets VALUES(?,?,?,?,?)", (key, user["id"], filename, mime, size))
+        if detail:
+            media.save_details(db,key,detail)
+        db.commit()
+        stored = True
+        return json_reply(result, 201)
+    finally:
+        if pending is not None:
+            pending.unlink(missing_ok=True)
+        if not stored:
+            page_index.unlink(missing_ok=True)
+            original.unlink(missing_ok=True)
+
+
+def slide_image(db, env, user, path):
+    match = re.fullmatch(r"/api/slide-image/([0-9a-f-]{36})/(\d{1,4})/([0-2])", path)
+    require(match, "PPT 图片不存在。", 404)
+    key, page, image = match.groups()
+    record = db.execute("SELECT * FROM assets WHERE id=?", (key,)).fetchone()
+    require(record and record["type"] == MIME_PPT, "PPT 图片不存在。", 404)
+    require((record["owner"] == user["id"] and allowed_editor(user)) or asset_allowed(db, user, "asset", key),
+            "没有该课件的访问权限。", 403)
+    slides = media.details(db, key).get("slides")
+    require(slides is None or int(page) < len(slides), "PPT 图片不存在。", 404)
+    source = CONFIG / "media" / key
+    try:
+        pages = json.loads(source.with_suffix(".slides.json").read_text(encoding="utf-8"))
+        name = pages[int(page)][int(image)]
+    except (OSError, IndexError, ValueError):
+        raise Problem(404, "PPT 图片不存在。")
+    picture = read_picture(source, name)
+    require(picture, "这张图片无法在线预览。", 404)
+    data, mime = picture
+    return reply(200, data, mime)
+
+
+def get_task(db,key):
+    row=db.execute("SELECT body FROM tasks WHERE id=?",(key,)).fetchone();require(row,"任务不存在。",404);return json.loads(row[0])
+
+def site_snapshot(db,user):
+    conf = operations.settings(db)
+    announcements = operations.announcements(db,user)
+    operations.sync_announcement_notices(db,user,announcements)
+    current = snapshot(db,user,conf["reminderDays"])
+    state = current["state"]
+    state["siteSettings"] = conf
+    state["announcements"] = announcements
+    state["operationsManager"] = operations.operations_manager(user)
+    live = operations.stored_rows(db,"live_sessions")
+    state["liveSessions"] = [item for item in live if item["published"] and item["audience"] in ("全公司",user["dept"])]
+    if state["operationsManager"]:
+        state["managedLive"] = live
+    state["renditions"] = media.rendition_status(db,state["courses"])
+    return current
+
+def rendered_asset(db,env,user,path):
+    match=re.fullmatch(
+        r"/api/stream/([0-9a-f-]{36})/(master\.m3u8|(?:standard|high)\.(?:mp4|m3u8)|(?:standard|high)-\d{5}\.ts|poster\.jpg|page-[1-9]\d{0,3}\.jpg)",path
+    )
+    require(match,"资源不存在。",404)
+    key,name=match.groups()
+    row=db.execute("SELECT * FROM assets WHERE id=?",(key,)).fetchone()
+    require(row and media.details(db,key).get("status")=="ready","预览资源尚未就绪。",404)
+    require((allowed_editor(user) and (row["owner"]==user["id"] or user["scope"]=="all"))
+            or asset_allowed(db,user,"asset",key),"没有该资源的访问权限。",403)
+    mime={".mp4":"video/mp4",".jpg":"image/jpeg",".m3u8":"application/vnd.apple.mpegurl",".ts":"video/mp2t"}
+    file=CONFIG/"rendered"/key/name
+    require(file.is_file(),"预览资源不存在。",404)
+    return file_response(env,file,mime[file.suffix])
+
+EXTRA_COMMANDS = {
+    "catalog":catalog_command,
+    "announcement":operations.save_announcement,
+    "discussion":operations.submit_discussion,
+    "moderation":operations.moderate,
+    "reject-course":operations.reject_course,
+    "quiz":assessment.save_quiz,
+    "take-quiz":assessment.take_quiz,
+    "live":engagement.save_live,
+    "reward":engagement.save_reward,
+    "redeem":engagement.redeem,
+    "fulfill":engagement.fulfill,
+}
+
+def command(db,u,name,v):
+    if name == "course-organize":
+        return organize_courses(db,u,v)
+    if name == "course-trash-settings":
+        require(MEDIA_WORKER, "自动清理需要后台服务。", 409)
+        return save_trash_retention(db,u,v)
+    if name == "feature-course":
+        return feature_course(db,u,v)
+    if name == "login-copy":
+        return save_login_copy(db,u,v)
+    if name in ("account", "account-password", "role-policy"):
+        return user_command(db, u, name, v)
+    if name in EXTRA_COMMANDS:
+        return EXTRA_COMMANDS[name](db,u,v) or {"ok":True}
+    if name == "queue-asset":
+        require(MEDIA_WORKER,"需要启用容器版转换服务。")
+        media.queue_asset(db,u,v)
+        return {"ok":True}
+    if name=="course":return save_course(db,u,v)
+    if name=="course-review-publish":return publish_reviewed_course(db,u,v)
+    elif name in ("unpublish", "republish"):
+        row, course = course_row(db, v.get("id"))
+        republishing = name == "republish"
+        label = "上架" if republishing else "下架"
+        require(has(u, PUBLISH) and owns_scope(u, course), f"无权{label}该课程。", 403)
+        require(v.get("revision") == row["rev"], "课程已更新，请刷新后重试。", 409)
+        previous = "已下架" if republishing else "已发布"
+        require(course["status"] == previous, f"只有{previous}课程才能{label}。", 409)
+        if republishing:
+            require(course.get("version", 0) > 0, "这门课程还没有已发布版本，请先完成审核发布。", 409)
+        course["status"] = "已发布" if republishing else "已下架"
+        db.execute("UPDATE courses SET body=?,rev=rev+1 WHERE id=?", (dumps(course), course["id"]))
+        audit(db, u, label, course["id"])
+    elif name=="task":
+        require(has(u, ASSIGN),"无权指派任务。",403);_,c=course_row(db,v.get("course"))
+        require(u["scope"] == "all" or shared(u, c), "课程不在任务指派范围内。", 403)
+        require(c["status"]=="已发布","课程尚未发布。");due=dt.date.fromisoformat(v.get("due",""));require(due.isoformat()>=today(),"截止日期已过。")
+        require(isinstance(v.get("people"),list) and all(isinstance(p,str) for p in v["people"]),"请选择指派人员。")
+        ids=sorted({u["id"] if p=="me" else p for p in v["people"]});require(0<len(ids)<=500,"请选择 1 至 500 名人员。")
+        for p in ids:
+            who=db.execute("SELECT id,dept,status FROM users WHERE id=?",(p,)).fetchone()
+            require(who and who["status"] == "active" and can_assign_to(u,who) and shared(who,c),
+                    "部分人员未启用或超出指派范围。",403)
+        # Client-generated IDs make a repeated submit idempotent.
+        key=v.get("id","");require(ID.fullmatch(key),"任务编号无效。")
+        old=db.execute("SELECT body FROM tasks WHERE id=?",(key,)).fetchone()
+        if old:
+            require(json.loads(old[0])["creator"]==u["id"],"任务编号冲突。",409);return
+        task=dict(id=key,course=c["id"],due=due.isoformat(),people=ids,source=u["dept"],creator=u["id"],late=v.get("late") is True)
+        db.execute("INSERT INTO tasks VALUES(?,?)",(key,dumps(task)))
+        for p in ids:notify(db,p,"收到新的学习任务",f'请在 {due} 前完成「{c["title"]}」。')
+        audit(db,u,"指派",key)
+    elif name=="remind":
+        t=get_task(db,v.get("id"))
+        roster = {p["id"]:p for p in db.execute("SELECT id,dept,status FROM users")}
+        require(can_manage_task(u,t,roster),"无权催办该任务。",403)
+        _,c=course_row(db,t["course"]);total=0
+        for p in t["people"]:
+            if p in roster and roster[p]["status"] == "active" and not completion(db,p,c,t["late"],t["due"]):
+                notify(db,p,"学习任务催办",f'{c["title"]} · 截止日期 {t["due"]}。');total+=1
+        t["reminded"]=today();db.execute("UPDATE tasks SET body=? WHERE id=?",(dumps(t),t["id"]));audit(db,u,"催办",t["id"]);return {"count":total}
+    elif name=="progress":
+        record = progress(db,u,v)
+        if record["done"]:
+            engagement.award_course(db,u,course_row(db,v.get("course"))[1])
+        return {"record":record}
+    elif name=="note":
+        _, course = course_row(db, v.get("course"))
+        require(shared(u, course), "无权访问该课程。", 403)
+        chapter = v.get("chapter")
+        require(any(ch["id"] == chapter for ch in course["chapters"]), "章节不存在。")
+        value = v.get("value")
+        require(isinstance(value, str) and 0 < len(value.strip()) <= 8000, "请输入 1–8000 字的笔记。")
+        value = value.strip()
+        request_id = v.get("requestId")
+        if request_id is None:
+            request_id = uuid.uuid4().hex
+        require(isinstance(request_id, str) and ID.fullmatch(request_id), "笔记请求编号无效。")
+        key = (course["id"], chapter, u["id"], request_id)
+        saved_at = dt.datetime.now(dt.timezone.utc).isoformat()
+        db.execute("""INSERT INTO lesson_notes(course,chapter,person,request_id,value,saved_at) VALUES(?,?,?,?,?,?)
+                      ON CONFLICT(course,chapter,person,request_id) DO NOTHING""", (*key,value,saved_at))
+        saved = db.execute("""SELECT id,value,saved_at FROM lesson_notes
+                              WHERE course=? AND chapter=? AND person=? AND request_id=?""", key).fetchone()
+        require(saved["value"] == value, "笔记请求已用于保存其他内容。", 409)
+        return {"ok":True, "id":saved["id"], "value":saved["value"], "savedAt":saved["saved_at"]}
+    elif name=="fav":
+        _,c=course_row(db,v.get("course"));require(shared(u,c),"无权访问该课程。",403)
+        db.execute("INSERT OR REPLACE INTO personal VALUES(?,?,?,?)",
+                   (u["id"],name,c["id"],"1" if v.get("value") else "0"))
+    elif name=="read":
+        if v.get("id") is None:db.execute("UPDATE notices SET seen=1 WHERE person=?",(u["id"],))
+        else:db.execute("UPDATE notices SET seen=1 WHERE person=? AND id=?",(u["id"],v["id"]))
+    else:raise Problem(404,"接口不存在。")
+    return {"ok":True}
+
+def routes(db,env):
+    path=env.get("PATH_INFO","/");method=env["REQUEST_METHOD"]
+    if method=="POST":
+        origin=env.get("HTTP_ORIGIN");actual=PUBLIC_ORIGIN or env["wsgi.url_scheme"]+"://"+env.get("HTTP_HOST","")
+        require(not origin or origin==actual,"请求来源不匹配。",403)
+        if path != "/api/upload":
+            db.execute("BEGIN IMMEDIATE")
+    else:require(method in ("GET","HEAD"),"请求方法无效。",405)
+    if path=="/healthz" and method!="POST":
+        db.execute("SELECT 1 FROM users LIMIT 1").fetchone()
+        return json_reply({"ready":True})
+    if path=="/login":return login(db,env) if method=="POST" else login_page(db)
+    if path=="/login-logo" and method!="POST":
+        logo=db.execute("SELECT logo,logo_mime FROM login_copy WHERE id=1 AND logo IS NOT NULL").fetchone()
+        require(logo,"Logo 不存在。",404)
+        return reply(200,logo["logo"],logo["logo_mime"])
+    if path=="/style.css" and method!="POST":return file_response(env,PUBLIC/"style.css","text/css")
+    u=user_for(db,env)
+    if not u:
+        if path.startswith("/api/"):raise Problem(401,"登录已过期，请重新登录。")
+        return redirect("/login")
+    if path=="/logout" and method=="POST":
+        db.execute("DELETE FROM sessions WHERE token=?",(hashlib.sha256(cookie_token(env).encode()).hexdigest(),));return redirect("/login",[("Set-Cookie","academy_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict")])
+    if path in ("/","/index.html") and method!="POST":
+        cfg=dumps(dict(site_snapshot(db,u), supportsCovers=True, supportsRepublish=True, supportsLargePptx=True,
+                       supportsOperations=True, supportsConversion=MEDIA_WORKER)).replace("<","\\u003c")
+        content=(PUBLIC/"index.html").read_text().replace('<script src="art.js">','<script>window.academyServer='+cfg+';</script><script src="art.js">')
+        return reply(200,content,"text/html; charset=utf-8")
+    if path=="/api/state" and method=="GET":return json_reply(site_snapshot(db,u))
+    if method=="GET":
+        query = parse_qs(env.get("QUERY_STRING",""),max_num_fields=5)
+        param = lambda k: query.get(k,[""])[0]
+        if path=="/api/rewards":return json_reply(engagement.reward_view(db,u))
+        if path=="/api/library":return json_reply(media.library(db,u))
+        if path=="/api/resource":return json_reply(media.resource(db,u,param("id")))
+        if path=="/api/audit":return json_reply(operations.audit_rows(db,u))
+        if path=="/api/discussions":return json_reply(operations.course_discussions(db,u,course_row(db,param("course"))[1]))
+        if path=="/api/quiz":return json_reply(assessment.quiz_view(db,u,course_row(db,param("course"))[1],param("edit")=="1"))
+    if path=="/api/upload" and method=="POST":
+        return upload_asset(db, env, u)
+    if path.startswith("/api/slide-image/") and method!="POST":
+        return slide_image(db, env, u, path)
+    if path.startswith("/api/stream/") and method!="POST":
+        return rendered_asset(db,env,u,path)
+    if path.startswith("/api/media/") and method!="POST":
+        key=path.rsplit("/",1)[-1];require(ASSET.fullmatch(key),"无效资源编号。",404)
+        rec=db.execute("SELECT * FROM assets WHERE id=?",(key,)).fetchone();require(rec,"资源不存在。",404)
+        require(rec["type"] not in (MIME_PPT,media.PDF), "PPT / PDF 课件仅支持在线预览。", 403)
+        is_cover = rec["type"] in COVER_TYPES.values()
+        is_captions = rec["type"] == "text/vtt"
+        original=not (is_cover or is_captions) and env.get("QUERY_STRING")=="download=1"
+        require(not original or operations.settings(db)["videoDownload"],"全站已关闭视频下载。",403)
+        field = "cover" if is_cover else "captions" if is_captions else "asset"
+        require((allowed_editor(u) and (rec["owner"]==u["id"] or u["scope"]=="all"))
+                or asset_allowed(db,u,field,key,original),"没有该资源的访问权限。",403)
+        return file_response(env,CONFIG/"media"/key,rec["type"],rec["filename"] if original else None)
+    if path.startswith("/api/") and method=="POST":
+        require(env.get("CONTENT_TYPE","").split(";")[0]=="application/json","请求格式无效。")
+        v=json.loads(data_in(env,6*1024*1024));require(isinstance(v,dict),"请求格式无效。")
+        return json_reply(command(db,u,path[5:],v))
+    if method!="POST":
+        if path[1:] in SAMPLE_POSTERS:
+            require(allowed_editor(u) or asset_allowed(db,u,"src",SAMPLE_POSTERS[path[1:]]),"没有该资源的访问权限。",403)
+            return file_response(env,PUBLIC/path[1:],"image/jpeg")
+        if path.lstrip("/") in SAMPLE_MEDIA:
+            download=env.get("QUERY_STRING")=="download=1"
+            require(not download or operations.settings(db)["videoDownload"],"全站已关闭视频下载。",403)
+            require(allowed_editor(u) or asset_allowed(db,u,"src",path[1:],download),"没有该资源的访问权限。",403)
+            return file_response(env,PUBLIC/path[1:],"video/webm",Path(path).name if download else None)
+        if path in {"/"+p.name for p in PUBLIC.glob("*.js")}:return file_response(env,PUBLIC/path[1:],"text/javascript; charset=utf-8")
+    raise Problem(404,"页面或资源不存在。")
+
+def app(env,start):
+    try:
+        with closing(database(CONFIG/"academy.sqlite3")) as db:
+            with db:status,headers,body=routes(db,env)
+    except Problem as ex:status,headers,body=json_reply({"error":str(ex)},ex.status)
+    except (ValueError,KeyError,TypeError,OverflowError,UnicodeError):status,headers,body=json_reply({"error":"提交的数据格式无效。"},400)
+    except Exception as ex:
+        import traceback
+        traceback.print_exc()
+        status,headers,body=json_reply({"error":"处理失败，请查看服务终端。"},500)
+    headers.extend([("X-Content-Type-Options","nosniff"),("Cache-Control","private, no-store"),("X-Frame-Options","SAMEORIGIN")])
+    start(str(status)+" "+STATUSES[status],headers)
+    return [] if env["REQUEST_METHOD"]=="HEAD" else body
+
+class ThreadedServer(ThreadingMixIn,WSGIServer):
+    daemon_threads=True
+
+def show_accounts(db_path):
+    with closing(database(db_path)) as db:
+        accounts = db.execute("SELECT id, role FROM users WHERE status='active' ORDER BY id").fetchall()
+    print("可登录账号")
+    for account in accounts:
+        print(f'{account["id"]:10}  {account["role"]}')
+
+def main():
+    global CONFIG
+    p = argparse.ArgumentParser(description="知序学堂试点服务")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--data", type=Path, default=CONFIG)
+    command = p.add_mutually_exclusive_group()
+    command.add_argument("--list-accounts", action="store_true")
+    command.add_argument("--reset-password", metavar="ACCOUNT")
+    command.add_argument("--import-users", type=Path, metavar="CSV")
+    args = p.parse_args()
+    CONFIG = args.data.resolve()
+    db_path = CONFIG / "academy.sqlite3"
+    if args.list_accounts or args.reset_password:
+        if not db_path.is_file():
+            sys.exit("请先启动知序学堂，创建初始账号。")
+        initialize(db_path)
+    if args.list_accounts:
+        show_accounts(db_path)
+        return
+    if args.reset_password:
+        with closing(database(db_path)) as db:
+            row = db.execute("SELECT id FROM users WHERE id=? AND status!='removed'", (args.reset_password,)).fetchone()
+            if not row:
+                sys.exit("账号不存在。")
+            print(PASSWORD_REQUIREMENTS)
+            pw = getpass.getpass("请输入新密码：")
+            error = password_error(pw)
+            if error:
+                sys.exit(error)
+            if pw != getpass.getpass("请再次输入新密码："):
+                sys.exit("两次密码输入不一致，请重新运行重置。")
+            salt = secrets.token_hex(16)
+            with db:
+                updated = db.execute("UPDATE users SET salt=?,pw=?,revision=revision+1 WHERE id=? AND status!='removed'",
+                                     (salt, pw_hash(pw, salt), row["id"]))
+                if not updated.rowcount:
+                    sys.exit("该账号已移除。")
+                db.execute("DELETE FROM sessions WHERE user=?", (row["id"],))
+        print("密码已更新，请使用新密码登录。")
+        return
+    CONFIG.mkdir(parents=True, exist_ok=True)
+    (CONFIG / "media").mkdir(exist_ok=True)
+    first=initialize(db_path)
+    if first:
+        print("首次启动的试点账号，请保存以下初始密码。")
+        for key,name,role,pw in first:print(f"{key:10}  {name}  {role}  {pw}")
+    if args.import_users:
+        try:
+            with closing(database(CONFIG/"academy.sqlite3")) as db:
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    added,updated=import_users(db,args.import_users)
+            print(f"新增 {len(added)} 人，更新 {updated} 人。新增账号的初始密码如下。")
+            for login,name,role,pw in added:print(f"{login:10}  {name}  {role}  {pw}")
+        except (Problem,OSError,UnicodeError) as e:sys.exit(str(e))
+        return
+    with make_server(args.host,args.port,app,server_class=ThreadedServer) as http:
+        if not first:
+            show_accounts(db_path)
+            print("忘记密码可双击「重置密码.command」，或另开终端运行")
+            print("python3 service/server.py --reset-password admin")
+        print(f"知序学堂已启动  http://{args.host}:{args.port}/",flush=True)
+        try:http.serve_forever()
+        except KeyboardInterrupt:pass
+
+if __name__=="__main__":main()
