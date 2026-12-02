@@ -1,13 +1,25 @@
 """Asset metadata, scope checks and the durable conversion queue."""
 import json
+import shutil
+from pathlib import Path
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 
-from model import (ASSET, COVER_TYPES, EDIT, course_row, dumps, has, owns_scope, require)
+from model import (ASSET, COVER_TYPES, EDIT, audit, course_row, dumps, has, owns_scope, require)
 from pptx_preview import NO_PREVIEW_MESSAGE, PreviewError, legacy_slide_count
 
 PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 PDF = "application/pdf"
+
+
+def shareable(row):
+    mime = row["type"]
+    return mime in (PDF, PPTX) or mime.startswith("video/")
+
+
+def library_accessible(user, row):
+    """Editors may open shared course media from the library before attaching."""
+    return has(user, EDIT) and (user["scope"] == "all" or row["owner"] == user["id"] or shareable(row))
 
 
 def details(db, key):
@@ -100,7 +112,20 @@ def asset_index(db, user):
 
 
 def reusable(user, row, indexed):
-    return has(user, EDIT) and (user["scope"] == "all" or row["owner"]==user["id"] or row["id"] in indexed)
+    return has(user, EDIT) and (
+        user["scope"] == "all" or row["owner"] == user["id"] or row["id"] in indexed or shareable(row))
+
+
+def all_references(db, key):
+    found = []
+    for row in db.execute("SELECT body,draft FROM courses"):
+        live = json.loads(row["body"])
+        refs = set()
+        for raw in filter(None, (row["body"], row["draft"])):
+            refs |= referenced_assets(json.loads(raw))
+        if key in refs:
+            found.append(dict(id=live["id"], title=live["title"]))
+    return found
 
 
 def resource(db,user,key):
@@ -128,18 +153,25 @@ def resource(db,user,key):
 def library(db,user):
     require(has(user,EDIT),"没有资源库的访问权限。",403)
     indexed = asset_index(db,user)
+    # Include trash/draft refs so delete stays safe across scopes.
+    referenced = set()
+    for row in db.execute("SELECT body,draft FROM courses"):
+        for raw in filter(None, (row["body"], row["draft"])):
+            referenced |= referenced_assets(json.loads(raw)) - {None}
     rows = db.execute("SELECT a.*, d.body FROM assets a LEFT JOIN asset_details d ON a.id=d.asset ORDER BY a.rowid DESC")
     items = []
     for row in rows:
         if not reusable(user,row,indexed):
             continue
         meta = json.loads(row["body"]) if row["body"] else {}
+        courses = indexed.get(row["id"], [])
         items.append(dict(id=row["id"], filename=row["filename"], mime=row["type"], size=row["size"],
                           storage=meta.get("status","original"), stage=meta.get("stage"),
                           direct=meta.get("direct", False),
                           quickPreview=row["type"] == PPTX and has_pptx_preview(meta),
-                          courses=indexed.get(row["id"],[]),
-                          attachable=row["type"] in (PDF,PPTX) or row["type"].startswith("video/")))
+                          courses=courses,
+                          attachable=shareable(row),
+                          deletable=(user["scope"] == "all" or row["owner"] == user["id"]) and row["id"] not in referenced))
     return items
 
 
@@ -154,6 +186,32 @@ def queue_asset(db,user,data):
     meta.update(status="queued")
     meta.pop("stage",None)
     save_details(db,key,meta)
+
+
+def delete_asset(db, user, data, media_dir):
+    key = data.get("id")
+    require(isinstance(key, str) and ASSET.fullmatch(key), "资源编号无效。")
+    row = db.execute("SELECT * FROM assets WHERE id=?", (key,)).fetchone()
+    require(row and reusable(user, row, asset_index(db, user)), "无权管理该资源。", 403)
+    require(user["scope"] == "all" or row["owner"] == user["id"], "仅上传者或全公司管理员可删除资源。", 403)
+    refs = all_references(db, key)
+    require(not refs, "仍有课程引用该资源，请先从课程中移除后再删除。", 409)
+    status = details(db, key).get("status")
+    require(status != "working", "资源正在转换，请稍后再删除。", 409)
+    db.execute("DELETE FROM asset_details WHERE asset=?", (key,))
+    db.execute("DELETE FROM assets WHERE id=?", (key,))
+    audit(db, user, "删除资源", row["filename"])
+    root = Path(media_dir)
+    for path in (root / key, root / (key + ".slides.json")):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    try:
+        shutil.rmtree(root.parent / "rendered" / key, ignore_errors=True)
+    except OSError:
+        pass
+    return {"ok": True}
 
 
 def rendition_status(db,courses):

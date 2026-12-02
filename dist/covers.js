@@ -1,15 +1,22 @@
 function courseArt(course) {
   const fallback = art(course.art);
   const firstVideo = course.chapters.find(chapter => chapter.kind === 'video');
+  const firstSlides = course.chapters.find(chapter => chapter.kind === 'slides' && chapter.asset);
+  const slidesReady = firstSlides && S.renditions?.[firstSlides.asset]?.kind === 'slides'
+    && S.renditions[firstSlides.asset].pages > 0;
+  const slideCover = slidesReady
+    ? `/api/stream/${encodeURIComponent(firstSlides.asset)}/page-1.jpg` : '';
   const asset = course.cover || firstVideo?.poster;
   const video = firstVideo?.asset ? '/api/media/' + encodeURIComponent(firstVideo.asset) : firstVideo?.src;
-  if (!asset && !video) return fallback;
+  if (!asset && !video && !slideCover) return fallback;
   const sample = /^assets\/[a-z-]+\.webm$/.test(firstVideo?.src || '')
     ? firstVideo.src.replace(/\.webm$/, '.jpg') : '';
-  // When a supplied image is unavailable, try the first video before showing the placeholder.
+  // Prefer an explicit cover, then video poster/frame, then the first PPT page.
   return fallback + `<img class="course-cover-photo" alt="" hidden
     data-cover-asset="${esc(asset || '')}" data-cover-sample="${esc(sample)}"
-    data-cover-rendered="${S.renditions?.[firstVideo?.asset]?.kind==='video'?esc(firstVideo.asset):''}" data-cover-video="${esc(video || '')}" data-video-asset="${esc(firstVideo?.asset || '')}">`;
+    data-cover-rendered="${S.renditions?.[firstVideo?.asset]?.kind==='video'?esc(firstVideo.asset):''}"
+    data-cover-slide="${esc(slideCover)}" data-cover-video="${esc(video || '')}"
+    data-video-asset="${esc(firstVideo?.asset || '')}">`;
 }
 
 const coverEditorEnabled = () => !connected || connected.supportsCovers;
@@ -100,7 +107,7 @@ function showCoverImage(image, url) {
 }
 
 async function loadCoverImage(image) {
-  const {coverAsset, coverSample, coverRendered, coverVideo, videoAsset} = image.dataset;
+  const {coverAsset, coverSample, coverRendered, coverSlide, coverVideo, videoAsset} = image.dataset;
   if (coverAsset) {
     let url;
     try {
@@ -115,6 +122,9 @@ async function loadCoverImage(image) {
   }
   if (coverRendered && image.isConnected) {
     if (await showCoverImage(image,'/api/stream/'+encodeURIComponent(coverRendered)+'/poster.jpg')) return;
+  }
+  if (coverSlide && image.isConnected) {
+    if (await showCoverImage(image, coverSlide)) return;
   }
   if (coverVideo && image.isConnected) {
     let source;
@@ -165,6 +175,7 @@ function coverSummaryView(draft) {
   let description = '可上传自定义封面';
   if (draft.cover) description = '已设置课程封面';
   else if (draft.chapters.some(chapter => chapter.kind === 'video')) description = '默认使用首个视频的画面';
+  else if (draft.chapters.some(chapter => chapter.kind === 'slides')) description = '默认使用首个课件的第一页';
   const unavailable = coverEditorEnabled() ? '' : ' disabled title="重启本地服务后可设置"';
   return `<div class="cover-summary">
     <div class="cover-summary-preview">${courseArt(draft)}</div>

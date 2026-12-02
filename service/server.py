@@ -88,21 +88,24 @@ def login_page(db,error="",status=200):
         '<span class="oen-wordmark" aria-hidden="true"><strong>语景橙</strong><small>ORANGE<br>ENGLISH</small></span></div>'
     )
     alert = f'<p class="error" role="alert">{html.escape(error)}</p>' if error else ""
+    asset_v = (PUBLIC / "style.css").stat().st_mtime_ns
     body = f"""<!doctype html>
 <html lang="zh-CN">
 <head>
  <meta charset="utf-8">
  <meta name="viewport" content="width=device-width,initial-scale=1">
  <meta name="theme-color" content="#ff6600">
- <title>账号登录 · {copy['siteTitle']}</title>
- <link rel="stylesheet" href="/style.css">
+ <title>{copy['siteTitle']}</title>
+ <link rel="stylesheet" href="/style.css?v={asset_v}">
 </head>
-<body>
+<body class="login-screen">
+ <div class="login-backdrop" aria-hidden="true"></div>
  <main class="loginpage">
-  <section class="loginform" aria-label="账号登录">
-   <div class="loginmast">{brand}<h1>{copy['siteTitle']}</h1></div>
+  <div class="loginintro" aria-hidden="true"></div>
+  <section class="loginform" aria-label="登录">
+   <div class="loginmast">{brand}</div>
    <h2>{copy['formTitle']}</h2>
-   <p class="footnote">{copy['message']}</p>
+   {f'<p class="footnote">{copy["message"]}</p>' if settings.get("message") else ''}
    <form id="login-form" action="/login" method="post">
     <label class="field">账号<input name="username" autocomplete="username" required autofocus placeholder="请输入账号"></label>
     <label class="field">密码<input name="password" type="password" autocomplete="current-password" enterkeyhint="go" required placeholder="请输入密码"></label>
@@ -110,7 +113,6 @@ def login_page(db,error="",status=200):
     <button type="submit" class="btn primary">登录</button>
    </form>
   </section>
-  <div class="loginintro" aria-hidden="true"></div>
  </main>
  <script>
   const loginForm = document.getElementById('login-form');
@@ -282,7 +284,7 @@ def slide_image(db, env, user, path):
     key, page, image = match.groups()
     record = db.execute("SELECT * FROM assets WHERE id=?", (key,)).fetchone()
     require(record and record["type"] == MIME_PPT, "PPT 图片不存在。", 404)
-    require((record["owner"] == user["id"] and allowed_editor(user)) or asset_allowed(db, user, "asset", key),
+    require(media.library_accessible(user, record) or asset_allowed(db, user, "asset", key),
             "没有该课件的访问权限。", 403)
     slides = media.details(db, key).get("slides")
     require(slides is None or int(page) < len(slides), "PPT 图片不存在。", 404)
@@ -325,8 +327,7 @@ def rendered_asset(db,env,user,path):
     key,name=match.groups()
     row=db.execute("SELECT * FROM assets WHERE id=?",(key,)).fetchone()
     require(row and media.details(db,key).get("status")=="ready","预览资源尚未就绪。",404)
-    require((allowed_editor(user) and (row["owner"]==user["id"] or user["scope"]=="all"))
-            or asset_allowed(db,user,"asset",key),"没有该资源的访问权限。",403)
+    require(media.library_accessible(user, row) or asset_allowed(db,user,"asset",key),"没有该资源的访问权限。",403)
     mime={".mp4":"video/mp4",".jpg":"image/jpeg",".m3u8":"application/vnd.apple.mpegurl",".ts":"video/mp2t"}
     file=CONFIG/"rendered"/key/name
     require(file.is_file(),"预览资源不存在。",404)
@@ -364,6 +365,8 @@ def command(db,u,name,v):
         require(MEDIA_WORKER,"需要启用容器版转换服务。")
         media.queue_asset(db,u,v)
         return {"ok":True}
+    if name == "delete-asset":
+        return media.delete_asset(db, u, v, CONFIG / "media")
     if name=="course":return save_course(db,u,v)
     if name=="course-review-publish":return publish_reviewed_course(db,u,v)
     elif name in ("unpublish", "republish"):
@@ -459,6 +462,8 @@ def routes(db,env):
         require(logo,"Logo 不存在。",404)
         return reply(200,logo["logo"],logo["logo_mime"])
     if path=="/style.css" and method!="POST":return file_response(env,PUBLIC/"style.css","text/css")
+    if path in ("/login-bg.jpg","/login-panel.jpg") and method!="POST":
+        return file_response(env,PUBLIC/"assets"/path.lstrip("/"),"image/jpeg")
     u=user_for(db,env)
     if not u:
         if path.startswith("/api/"):raise Problem(401,"登录已过期，请重新登录。")
@@ -496,8 +501,7 @@ def routes(db,env):
         original=not (is_cover or is_captions) and env.get("QUERY_STRING")=="download=1"
         require(not original or operations.settings(db)["videoDownload"],"全站已关闭视频下载。",403)
         field = "cover" if is_cover else "captions" if is_captions else "asset"
-        require((allowed_editor(u) and (rec["owner"]==u["id"] or u["scope"]=="all"))
-                or asset_allowed(db,u,field,key,original),"没有该资源的访问权限。",403)
+        require(media.library_accessible(u, rec) or asset_allowed(db,u,field,key,original),"没有该资源的访问权限。",403)
         return file_response(env,CONFIG/"media"/key,rec["type"],rec["filename"] if original else None)
     if path.startswith("/api/") and method=="POST":
         require(env.get("CONTENT_TYPE","").split(";")[0]=="application/json","请求格式无效。")

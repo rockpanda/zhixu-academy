@@ -15,9 +15,9 @@ from pathlib import Path
 SUPER = "超级管理员"
 
 LOGIN_COPY_DEFAULTS = {
-    "siteTitle": "知序学院",
-    "formTitle": "登录知序学院",
-    "message": "使用账号登录。",
+    "siteTitle": "知序学堂",
+    "formTitle": "登录知序学堂",
+    "message": "欢迎回来，开始今天的学习。",
 }
 TRAINER = "培训管理员"
 GLOBAL = {SUPER, TRAINER}

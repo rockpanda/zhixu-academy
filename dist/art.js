@@ -1,6 +1,6 @@
 // Course covers are drawn locally so the learning workspace has no external image dependencies.
 const palettes = {
-  hero: ['#ffffff','#edeef0','#f7f7f6','#ffffff','#d1d3d5','#a6aab0'],
+  hero: ['#fff8f0','#f4e4d4','#ffe9d4','#fff6eb','#d7a074','#a86438'],
   cloud:['#efa870','#f9d8a9','#ed994c','#fff3ca','#c57537','#984c26'],
   ai:['#bdabd4','#eee0ee','#aba1d8','#ece5ff','#8d7ab9','#66639a'],
   team:['#e8ab73','#ffdfa5','#e7a46f','#fff0cf','#cf855e','#ac7054'],
@@ -22,8 +22,8 @@ function paintArt(canvas) {
   function poly(points,fill,stroke,width=1){g.beginPath();points.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();if(fill){g.fillStyle=fill;g.fill()}if(stroke){g.strokeStyle=stroke;g.lineWidth=width;g.stroke()}}
   function line(points,c,l=1){g.beginPath();points.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.strokeStyle=c;g.lineWidth=l;g.stroke()}
   function shade(a,b,x,y){const e=g.createLinearGradient(-x,-y,x,y);e.addColorStop(0,a);e.addColorStop(1,b);return e}
-  for(let i=-600;i<=600;i+=22){line([p(i,-600,0),p(i,600,0)],hero?'rgba(86,96,104,.09)':'rgba(255,255,255,.21)',.7);line([p(-600,i,0),p(600,i,0)],hero?'rgba(86,96,104,.09)':'rgba(255,255,255,.18)',.7)}
-  g.save();g.scale(1,.30);const shadow=g.createRadialGradient(8,12,0,8,12,114);shadow.addColorStop(0,'rgba(58,63,70,.21)');shadow.addColorStop(1,'rgba(58,63,70,0)');g.fillStyle=shadow;g.fillRect(-130,-130,290,290);g.restore();
+  for(let i=-600;i<=600;i+=22){line([p(i,-600,0),p(i,600,0)],hero?'rgba(140,96,62,.10)':'rgba(255,255,255,.21)',.7);line([p(-600,i,0),p(600,i,0)],hero?'rgba(140,96,62,.10)':'rgba(255,255,255,.18)',.7)}
+  g.save();g.scale(1,.30);const shadow=g.createRadialGradient(8,12,0,8,12,114);shadow.addColorStop(0,hero?'rgba(120,72,40,.18)':'rgba(58,63,70,.21)');shadow.addColorStop(1,hero?'rgba(120,72,40,0)':'rgba(58,63,70,0)');g.fillStyle=shadow;g.fillRect(-130,-130,290,290);g.restore();
   const outline=hero?'rgba(255,255,255,.92)':'rgba(255,255,255,.46)';
   function block(x,y,z,a,b,depth,top=pal[3],left=pal[4],right=pal[5]){const A=p(x,y,z),B=p(x+a,y,z),C=p(x+a,y+b,z),D=p(x,y+b,z),E=p(x+a,y,z-depth),F=p(x+a,y+b,z-depth),H=p(x,y+b,z-depth);
     poly([D,C,F,H],shade(left,right,100,75),outline,.8);poly([B,C,F,E],shade(right,left,90,60),outline,.7);poly([A,B,C,D],shade(top,pal[2],110,65),outline,1)}

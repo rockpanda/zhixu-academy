@@ -203,6 +203,7 @@
  const navNames={'admin-home':'管理概览',home:'学习首页',courses:'课程中心','my-learning':'我的学习',tasks:'学习任务',learn:'课程学习',editor:'课程管理',assign:'任务管理',reports:'学习报表',users:'用户管理',roles:'角色权限','login-copy':'平台设置','catalog-settings':'基础设置',operations:'运营管理',resources:'资源库',notifications:'通知中心',profile:'个人中心'};
  function render(){
   cleanup();cleanup=()=>{};closeModal();document.body.classList.remove('menuopen');
+  const pageScroll=window.scrollY;
   const [r=hasManagementWorkspace()?'admin-home':'home',id,ch,fragment]=current(),admin=['admin-home','editor','assign','reports','users','roles','login-copy','catalog-settings','operations','resources'].includes(r),active=r==='learn'?'courses':r;
   let title=navNames[r]||'页面不存在';if(r==='courses'&&id)title='课程详情';if(r==='editor'&&id)title=ch==='detail'?'课程详情':'课程编辑';
   document.title=title+' · 知序学堂';
@@ -229,6 +230,7 @@
   else switch(r){case 'admin-home':main.innerHTML=managementView();break;case 'home':main.innerHTML=homeView();break;case 'courses':main.innerHTML=id?detailView(id):catalogView();break;case 'learn':main.innerHTML=learningView(id,ch);break;case 'tasks':main.innerHTML=taskView();break;case 'my-learning':main.innerHTML=myView();break;case 'editor':main.innerHTML=ch==='detail'?adminCourseDetails(id):editorView(id,ch,fragment);break;case 'assign':main.innerHTML=assignView();break;case 'reports':main.innerHTML=reportView();break;case 'users':main.innerHTML=usersView();break;case 'roles':main.innerHTML=rolesView(id);break;case 'catalog-settings':main.innerHTML=catalogSettingsView(id);break;case 'operations':main.innerHTML=operationsView(id);break;case 'resources':main.innerHTML=resourcesView();break;case 'login-copy':main.innerHTML=loginCopyView();break;case 'notifications':main.innerHTML=notificationsView();break;case 'profile':main.innerHTML=profileView();break;default:main.innerHTML=empty('页面不存在',linkBtn('返回学习首页',href('home')))}
   mountDropdowns(main);
   refreshArt();refreshCourseCovers();if(allowed&&r==='home')mountHomeHero();if(allowed&&['operations','resources','editor'].includes(r))loadPlatformView();if(allowed&&r==='learn'&&visible(course(id))&&course(id).chapters.some(c=>c.id===ch))mountLearning(course(id),ch);
+  window.scrollTo(0,pageScroll);
  }
  function setTitleCount(){
   const badge=document.querySelector('.navlink[href="#/tasks"] .badgecount');

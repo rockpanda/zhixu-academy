@@ -289,14 +289,17 @@ class PilotWorkflow(unittest.TestCase):
         self.login("admin")
         self.login("student")
         defaults = self.state("admin")["loginCopy"]
-        self.assertEqual(defaults, dict(siteTitle="知序学院", formTitle="登录知序学院",
-                                        message="使用账号登录。", revision=defaults["revision"], hasLogo=False))
+        self.assertEqual(defaults, dict(siteTitle="知序学堂", formTitle="登录知序学堂",
+                                        message="欢迎回来，开始今天的学习。", revision=defaults["revision"], hasLogo=False))
         self.assertNotIn("loginCopy", self.state("student"))
         code, _, page = self.req("/login")
         self.assertEqual(code, 200)
-        for value in ("知序学院", "登录知序学院", "使用账号登录。"):
-            self.assertIn(value, page.decode())
-        proposal = dict(defaults, siteTitle="知序学院 & 语景橙", formTitle="欢迎来到知序学院",
+        page_text = page.decode()
+        for value in ("知序学堂", "登录知序学堂", "欢迎回来，开始今天的学习。"):
+            self.assertIn(value, page_text)
+        self.assertNotIn("账号登录", page_text)
+        self.assertNotIn("<h1>", page_text)
+        proposal = dict(defaults, siteTitle="知序学堂 & 语景橙", formTitle="欢迎来到知序学堂",
                         message="每天进步 < 一点点")
         self.post("student", "login-copy", proposal, 403)
         self.post(None, "login-copy", proposal, 401)
@@ -308,8 +311,10 @@ class PilotWorkflow(unittest.TestCase):
         self.assertEqual(saved, dict(proposal, revision=defaults["revision"]+1))
         code, _, page = self.req("/login")
         self.assertEqual(code, 200)
-        for expected in ("<h1>知序学院 &amp; 语景橙</h1>", "<h2>欢迎来到知序学院</h2>", "每天进步 &lt; 一点点"):
-            self.assertIn(expected, page.decode())
+        page_text = page.decode()
+        for expected in ("<title>知序学堂 &amp; 语景橙</title>", "<h2>欢迎来到知序学堂</h2>", "每天进步 &lt; 一点点"):
+            self.assertIn(expected, page_text)
+        self.assertNotIn("<h1>", page_text)
         code, _, page = self.req("/login", method="POST", raw=b"username=unknown&password=wrong",
                                   mime="application/x-www-form-urlencoded")
         self.assertEqual(code, 401)
@@ -1060,5 +1065,44 @@ class PilotWorkflow(unittest.TestCase):
         self.assertTrue(any(it["id"]==asset and it["storage"]=="ready" and it["courses"] for it in
                             json.loads(self.req("/api/library","admin")[2])))
         self.assertEqual(json.loads(self.req("/api/resource?id="+asset,"admin")[2])["slides"],data["slides"])
+
+    def test_library_share_attach_and_delete_unused(self):
+        from unittest.mock import patch
+
+        self.login("admin")
+        self.login("author")
+        with patch.object(server, "MEDIA_WORKER", True), patch("worker.pages_for_pdf", return_value=1):
+            status, _, raw = self.req("/api/upload", "admin", "POST", raw=b"%PDF-1.7\nlibrary",
+                                      headers={"HTTP_X_FILE_NAME": "shared.pdf"})
+        self.assertEqual(status, 201)
+        asset = json.loads(raw)["id"]
+        self.assertTrue((server.CONFIG / "media" / asset).is_file())
+
+        shared = next(item for item in json.loads(self.req("/api/library", "author")[2]) if item["id"] == asset)
+        self.assertTrue(shared["attachable"])
+        self.assertFalse(shared["deletable"])
+        unused = next(item for item in json.loads(self.req("/api/library", "admin")[2]) if item["id"] == asset)
+        self.assertTrue(unused["deletable"])
+        chapter = json.loads(self.req("/api/resource?id=" + asset, "author")[2])
+        self.assertEqual(chapter["asset"], asset)
+        self.assertEqual(chapter["kind"], "slides")
+
+        course = dict(
+            id="library-share-course", title="引用资源库", intro="老师直接引用", author="周明",
+            dept="研发中心", category="技术研发", visible="研发中心",
+            chapters=[dict(id="doc", kind="slides", title="共享课件", asset=asset, slides=chapter["slides"])],
+        )
+        self.post("author", "course", dict(course=course, publish=False, saveIfConverting=True))
+        linked = next(item for item in json.loads(self.req("/api/library", "admin")[2]) if item["id"] == asset)
+        self.assertFalse(linked["deletable"])
+        self.assertEqual(self.post("admin", "delete-asset", {"id": asset}, 409)["error"],
+                         "仍有课程引用该资源，请先从课程中移除后再删除。")
+
+        saved = next(item for item in self.state("author")["courses"] if item["id"] == course["id"])
+        course = dict(saved, chapters=[], revision=saved["revision"])
+        self.post("author", "course", dict(course=course, publish=False))
+        self.assertEqual(self.post("admin", "delete-asset", {"id": asset}), {"ok": True})
+        self.assertFalse((server.CONFIG / "media" / asset).exists())
+        self.assertFalse(any(item["id"] == asset for item in json.loads(self.req("/api/library", "admin")[2])))
 
 if __name__=="__main__":unittest.main(verbosity=2)

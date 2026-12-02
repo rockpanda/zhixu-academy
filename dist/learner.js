@@ -8,12 +8,11 @@
  function courseCardContent(c,context,showLength=false) {
   const video=c.chapters.some(ch=>ch.kind==='video');
   const length=showLength?courseVideoLength(c):'';
-  return `<div class="cover">${courseArt(c)}<span class="cover-chip">${ic(video?'video':'ppt')}${video?'视频课程':'课件课程'}</span></div>
+  return `<div class="cover">${courseArt(c)}<span class="cover-chip">${ic(video?'video':'ppt')}${video?'视频课程':'课件课程'}</span>${length?`<span class="cover-duration">${length}</span>`:''}</div>
    <div class="coursebody"><div class="tinyrow"><span>${esc(c.category)}</span><span>·</span><span>${esc(context)}</span></div>
     <h3 class="cardname">${esc(c.title)}</h3>
     <div class="coursebottom"><span class="withicon">${ic('user')}${esc(c.author||'讲师未填写')}</span>
-     <span class="withicon">${ic('layers')}${c.chapters.length} 个章节</span>
-     ${length?`<span class="withicon">${ic('clock')}${length}</span>`:''}</div>
+     <span class="withicon">${ic('layers')}${c.chapters.length} 个章节</span></div>
    </div>`;
  }
  function courseCard(c, {showLength=false, showProgress=false} = {}) {
@@ -495,7 +494,7 @@
  }
 
  function learningView(id,chid){const c=course(id),ch=c?.chapters.find(v=>v.id===chid);if(!visible(c)||!ch)return empty('当前章节不可访问。',linkBtn('返回课程中心',href('courses')));
- const ix=c.chapters.indexOf(ch),m=mark(id,chid);return cardHead(c.title,`第 ${ix+1} 节 / 共 ${c.chapters.length} 节 · ${ch.title}`,linkBtn('课程详情',courseLink(c),'back'))+`<div class="learnlayout"><aside class="panel pad learnlist" id="learnlist"><h2>章节目录</h2><span class="footnote learn-course-progress-label">课程总进度</span><div id="learn-progress">${bar(progress(c))}</div><hr class="rule">${c.chapters.map((v,i)=>`<a class="row ${v.id===chid?'active':''}" href="${href('learn',id,v.id)}">${ic(mark(id,v.id).done?'check':v.kind==='video'?'video':'ppt')}<span>${i+1}. ${esc(v.title)}</span></a>`).join('')}</aside><div class="panel pad media"><div class="labelrow subheading"><h2>${esc(ch.title)}</h2><span id="learn-status">${chip(m.done?'已完成':'学习中',m.done?'success':'')}</span></div>${ch.kind==='video'?lessonVideo(c,ch,Math.floor(100*fraction(c,ch,m))):`<div class="slide-stage" id="slide-stage" data-media-stage><div class="watermarked-media"><div class="deck" id="deck"></div>${learningWatermark()}</div><div class="media-bar"><div class="pages"><button class="iconbtn" data-act="slide-prev" aria-label="上一页">${ic('left')}</button><span id="page-num"></span><button class="iconbtn" data-act="slide-next" aria-label="下一页">${ic('chevr')}</button></div>${slideFullscreenButton()}</div></div><p class="footnote" id="slide-rule">每页阅读 ${c.dwell} 秒后计入完成。</p>`}${c.chapters.length>1?`<nav class="lesson-navigation" aria-label="章节切换">
+ const ix=c.chapters.indexOf(ch),m=mark(id,chid);return cardHead(c.title,`第 ${ix+1} 节 / 共 ${c.chapters.length} 节 · ${ch.title}`,linkBtn('课程详情',courseLink(c),'back'))+`<div class="learnlayout"><aside class="panel pad learnlist" id="learnlist"><h2>章节目录</h2><span class="footnote learn-course-progress-label">课程总进度</span><div id="learn-progress">${bar(progress(c))}</div><hr class="rule">${c.chapters.map((v,i)=>`<a class="row ${v.id===chid?'active':''}" href="${href('learn',id,v.id)}">${ic(mark(id,v.id).done?'check':v.kind==='video'?'video':'ppt')}<span>${i+1}. ${esc(v.title)}</span></a>`).join('')}</aside><div class="panel pad media"><div class="labelrow subheading"><h2>${esc(ch.title)}</h2><span id="learn-status">${chip(m.done?'已完成':'学习中',m.done?'success':'')}</span></div>${ch.kind==='video'?lessonVideo(c,ch,Math.floor(100*fraction(c,ch,m))):`<div class="slide-stage" id="slide-stage" data-media-stage><div class="watermarked-media"><div class="deck" id="deck"></div>${learningWatermark()}</div><div class="media-bar"><div class="pages"><button class="iconbtn" data-act="slide-prev" aria-label="上一页">${ic('left')}</button><span id="page-num"></span><button class="iconbtn" data-act="slide-next" aria-label="下一页">${ic('chevr')}</button></div>${slideFullscreenButton()}</div></div><p class="footnote" id="slide-rule">每页阅读 ${c.dwell} 秒后计入完成。可用 ← → 或 PageUp / PageDown 翻页。</p>`}${c.chapters.length>1?`<nav class="lesson-navigation" aria-label="章节切换">
      <button type="button" class="btn mobile-catalog" data-act="catalog-toggle">${ic('menu')}目录</button>
      ${ix<c.chapters.length-1?linkBtn('下一节',href('learn',id,c.chapters[ix+1].id),'chevr',true):''}
     </nav>`:''}</div></div>${learningTools(c,ch)}`

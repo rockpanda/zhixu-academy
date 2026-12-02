@@ -107,17 +107,59 @@
  }
 
  function resourcesView(){
-  return cardHead('资源库','查看课件转换进度和课程引用关系。转换状态会自动更新。')+
-   '<div class="resource-panel">'+panel('课件与素材','<div data-platform-load="library" aria-live="polite">正在加载…</div>')+'</div>';
+  const accept=`.mp4,.webm,.pptx${connected?.supportsConversion?',.pdf':''}`;
+  return cardHead('资源库','批量上传课件供课程引用，查看转换进度与引用关系。未引用的资源可删除。',
+   `<div class="actions">${btn('批量上传','library-upload-pick','plus',true)}
+    <input type="file" id="library-upload" hidden multiple accept="${accept}"></div>`)+
+   `<p class="footnote">支持 MP4、WebM、PPTX${connected?.supportsConversion?' 和 PDF':''}，单个最大 ${courseUploadLimit}。课程老师可在课程编辑中直接引用，无需重复上传。</p>
+   <p id="library-upload-status" class="footnote chapter-upload-status" role="status"></p>
+   <div class="resource-panel">${panel('课件与素材','<div data-platform-load="library" aria-live="polite">正在加载…</div>')}</div>`;
  }
  function resourceTable(items){
-  return items.length ? table(['文件','状态','引用课程','大小','操作'],items.map(it=>`<tr>
+  return items.length ? table(['文件','状态','引用课程','大小','操作'],items.map(it=>{
+   const convert=connected.supportsConversion&&it.attachable&&Object.hasOwn(conversionActions,it.storage)?
+    btn(it.direct&&it.storage==='failed'?'重试生成清晰度':conversionActions[it.storage],'queue-resource','file',false,`data-id="${esc(it.id)}"`):'';
+   const remove=it.deletable?btn('删除','delete-resource','trash',false,`data-id="${esc(it.id)}" data-name="${esc(it.filename)}" data-danger`):'';
+   return `<tr>
    <td><strong>${esc(it.filename)}</strong></td><td>${chip(resourceProgressLabel(it),it.direct||it.quickPreview||it.storage==='ready'?'success':['queued','working','failed'].includes(it.storage)?'amber':'neutral')}</td>
    <td>${it.courses.map(c=>`<a class="linkbtn" href="${href('editor',c.id,'detail')}">${esc(c.title)}</a>`).join(' · ')||'—'}</td>
    <td>${(it.size/1024/1024).toFixed(1)} MB</td>
-   <td>${connected.supportsConversion&&it.attachable&&Object.hasOwn(conversionActions,it.storage)?
-    rowActions(it.filename,btn(it.direct&&it.storage==='failed'?'重试生成清晰度':conversionActions[it.storage],'queue-resource','file',false,`data-id="${esc(it.id)}"`)):'—'}</td></tr>`).join(''))
-   :empty('暂无上传资源。');
+   <td>${convert||remove?rowActions(it.filename,convert+remove):'—'}</td></tr>`;
+  }).join(''))
+   :empty('暂无上传资源。可点击「批量上传」添加课件。');
+ }
+ async function uploadLibraryFiles(files){
+  if(!files?.length||uploading)return;
+  const status=document.getElementById('library-upload-status');
+  const list=[...files];
+  uploading=true;
+  if(status){status.classList.remove('error');status.textContent=`准备上传 ${list.length} 个文件…`;}
+  let done=0,failed=0;
+  try{
+   for(const file of list){
+    const ext=file.name.split('.').pop().toLowerCase();
+    const ok=ext==='pptx'||(ext==='pdf'&&connected?.supportsConversion)||['mp4','webm'].includes(ext);
+    if(!ok){failed++;if(status)status.textContent=`已跳过不支持的文件：${file.name}`;continue;}
+    if(file.size>courseUploadMaxBytes){failed++;if(status)status.textContent=`${file.name} 超过上传上限`;continue;}
+    const label=`正在上传（${done+1}/${list.length}）`;
+    try{
+     let duration;
+     if(['mp4','webm'].includes(ext)&&!connected?.supportsConversion)duration=await videoDuration(file);
+     await uploadToService(file,{duration,updateStatus:message=>{
+      if(status)status.textContent=`${label} ${message.replace(/^正在上传课件\s*/,'')}`;
+     }});
+     done++;
+    }catch(error){
+     failed++;
+     if(status){status.textContent=`${file.name}：${error.message||'上传失败'}`;status.classList.add('error');}
+    }
+   }
+   if(status){
+    status.classList.toggle('error',failed>0&&!done);
+    status.textContent=failed?`完成 ${done} 个，失败 ${failed} 个。`:`已上传 ${done} 个文件到资源库。`;
+   }
+   if(done){refreshLibraryPage?.();toast(failed?`已上传 ${done} 个，${failed} 个失败`:`已上传 ${done} 个资源`);}
+  }finally{uploading=false;}
  }
  function auditTable(items){
   return items.length?table(['时间','操作者','操作','对象'],items.map(row=>`<tr><td>${esc(new Date(row.created).toLocaleString('zh-CN'))}</td><td>${esc(row.actor)}</td><td>${esc(row.action)}</td><td>${esc(row.object)}</td></tr>`).join('')):empty('暂无操作记录。');
@@ -226,13 +268,16 @@
 
  async function resourceLibraryDialog(replaceIndex){
   const page=location.hash;
+  const adding=replaceIndex===undefined||replaceIndex==='';
   const items=await requestJson('/api/library');
-  if(page!==location.hash||!editDraft?.chapters[replaceIndex])return;
+  if(page!==location.hash||!editDraft)return;
+  if(!adding&&!editDraft.chapters[replaceIndex])return;
   const rows=items.filter(it=>it.attachable&&it.storage!=='failed').map(it=>`<div class="row">
-    <div class="grow"><b>${esc(it.filename)}</b><p>${esc(assetStates[it.storage])}</p></div>
-    ${btn('替换','resource-attach','plus',false,`data-id="${it.id}" data-index="${replaceIndex}"`)}
+    <div class="grow"><b>${esc(it.filename)}</b><p>${esc(resourceProgressLabel(it))}${it.courses.length?` · 已被 ${it.courses.length} 门课程引用`:''}</p></div>
+    ${btn(adding?'添加':'替换','resource-attach','plus',false,`data-id="${it.id}"${adding?'':` data-index="${replaceIndex}"`}`)}
     </div>`).join('');
-  modal('替换章节资源',rows||empty('资源库还没有可用课件。'));
+  modal(adding?'从资源库添加章节':'替换章节资源',rows||empty('资源库还没有可用课件。请先到资源库批量上传。',
+   platformEnabled()?linkBtn('打开资源库',href('resources'),'folder'):''));
  }
 
  async function discussionDialog(id){
@@ -349,16 +394,34 @@
       break;
      }
      case 'order-fulfill':modal('确认发放',platformForm('fulfill',hiddenValue('id',id)+'<p>确认已向学员发放兑换商品？</p>','确认发放'));break;
+     case 'library-add':
+      if(uploading){toast('请等待资源准备完成');return;}
+      await resourceLibraryDialog(); break;
      case 'library-picker': await resourceLibraryDialog(index); break;
+     case 'library-upload-pick':
+      if(uploading){toast('请等待资源准备完成');return;}
+      document.getElementById('library-upload')?.click(); break;
      case 'resource-attach': {
       const draft=editDraft;
       const item=await requestJson('/api/resource?id='+encodeURIComponent(id));
       if(!draft||draft!==editDraft)return;
-      const at=Number(index),old=draft.chapters[at];
-      if(!old)return;
-      draft.chapters[at]={...item,id:uid(),title:old.title};
-      render();toast('章节资源已替换');break;
+      const adding=index===undefined||index==='';
+      if(adding){
+       const title=(item.filename||'').replace(/\.[^.]+$/,'').slice(0,100)||'未命名章节';
+       draft.chapters.push({...item,id:uid(),title});
+       closeModal();render();toast('已从资源库添加章节');
+      }else{
+       const at=Number(index),old=draft.chapters[at];
+       if(!old)return;
+       draft.chapters[at]={...item,id:uid(),title:old.title};
+       closeModal();render();toast('章节资源已替换');
+      }
+      break;
      }
+     case 'delete-resource':
+      modal('删除资源',platformForm('delete-asset',hiddenValue('id',id)+
+       confirmationImpact(name||'资源','删除后无法恢复。仅未被任何课程（含草稿与回收站）引用的资源可删除。'),'确认删除',true));
+      break;
      case 'caption-pick': document.getElementById('caption-upload').dataset.index=index;document.getElementById('caption-upload').click();break;
      case 'caption-remove': delete editDraft.chapters[Number(index)].captions;render();break;
      case 'queue-resource': await post('queue-asset',{id});render();toast('已加入转换队列');break;
@@ -412,7 +475,8 @@
      await quizDialog(data.course,false);
     }else if(op==='moderation'){
      toast('审核结果已保存');await discussionDialog(data.course);
-    }else toast(op==='discussion'?'已提交审核':'已保存');
+    }else if(op==='delete-asset'){closeModal();toast('资源已删除');}
+    else toast(op==='discussion'?'已提交审核':'已保存');
     if(op==='reject-course'){editDraft=null;editorKey='';render();}
    }catch(err){error.textContent=err.message;error.hidden=false;}
    finally{button.disabled=false;}

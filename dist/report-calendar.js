@@ -29,8 +29,13 @@
   </div>`;
  }
 
- function changeReportFilter(key,value) {
+ function resetReportPages() {
   listPages.delete('report');
+  listPages.delete('report-depts');
+ }
+
+ function changeReportFilter(key,value) {
+  resetReportPages();
   transient[key]=value;
   if(key==='reportDept'||key==='reportCourse')transient.reportTask='';
   render();
@@ -38,7 +43,7 @@
  }
 
  function applyReportDateRange(from,to) {
-  listPages.delete('report');
+  resetReportPages();
   Object.assign(transient,{reportFrom:from,reportTo:to});
   render();
   document.querySelector('.report-range-button')?.focus({preventScroll:true});

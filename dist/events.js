@@ -13,7 +13,7 @@
   const total=Object.keys(entries).length,end=bytes(22,[[0,0x06054b50,4],[8,total,2],[10,total,2],[12,centralLen,4],[16,off,4]]);
   return new Blob([...chunks,...central,end],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
  }
- let previewPage=0,previewObject='';
+ let previewPage=0,previewChapter=-1,previewObject='';
  function showPreviewPage(stage,ch,page) {
   if(page<0||page>=ch.slides.length)return;
   previewPage=page;
@@ -24,11 +24,14 @@
  function preview(ch,i) {
   if(!ch)return;
   if(ch.kind==='slides'){
+   previewChapter=i;
    const pager=`<div class="actions">${btn('上一页','preview-prev','left',false,`data-index="${i}"`)}${btn('下一页','preview-next','chevr',false,`data-index="${i}"`)}</div>`;
-   modal(ch.title,`<div class="slide-stage" data-media-stage><div class="watermarked-media"><div class="deck"></div>${learningWatermark()}</div><div class="media-bar">${pager}${slideFullscreenButton()}</div></div>`);
+   modal(ch.title,`<div class="slide-stage" data-media-stage><div class="watermarked-media"><div class="deck"></div>${learningWatermark()}</div><div class="media-bar">${pager}${slideFullscreenButton()}</div>
+    <p class="footnote">可用 ← → 或 PageUp / PageDown 翻页。</p></div>`);
    showPreviewPage(dlg.querySelector('.slide-stage'),ch,0);
    return;
   }
+  previewChapter=-1;
   modal(ch.title,`<div class="media">${videoStage('preview-video',false)}</div>`);
   const v=document.getElementById('preview-video');
   mountVideoControls(v);
@@ -114,10 +117,13 @@
   if(a==='profile'||a==='notifications'){go(a);return}
   if(a==='learn-tab'){selectLearningTab(v);return}
   if(a==='rec'||a==='group'||a==='task-tab'||a==='report-tab'||a==='detail-tab'){
-   if(a==='report-tab')listPages.delete('report');
+   if(a==='report-tab'){listPages.delete('report');listPages.delete('report-depts');}
    transient[{rec:'rec',group:'group','task-tab':'task','report-tab':'report','detail-tab':'detailTab'}[a]]=v;
    render();
    if(a==='rec')document.querySelector('.sectabs [aria-pressed="true"]')?.focus({preventScroll:true});
+   if(a==='report-tab')document.querySelector(`.report-detail-panel .tab.sel`)?.focus({preventScroll:true});
+   if(a==='task-tab')document.querySelector('.tabbar .tab.sel')?.focus({preventScroll:true});
+   if(a==='detail-tab')document.querySelector('.tabbar .tab.sel')?.focus({preventScroll:true});
    return;
   }
   if(a==='read'||a==='read-all'){S.notices.forEach(n=>{if(a==='read-all'||n.id===id)n.read=true});save();render();return}
@@ -147,9 +153,10 @@
   }
   if(a==='reset-report-filters'){
    listPages.delete('report');
+   listPages.delete('report-depts');
    Object.assign(transient,{reportDept:'',reportCourse:'',reportTask:'',reportFrom:'',reportTo:''});
    render();
-   document.querySelector('[data-act="reset-report-filters"]')?.focus();
+   document.querySelector('[data-act="reset-report-filters"]')?.focus({preventScroll:true});
    return;
   }
   if(a==='clear-report-filter'){
@@ -203,7 +210,7 @@
    save();render();toast(republishing?'课程已上架':'课程已下架');return;
   }
   if(editDraft&&canEdit()){
-   if(uploading&&['ed-prev','ed-next','ed-jump','save-draft','publish','choose-resource','edit-cover','capture-cover','reset-cover'].includes(a)){toast('请等待资源准备完成');return}
+   if(uploading&&['ed-prev','ed-next','ed-jump','save-draft','publish','choose-resource','library-add','edit-cover','capture-cover','reset-cover'].includes(a)){toast('请等待资源准备完成');return}
    if(a==='ed-next'||a==='ed-prev'||a==='ed-jump'){
     const next=a==='ed-jump'?Number(v):editorStep+(a==='ed-next'?1:-1);
     if((a==='ed-jump'&&!course(editorKey))||!editorSteps[next]||next===editorStep||!captureDraft(a==='ed-next'))return;
@@ -275,20 +282,49 @@
   }
   if(f.dataset.rfilter){changeReportFilter(f.dataset.rfilter,f.value);return}
   if(f.id==='role-select'&&roles.includes(f.value)){S.role=f.value;editDraft=null;editorKey='';Object.assign(transient,{reportCourse:'',reportDept:'',reportTask:''});save();render();toast('已切换为'+S.role);return}
-  if((f.id==='media-upload'||f.id==='cover-upload')&&canEdit()){
+  if((f.id==='media-upload'||f.id==='cover-upload'||f.id==='library-upload')&&canEdit()){
+   if(f.id==='library-upload'){
+    const files=[...f.files];
+    f.value='';
+    void uploadLibraryFiles(files);
+    return;
+   }
    const file=f.files[0];
    f.value='';
    if(f.id==='media-upload')void uploadResource(file);
    else void uploadCoverImage(file);
   }
  });
- document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();document.querySelector('#global-form input')?.focus()}if(e.key==='Escape'){
-  const filters=openCatalogFilters();
-  if(filters){e.preventDefault();filters.open=false;filters.querySelector('summary').focus();return}
-  const media=document.querySelector('.media-full-window');
-  if(media){e.preventDefault();media.classList.remove('media-full-window');return}
-  if(document.body.classList.contains('menuopen'))setMobileMenu(false);
- }});
+ document.addEventListener('keydown',e=>{
+  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();document.querySelector('#global-form input')?.focus();return}
+  if(e.key==='Escape'){
+   const filters=openCatalogFilters();
+   if(filters){e.preventDefault();filters.open=false;filters.querySelector('summary').focus();return}
+   const media=document.querySelector('.media-full-window');
+   if(media){e.preventDefault();media.classList.remove('media-full-window');return}
+   if(document.body.classList.contains('menuopen'))setMobileMenu(false);
+   return;
+  }
+  if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.isComposing)return;
+  if(e.target.closest('input, textarea, select, [contenteditable="true"]'))return;
+  const next=e.key==='ArrowRight'||e.key==='PageDown';
+  const prev=e.key==='ArrowLeft'||e.key==='PageUp';
+  if(!next&&!prev)return;
+  if(dlg.open&&previewChapter>=0&&editDraft?.chapters[previewChapter]?.kind==='slides'){
+   const stage=dlg.querySelector('.slide-stage');
+   if(!stage)return;
+   e.preventDefault();
+   showPreviewPage(stage,editDraft.chapters[previewChapter],previewPage+(next?1:-1));
+   return;
+  }
+  if(mediaSession?.ch.kind==='slides'){
+   e.preventDefault();
+   const {m,tick,showPage,check}=mediaSession;
+   tick();
+   showPage((m.page||0)+(next?1:-1));
+   check();
+  }
+ });
  window.addEventListener('hashchange',()=>{if(current()[0]!=='editor'){editDraft=null;editorKey=''}transient.learnTab='笔记';transient.detailTab='课程介绍';render();window.scrollTo(0,0)});
  if(!connected)reminders();render();
 

@@ -46,16 +46,19 @@
     ['可见范围', selected.visible]
   ];
   const rules = [];
-  if (selected.chapters.some(chapter => chapter.kind === 'video')) {
+  const hasVideo = selected.chapters.some(chapter => chapter.kind === 'video');
+  const hasSlides = selected.chapters.some(chapter => chapter.kind === 'slides');
+  if (hasVideo) {
    rules.push(['视频', `有效观看达到 ${selected.threshold}%`]);
+   rules.push(['视频下载', selected.download ? '允许学员下载视频' : '仅在线播放']);
   }
-  if (selected.chapters.some(chapter => chapter.kind === 'slides')) {
+  if (hasSlides) {
    rules.push(['课件', `逐页阅读，每页至少停留 ${selected.dwell} 秒，仅在线预览`]);
   }
-  rules.push(['视频下载', selected.download ? '允许学员下载视频' : '仅在线播放']);
   const factsHTML = rows => `<dl class="admin-course-facts">${rows.map(([label, value]) =>
    `<div><dt>${esc(label)}</dt><dd>${esc(value || '未填写')}</dd></div>`).join('')}</dl>`;
   const editableChapters = new Set((S.edits[id]||selected).chapters.map(chapter=>chapter.id));
+  const canLearn = visible(selected) && selected.chapters.length;
   const chapters = selected.chapters.map((chapter, index) => {
    const video = chapter.kind === 'video';
    return `<li class="row">
@@ -63,7 +66,8 @@
     <div class="grow"><b>${index + 1}. ${esc(chapter.title)}</b>
       <p>${video ? `视频 · ${time(chapter.duration)}` : `课件 · ${chapter.slides.length} 页`}</p>
     </div>
-    ${editableChapters.has(chapter.id)?linkBtn('编辑章节', href('editor',id,'chapters',chapter.id), 'edit'):''}
+    <div class="actions">${canLearn?linkBtn(video?'播放':'预览', href('learn',id,chapter.id), 'play'):''}
+     ${editableChapters.has(chapter.id)?linkBtn('编辑章节', href('editor',id,'chapters',chapter.id), 'edit'):''}</div>
    </li>`;
   });
   const republish = republishButton(selected);
@@ -71,7 +75,8 @@
   const canReview = platformEnabled()&&canPublish();
   const controls = canReview&&(S.edits[id]||selected).status==='待审核'?
    btn('退回审核','reject-course','back',false,`data-id="${esc(id)}"`):'';
-  const actions = `<div class="actions">${back}${linkBtn('编辑课程', href('editor', id), 'edit', !republish&&!publish)}${republish}${controls}${publish}</div>`;
+  const learn = canLearn?linkBtn('开始学习', learnLink(selected), 'play', true):'';
+  const actions = `<div class="actions">${back}${learn}${linkBtn('编辑课程', href('editor', id), 'edit', !republish&&!publish)}${republish}${controls}${publish}</div>`;
 
   return `<div class="admin-course-detail">
    ${cardHead(selected.title, '', actions)}
@@ -245,8 +250,9 @@
    </div>`;
   });
   return `<div class="chapter-toolbar">
-   <p class="footnote">支持 MP4、WebM、PPTX${connected?.supportsConversion?' 和 PDF':''}，单个课件最大 ${courseUploadLimit}。</p>
+   <p class="footnote">可从资源库引用已有课件，或本地上传 MP4、WebM、PPTX${connected?.supportsConversion?'、PDF':''}（单个最大 ${courseUploadLimit}）。</p>
    <div class="actions">
+    ${platformEnabled()?btn('从资源库添加','library-add','folder'):''}
     ${btn('上传课件', 'choose-resource', 'plus', true)}
     <input type="file" id="media-upload" hidden accept=".mp4,.webm,.pptx${connected?.supportsConversion?',.pdf':''}">
     <input type="file" id="caption-upload" accept=".vtt" hidden>
@@ -657,42 +663,52 @@
   const selected=filters.map(([key,,,options])=>[key,options.find(([id])=>id===transient[key])?.[1]]);
   selected.push(['date',reportDateLabel()]);
   return `<div class="panel filterbar report-filterbar" role="group" aria-label="报表筛选">
-   <div class="filter-options">${selects}</div>
-   ${reportDateControl()}
-   <div class="report-toolbar-actions">
-    ${action('重置','reset-report-filters')}
-    ${btn('导出 Excel','export','download',true)}
+   <div class="report-filter-main">
+    <div class="filter-options">${selects}</div>
+    ${reportDateControl()}
+    <div class="report-toolbar-actions">
+     ${action('重置','reset-report-filters')}
+     ${btn('导出 Excel','export','download',true)}
+    </div>
    </div>
+   <p class="footnote report-date-hint">日期按章节最近一次学习记录及任务截止日期筛选。</p>
   </div>${filterTags(selected,'clear-report-filter')}`;
  }
 
  function reportView(){
   const data=reportData(), report=reportRows(data), tasks=data.pairs;
-  const page=sliceList('report',report.rows);
+  const page=sliceList('report',report.rows,10);
   const stats=[
    ['学习人数',new Set(data.items.filter(i=>i.started).map(i=>i.p[0])).size],
    ['必修完成率',percent(tasks.filter(t=>t.done).length,tasks.length)],
    ['已完成课程人次',data.items.filter(i=>i.pct===100).length],
    ['累计学习分钟',Math.round(data.items.reduce((n,i)=>n+i.sec,0)/6)/10]
   ];
-  const departments=[...new Set(data.ps.map(p=>p[2]))].map(dept=>{
+  const departmentRows=[...new Set(data.ps.map(p=>p[2]))].map(dept=>{
    const assigned=tasks.filter(t=>t.p[2]===dept),completed=assigned.filter(t=>t.done).length;
-   return `<div class="barrow"><span>${esc(dept)}</span>
-    <span class="track"><i style="width:${assigned.length?100*completed/assigned.length:0}%"></i></span>
-    <b>${percent(completed,assigned.length)}</b></div>`;
-  }).join('');
+   return {dept,assigned:assigned.length,completed,rate:percent(completed,assigned.length)};
+  });
+  const deptPage=sliceList('report-depts',departmentRows,8,'个部门');
+  const departments=deptPage.items.map(({dept,assigned,completed,rate})=>`<div class="barrow"><span>${esc(dept)}</span>
+    <span class="track"><i style="width:${assigned?100*completed/assigned:0}%"></i></span>
+    <b>${rate}</b></div>`).join('');
   const rows=page.items.map(row=>`<tr>${row.map(value=>`<td>${esc(value)}</td>`).join('')}</tr>`).join('');
   return cardHead('学习报表','汇总当前可见范围内的学习记录和任务完成情况。')+`
    ${reportFilters(data.ps)}
-   <p class="footnote report-date-hint">日期按章节最近一次学习记录及任务截止日期筛选。</p>
    <div class="stats">${stats.map(([label,value])=>`<div class="stat"><small>${label}</small><strong>${value}</strong></div>`).join('')}</div>
-   <section class="panel pad"><h2>部门任务完成率</h2>${departments}
-    <p class="footnote">按指派人次统计。一个人在两项任务中分别计数，未获指派显示为「—」。</p>
-   </section>
-   <section class="panel pad section"><div class="tabbar">
-    ${['部门汇总','课程明细','人员明细','章节明细'].map(tab=>`<button class="tab ${tab===transient.report?'sel':''}" data-act="report-tab" data-val="${tab}">${tab}</button>`).join('')}
-    </div>
-    ${rows?table(report.heads,rows)+page.footer:empty('当前筛选范围没有学习记录。')}
-   </section>`;
+   <div class="report-body">
+    <section class="panel pad report-dept-panel">
+     <h2>部门任务完成率</h2>
+     <div class="report-dept-bars">${departments||'<p class="footnote">当前范围暂无部门数据。</p>'}</div>
+     ${deptPage.footer}
+     <p class="footnote">按指派人次统计。一个人在两项任务中分别计数，未获指派显示为「—」。</p>
+    </section>
+    <section class="panel pad report-detail-panel">
+     <div class="tabbar" role="tablist" aria-label="报表明细">
+      ${['部门汇总','课程明细','人员明细','章节明细'].map(tab=>`<button type="button" class="tab ${tab===transient.report?'sel':''}" data-act="report-tab" data-val="${tab}" aria-selected="${tab===transient.report}">${tab}</button>`).join('')}
+     </div>
+     ${rows?table(report.heads,rows)+page.footer:empty('当前筛选范围没有学习记录。')}
+    </section>
+   </div>`;
  }
 
