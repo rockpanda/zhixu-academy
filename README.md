@@ -1,1 +1,45 @@
-# zhixu-academy
+# 知序学堂
+
+知序学堂是面向企业内部培训的学习平台。学员可以学习视频、PPTX 和 PDF 课件，记录笔记和学习进度。管理员可维护课程和账号，指派学习任务，查看学习报表。
+
+当前为单机容器试点。应用和转码服务通过 Docker Compose 运行，共用一个持久化数据目录。当前版本见 [VERSION](VERSION)，各版本变更见 [更新日志](CHANGELOG.md)。
+
+## 快速启动
+
+在装有 Docker Engine 和 Docker Compose 的环境中克隆仓库后运行以下命令。首次构建需要访问基础镜像、Debian 和 PyPI 软件源。
+
+```sh
+git clone https://github.com/rockpanda/zhixu-academy.git
+cd zhixu-academy
+./启动容器.command
+docker compose ps
+curl -fsS http://127.0.0.1:8765/healthz
+```
+
+浏览器访问 `http://127.0.0.1:8765`。首次启动时，使用 `docker compose logs academy` 查看初始化管理员凭据，登录后修改初始密码。
+
+默认数据目录为部署账号下的 `~/.local/share/zhixu-academy/data`，包含 SQLite 数据库、上传文件和预览产物。部署、备份恢复和升级迁移见 [试点说明](试点说明.md)。
+
+## 目录
+
+| 路径 | 用途 |
+| --- | --- |
+| `dist/` | HTML、CSS、JavaScript 前端和配套资源 |
+| `service/` | Python 应用、SQLite 数据层、媒体处理和转码进程 |
+| `tests/` | 接口、安装和持久化回归测试 |
+| `Dockerfile`、`compose.yaml` | 应用和转码服务的镜像与运行配置 |
+| `启动容器.command` | 构建镜像、启动服务和迁移旧数据 |
+
+## Git 维护
+
+从 `main` 切出分支开发，按可独立验证的改动提交。涉及用户可见功能、部署或数据变更时，同一提交更新 `CHANGELOG.md` 的「未发布」段落。
+
+```sh
+git switch main
+git pull --ff-only
+git switch -c feature/course-improvement
+python3 -m unittest discover -s tests -q
+git status --short
+```
+
+发布时将「未发布」归入对应版本，同步更新 `VERSION` 和 `compose.yaml` 的默认镜像标签，合入 `main` 后为发布提交打同名 Git 标签。部署参数、运行数据和本机生成的压缩包由 Git 忽略。

@@ -1,0 +1,14 @@
+/.env
+/.env.*
+!/.env.example
+/runtime/
+/data/
+/media/
+/rendered/
+/*.zip
+/.venv/
+academy.sqlite3
+academy.sqlite3-*
+__pycache__/
+*.py[cod]
+.DS_Store
