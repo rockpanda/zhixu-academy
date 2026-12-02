@@ -66,6 +66,36 @@
  const empty=(s,extra='')=>`<div class="empty">${ic('book')}<p>${esc(s)}</p>${extra}</div>`;
  const cardHead=(title,desc,extra='')=>`<div class="introhead"><div><h1>${esc(title)}</h1>${desc?`<p>${esc(desc)}</p>`:''}</div>${extra}</div>`;
  const sectionHead=(title,more='')=>`<div class="sec-title"><h2>${title}</h2>${more}</div>`;
+ const listPages = new Map();
+ let pendingPageFocus = '';
+ function pageControls(key, page, total, pageSize, unit='条') {
+  const pages = Math.ceil(total/pageSize);
+  if(pages<=1)return '';
+  const first = Math.min(Math.max(1,page-2), Math.max(1,pages-4));
+  const numbers = Array.from({length:Math.min(5,pages)},(_,i)=>first+i);
+  const button = (value,label,content,disabled=false) =>
+   `<button type="button" class="list-page-button" data-act="list-page" data-val="${value}" aria-label="${label}" ${disabled?'disabled':''} ${label===`第 ${page} 页`?'aria-current="page"':''}>${content}</button>`;
+  return `<nav class="list-pagination" data-list-key="${key}" aria-label="列表分页">
+   <span class="list-page-summary" aria-live="polite">${(page-1)*pageSize+1}–${Math.min(page*pageSize,total)} / 共 ${total} ${unit}</span>
+   <div class="list-page-buttons">
+    ${button(1,'第一页','«',page===1)}${button(page-1,'上一页',ic('left'),page===1)}
+    ${numbers.map(n=>button(n,`第 ${n} 页`,n)).join('')}
+    ${button(page+1,'下一页',ic('chevr'),page===pages)}${button(pages,'最后一页','»',page===pages)}
+   </div>
+  </nav>`;
+ }
+ function sliceList(key, all, pageSize=12, unit='条') {
+  const page = Math.min(listPages.get(key)||1, Math.max(1,Math.ceil(all.length/pageSize)));
+  listPages.set(key,page);
+  const offset = (page-1)*pageSize;
+  return {items:all.slice(offset,offset+pageSize),footer:pageControls(key,page,all.length,pageSize,unit)};
+ }
+ function restorePageFocus(key) {
+  if(pendingPageFocus!==key)return;
+  pendingPageFocus='';
+  const current=document.querySelector(`[data-list-key="${key}"] [aria-current="page"]`);
+  (current || document.getElementById('main'))?.focus({preventScroll:true});
+ }
  const sideLink=(r,name,ico,active,badge='')=>`<a class="navlink" href="${href(r)}" ${active===r?'aria-current="page"':''} title="${name}"><span class="navicon">${ic(ico)}</span><span class="nav-label">${name}</span>${badge?`<span class="badgecount">${badge}</span>`:''}</a>`;
  let S;try{S=connected?connected.state:(JSON.parse(localStorage.getItem(STATE_KEY))||seedState())}catch{S=seedState()}
  const save=()=>{if(connected){queueStudyWrite();return}try{localStorage.setItem(STATE_KEY,JSON.stringify(S))}catch{toast('浏览器存储已满，本次修改仅在当前页面有效')}};

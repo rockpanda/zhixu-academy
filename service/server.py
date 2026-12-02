@@ -478,7 +478,7 @@ def routes(db,env):
         if path=="/api/rewards":return json_reply(engagement.reward_view(db,u))
         if path=="/api/library":return json_reply(media.library(db,u))
         if path=="/api/resource":return json_reply(media.resource(db,u,param("id")))
-        if path=="/api/audit":return json_reply(operations.audit_rows(db,u))
+        if path=="/api/audit":return json_reply(operations.audit_rows(db,u,param("page")))
         if path=="/api/discussions":return json_reply(operations.course_discussions(db,u,course_row(db,param("course"))[1]))
         if path=="/api/quiz":return json_reply(assessment.quiz_view(db,u,course_row(db,param("course"))[1],param("edit")=="1"))
     if path=="/api/upload" and method=="POST":

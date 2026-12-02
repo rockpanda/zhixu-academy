@@ -1143,16 +1143,26 @@ body:has(> .loginpage) { min-height: 100dvh; background: #f7f2e9; }
 
 .report-filterbar {
   position: relative;
-  width: min(100%, 770px);
-  margin-bottom: 8px;
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 10px 12px;
 }
-.report-filterbar .filter-options { flex: 0 1 auto; }
-.report-filterbar .filter-options > :is(select, .site-select) { flex: 0 1 140px; width: 140px; }
-.report-filterbar .report-range { position: static; flex: 0 1 246px; }
+.report-filterbar .filter-options { flex: 3 1 322px; }
+.report-filterbar .filter-options > :is(select, .site-select) { flex: 1 1 96px; }
+.report-filterbar .report-range { position: static; flex: 2 1 208px; }
 .report-filterbar .report-calendar { right: 10px; width: min(540px, calc(100% - 20px)); }
+.report-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+.report-toolbar-actions > .linkbtn { padding: 8px; color: var(--accent-text); }
+.report-toolbar-actions .btn { min-height: var(--filter-height); white-space: nowrap; }
+.report-date-hint { margin: 0 0 15px; }
+.report-filterbar + .filter-tags { margin-bottom: 10px; }
 @media (max-width: 640px) {
-  .report-filterbar .filter-options > :is(select, .site-select) { flex: 1 1 98px; }
-  .report-filterbar .report-range { flex-grow: 1; }
+  .report-filterbar .filter-options { flex-basis: 100%; }
 }
 
 .report-calendar {
@@ -1670,3 +1680,96 @@ body:has(> .loginpage) { min-height: 100dvh; background: #f7f2e9; }
 @media (max-width: 620px) {
   .learning-card-progress { margin-inline: 10px; margin-bottom: 12px; }
 }
+
+.catalog-settings-panel { width: min(100%, 980px); }
+.catalog-settings-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  padding: 6px 16px 0;
+}
+.catalog-settings-toolbar .platform-tabs { margin: 0; border-bottom: 0; flex-wrap: wrap; }
+.catalog-settings-toolbar > .btn { margin-bottom: 6px; min-height: 36px; padding-block: 6px; }
+.catalog-settings-content { padding: 14px 16px 16px; }
+.catalog-settings-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.catalog-settings-summary small { color: var(--muted); }
+.catalog-entry-list {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.catalog-entry {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 64px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.catalog-entry-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  background: var(--pale);
+  color: var(--accent-text);
+  border-radius: 8px;
+}
+.catalog-entry-icon .icon { width: 17px; height: 17px; }
+.catalog-entry-name { overflow-wrap: anywhere; }
+.catalog-entry-name small { display: block; color: var(--muted); margin-top: 2px; }
+@media (max-width: 600px) {
+  .catalog-entry-list { grid-template-columns: minmax(0,1fr); }
+  .catalog-settings-toolbar, .catalog-settings-content { padding-inline: 12px; }
+}
+
+.list-pagination {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 12px;
+}
+.list-page-summary { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.list-page-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
+.list-page-button {
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.list-page-button .icon { width: 14px; height: 14px; }
+.list-page-button:is([aria-current="page"],:hover:not(:disabled)) {
+  background: var(--pale);
+  color: var(--accent-text);
+  border-color: #eac7a9;
+}
+.list-page-button:disabled { opacity: .45; cursor: default; }

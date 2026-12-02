@@ -88,6 +88,16 @@
   if(a==='toggle-nav'){toggleNavigation();return}
   if(a==='close-nav'){setMobileMenu(false);return}
   if(a==='close'){closeModal();return}
+  if(a==='list-page'){
+   const key=b.closest('[data-list-key]').dataset.listKey, page=Number(v);
+   if(page===listPages.get(key))return;
+   listPages.set(key,page);
+   pendingPageFocus=key;
+   if(key==='audit')loadAuditPage(document.querySelector('[data-platform-load="audit"]'));
+   else if(key==='library')refreshLibraryPage?.();
+   else{render();restorePageFocus(key);}
+   return;
+  }
   if(a==='course-trash-view'){
    if(!courseToolsAvailable())return;
    courseTrash=!courseTrash;
@@ -104,6 +114,7 @@
   if(a==='profile'||a==='notifications'){go(a);return}
   if(a==='learn-tab'){selectLearningTab(v);return}
   if(a==='rec'||a==='group'||a==='task-tab'||a==='report-tab'||a==='detail-tab'){
+   if(a==='report-tab')listPages.delete('report');
    transient[{rec:'rec',group:'group','task-tab':'task','report-tab':'report','detail-tab':'detailTab'}[a]]=v;
    render();
    if(a==='rec')document.querySelector('.sectabs [aria-pressed="true"]')?.focus({preventScroll:true});
@@ -135,6 +146,7 @@
    return;
   }
   if(a==='reset-report-filters'){
+   listPages.delete('report');
    Object.assign(transient,{reportDept:'',reportCourse:'',reportTask:'',reportFrom:'',reportTo:''});
    render();
    document.querySelector('[data-act="reset-report-filters"]')?.focus();
@@ -243,6 +255,7 @@
  document.addEventListener('change',e=>{
   const f=e.target;
   if(f.id==='admin-course-sort'&&Object.hasOwn(courseSortOptions,f.value)){
+   listPages.delete('management-courses');
    adminCourseSort=f.value;
    render();
    focusSelect(document.getElementById(f.id));

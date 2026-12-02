@@ -116,14 +116,15 @@
 
  function courseTrashView(courses) {
   if(!courses.length)return empty('回收站暂无课程。');
+  const page=sliceList('course-trash',courses,12,'门');
   const when=new Intl.DateTimeFormat('zh-CN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Shanghai'});
-  const rows=courses.map(c=>`<tr>
+  const rows=page.items.map(c=>`<tr>
    <td><b>${esc(c.title)}</b></td>
    <td>${esc(c.dept)}</td><td>${courseStatus(c)}</td><td>${esc(when.format(new Date(c.deletedAt)))}</td>
    <td>${rowActions(c.title,`${btn('恢复','apply-course-operation','',false,`data-operation="restore" data-id="${esc(c.id)}"`)}
     ${canPurgeCourses()?btn('永久删除','course-purge','trash',false,`data-id="${esc(c.id)}" data-danger`):''}`)}</td>
   </tr>`).join('');
-  return `<section class="panel pad">${table(['课程名称','发布部门','原状态','删除时间','操作'],rows)}</section>`;
+  return `<section class="panel pad">${table(['课程名称','发布部门','原状态','删除时间','操作'],rows)}${page.footer}</section>`;
  }
 
  function confirmCourseDelete(c) {
@@ -272,8 +273,9 @@
     courseToolsAvailable()?btn('回收站','course-trash-view','trash'):'';
    const cleanupButton=courseTrash&&canPurgeCourses()&&connected.supportsConversion?btn('自动清理','course-trash-settings'):'';
    const headerActions=`<div class="actions course-header-actions">${courseTrash?'':courseManagementSort()}${recycle}${cleanupButton}${addCourse}</div>`;
+   const page=courseTrash?null:sliceList('management-courses',courses,12,'门');
    const list=courseTrash?courseTrashView(courses):courses.length
-    ? `<div class="coursegrid">${courses.map(adminCourseCard).join('')}</div>`
+    ? `<div class="coursegrid">${page.items.map(adminCourseCard).join('')}</div>${page.footer}`
     : empty('暂无可管理课程。');
    return `<div class="admin-course-page">
     ${cardHead(courseTrash?'课程回收站':'课程管理',`共 ${courses.length} 门课程${courseTrash?(S.siteSettings?.courseTrashRetentionDays?` · 保留 ${S.siteSettings.courseTrashRetentionDays} 天`:' · 自动清理已关闭'):''}`,headerActions)}
@@ -514,7 +516,20 @@
    result.classList.add('error');
   }finally{uploading=false;}
  }
- function assignView(){const list=scopedTasks();return cardHead('任务管理','按部门或人员分配必修课程，跟踪完成情况。',btn('指派任务','assign-new','plus',true))+`<div class="panel pad">${sectionHead(`已指派任务 <span class="count">${list.length}</span>`)}<hr class="rule">${list.length?table(['必修课程','截止日期','完成 / 指派','任务来源','操作'],list.map(t=>{const c=course(t.course);return `<tr><td><strong>${esc(c.title)}</strong></td><td>${esc(t.due)}</td><td>${t.people.filter(p=>taskDone(t,p)).length} / ${t.people.length}</td><td>${esc(t.source)}</td><td>${rowActions(c.title,btn('跟踪与催办','track','chart',false,`data-id="${esc(t.id)}"`))}</td></tr>`}).join('')):empty('暂无任务。')}</div>`}
+ function assignView(){
+  const list=scopedTasks();
+  const page=sliceList('assignments',list);
+  const rows=page.items.map(task=>{
+   const c=course(task.course);
+   return `<tr><td><strong>${esc(c.title)}</strong></td><td>${esc(task.due)}</td>
+    <td>${task.people.filter(p=>taskDone(task,p)).length} / ${task.people.length}</td><td>${esc(task.source)}</td>
+    <td>${rowActions(c.title,btn('跟踪与催办','track','chart',false,`data-id="${esc(task.id)}"`))}</td></tr>`;
+  }).join('');
+  return cardHead('任务管理','按部门或人员分配必修课程，跟踪完成情况。',btn('指派任务','assign-new','plus',true))+
+   `<section class="panel pad">${sectionHead(`已指派任务 <span class="count">${list.length}</span>`)}<hr class="rule">
+    ${rows?table(['必修课程','截止日期','完成 / 指派','任务来源','操作'],rows)+page.footer:empty('暂无任务。')}
+   </section>`;
+ }
  function assignment(){
   if(!canAssign())return;
   const courses=S.courses.filter(c=>c.status==='已发布'&&(allAdmin()||c.visible==='全公司'||c.visible===myDept));
@@ -644,9 +659,40 @@
   return `<div class="panel filterbar report-filterbar" role="group" aria-label="报表筛选">
    <div class="filter-options">${selects}</div>
    ${reportDateControl()}
-   ${action('重置','reset-report-filters')}
+   <div class="report-toolbar-actions">
+    ${action('重置','reset-report-filters')}
+    ${btn('导出 Excel','export','download',true)}
+   </div>
   </div>${filterTags(selected,'clear-report-filter')}`;
  }
 
- function reportView(){const d=reportData(),rs=reportRows(d),ts=d.pairs;return cardHead('学习报表','汇总当前可见范围内的学习记录和任务完成情况。',btn('导出 Excel','export','download',true))+`${reportFilters(d.ps)}<p class="footnote">日期按章节最近一次学习记录及任务截止日期筛选。</p><div class="stats">${[['学习人数',new Set(d.items.filter(i=>i.started).map(i=>i.p[0])).size],['必修完成率',percent(ts.filter(t=>t.done).length,ts.length)],['已完成课程人次',d.items.filter(i=>i.pct===100).length],['累计学习分钟',Math.round(d.items.reduce((n,i)=>n+i.sec,0)/6)/10]].map(([l,v])=>`<div class="stat"><small>${l}</small><strong>${v}</strong></div>`).join('')}</div><section class="panel pad"><h2>部门任务完成率</h2>${[...new Set(d.ps.map(p=>p[2]))].map(dept=>{const s=ts.filter(x=>x.p[2]===dept),n=s.filter(x=>x.done).length;return `<div class="barrow"><span>${esc(dept)}</span><span class="track"><i style="width:${s.length?100*n/s.length:0}%"></i></span><b>${percent(n,s.length)}</b></div>`}).join('')}<p class="footnote">按指派人次统计。一个人在两项任务中分别计数，未获指派显示为「—」。</p></section><section class="panel pad section"><div class="tabbar">${['部门汇总','课程明细','人员明细','章节明细'].map(v=>`<button class="tab ${v===transient.report?'sel':''}" data-act="report-tab" data-val="${v}">${v}</button>`).join('')}</div>${rs.rows.length?table(rs.heads,rs.rows.map(r=>'<tr>'+r.map(v=>`<td>${esc(v)}</td>`).join('')+'</tr>').join('')):empty('当前筛选范围没有学习记录。')}</section>`}
+ function reportView(){
+  const data=reportData(), report=reportRows(data), tasks=data.pairs;
+  const page=sliceList('report',report.rows);
+  const stats=[
+   ['学习人数',new Set(data.items.filter(i=>i.started).map(i=>i.p[0])).size],
+   ['必修完成率',percent(tasks.filter(t=>t.done).length,tasks.length)],
+   ['已完成课程人次',data.items.filter(i=>i.pct===100).length],
+   ['累计学习分钟',Math.round(data.items.reduce((n,i)=>n+i.sec,0)/6)/10]
+  ];
+  const departments=[...new Set(data.ps.map(p=>p[2]))].map(dept=>{
+   const assigned=tasks.filter(t=>t.p[2]===dept),completed=assigned.filter(t=>t.done).length;
+   return `<div class="barrow"><span>${esc(dept)}</span>
+    <span class="track"><i style="width:${assigned.length?100*completed/assigned.length:0}%"></i></span>
+    <b>${percent(completed,assigned.length)}</b></div>`;
+  }).join('');
+  const rows=page.items.map(row=>`<tr>${row.map(value=>`<td>${esc(value)}</td>`).join('')}</tr>`).join('');
+  return cardHead('学习报表','汇总当前可见范围内的学习记录和任务完成情况。')+`
+   ${reportFilters(data.ps)}
+   <p class="footnote report-date-hint">日期按章节最近一次学习记录及任务截止日期筛选。</p>
+   <div class="stats">${stats.map(([label,value])=>`<div class="stat"><small>${label}</small><strong>${value}</strong></div>`).join('')}</div>
+   <section class="panel pad"><h2>部门任务完成率</h2>${departments}
+    <p class="footnote">按指派人次统计。一个人在两项任务中分别计数，未获指派显示为「—」。</p>
+   </section>
+   <section class="panel pad section"><div class="tabbar">
+    ${['部门汇总','课程明细','人员明细','章节明细'].map(tab=>`<button class="tab ${tab===transient.report?'sel':''}" data-act="report-tab" data-val="${tab}">${tab}</button>`).join('')}
+    </div>
+    ${rows?table(report.heads,rows)+page.footer:empty('当前筛选范围没有学习记录。')}
+   </section>`;
+ }
 

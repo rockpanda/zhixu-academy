@@ -52,6 +52,38 @@ class PilotWorkflow(unittest.TestCase):
     def post(self,p,name,data,code=200):
         s,_,b=self.req("/api/"+name,p,"POST",data);self.assertEqual(s,code,b);return json.loads(b)
 
+    def test_audit_pagination_reaches_beyond_the_previous_limit(self):
+        from contextlib import closing
+        from unittest.mock import patch
+        from model import database
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(server, "CONFIG", Path(folder)):
+            path = Path(folder) / "academy.sqlite3"
+            self.creds = {key: pw for key, _, _, pw in initialize(path)}
+            for person in ("admin", "trainer"):
+                self.login(person)
+            status, _, body = self.req("/api/audit?page=1", "admin")
+            self.assertEqual((status, json.loads(body)["total"]), (200, 2))
+
+            with closing(database(path)) as db, db:
+                db.executemany("INSERT INTO events (actor,action,object,created) VALUES (?,?,?,?)",
+                               (("admin","测试分页",str(n),"2026-12-02T00:00:00Z") for n in range(323)))
+
+            def get_page(number):
+                status, _, body = self.req(f"/api/audit?page={number}", "admin")
+                self.assertEqual(status, 200)
+                return json.loads(body)
+
+            first, second, last = get_page(1), get_page(2), get_page(99)
+            self.assertEqual((first["page"],first["pageSize"],first["total"]),(1,20,325))
+            self.assertEqual([int(row["object"]) for row in first["items"]], list(range(322,302,-1)))
+            self.assertEqual([int(row["object"]) for row in second["items"]], list(range(302,282,-1)))
+            self.assertEqual((last["page"],[row["object"] for row in last["items"][:3]]),(17,["2","1","0"]))
+            self.assertEqual(len(last["items"]),5)
+            self.assertEqual(len(json.loads(self.req("/api/audit","admin")[2])),300)
+            self.assertEqual(self.req("/api/audit?page=0","admin")[0],400)
+            self.assertEqual(self.req("/api/audit?page=1","trainer")[0],403)
+
     def test_course_trash_purge_and_automatic_retention(self):
         import datetime as dt
         from contextlib import closing

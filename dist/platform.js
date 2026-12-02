@@ -37,12 +37,38 @@
  function catalogSettingsView(section){
   const kinds=S.catalogKinds,kind=kinds.includes(section)?section:kinds[0];
   const items={category:subjects,department:depts,tag:tags}[kind];
+  const page=sliceList('catalog-'+kind,items,12,'项');
   const source=k=>`data-kind="${kind}" data-name="${esc(k)}"`;
-  return cardHead('基础设置','维护课程和账号共用的分类、部门与标签。',
-     btn('新增'+catalogLabels[kind],'catalog-add','plus',true,`data-kind="${kind}"`))+
-   platformTabs('catalog-settings',kinds.map(k=>[k,catalogLabels[k]]),kind)+
-   panel(catalogLabels[kind],items.length?table(['名称','操作'],items.map(name=>`<tr><td><strong>${esc(name)}</strong></td><td>
-    ${rowActions(name,btn('改名','catalog-rename','edit',false,source(name))+btn('删除','catalog-delete','trash',false,`${source(name)} data-danger`))}</td></tr>`).join('')):empty('暂无数据。'));
+  const courses=new Map(),accounts=new Map();
+  const values=c=>kind==='category'?[c.category]:kind==='department'?[c.dept]:c.tags||[];
+  for(const course of S.courses){
+   const draft=S.edits[course.id];
+   for(const name of new Set([...values(course),...(draft?values(draft):[])])){
+    courses.set(name,(courses.get(name)||0)+1);
+   }
+  }
+  if(kind==='department'){
+   for(const user of S.accounts||[]){
+    if(user.status!=='removed')accounts.set(user.dept,(accounts.get(user.dept)||0)+1);
+   }
+  }
+  const icon={category:'grid',department:'people',tag:'flag'}[kind];
+  return cardHead('基础设置','维护课程和账号共用的分类、部门与标签。')+
+   `<section class="panel catalog-settings-panel" aria-label="${catalogLabels[kind]}">
+    <div class="catalog-settings-toolbar">
+     ${platformTabs('catalog-settings',kinds.map(k=>[k,catalogLabels[k]]),kind)}
+     ${btn('新增'+catalogLabels[kind],'catalog-add','plus',true,`data-kind="${kind}"`)}
+    </div>
+    <div class="catalog-settings-content">
+     <div class="catalog-settings-summary"><strong>共 ${items.length} 项</strong><small>课程数按可见课程及其草稿统计</small></div>
+     ${items.length?`<ul class="catalog-entry-list">${page.items.map(name=>`<li class="catalog-entry">
+      <span class="catalog-entry-icon">${ic(icon)}</span>
+      <div class="catalog-entry-name"><strong>${esc(name)}</strong><small>${courses.get(name)||0} 门课程${kind==='department'?` · ${accounts.get(name)||0} 个账号`:''}</small></div>
+      ${rowActions(name,btn('改名','catalog-rename','edit',false,source(name))+btn('删除','catalog-delete','trash',false,`${source(name)} data-danger`))}
+     </li>`).join('')}</ul>`:empty('暂无'+catalogLabels[kind]+'。')}
+     ${page.footer}
+    </div>
+   </section>`;
  }
 
  function editCatalog(kind,name,act){
@@ -59,13 +85,14 @@
   let body,header='';
   if(tab==='announcements'){
    header=btn('新建公告','bulletin-new','plus',true);
-   const rows=(S.announcements||[]).map(item=>`<tr><td><strong>${esc(item.title)}</strong></td>
+   const page=sliceList('announcements',S.announcements||[]);
+   const rows=page.items.map(item=>`<tr><td><strong>${esc(item.title)}</strong></td>
     <td>${esc(item.audience)}</td><td>${chip(item.published?'已发布':'草稿',item.published?'success':'neutral')} ${item.pinned?chip('置顶'):''}</td>
     <td>${esc(item.updated)}</td><td>${rowActions(item.title,`
     ${btn('编辑','bulletin-edit','edit',false,`data-id="${esc(item.id)}"`)}
     ${btn('删除','bulletin-remove','trash',false,`data-id="${esc(item.id)}" data-danger`)}
     `)}</td></tr>`).join('');
-   body=panel('公告',rows?table(['标题','受众','状态','更新时间','操作'],rows):empty('暂无公告。'));
+   body=panel('公告',rows?table(['标题','受众','状态','更新时间','操作'],rows)+page.footer:empty('暂无公告。'));
   }
   if(tab==='audit')body=panel('操作日志','<div data-platform-load="audit" aria-live="polite">正在加载…</div>');
   return cardHead('运营管理','发布公告、查看操作日志。',header)+platformTabs('operations',pages,tab)+body;
@@ -94,6 +121,29 @@
  }
  function auditTable(items){
   return items.length?table(['时间','操作者','操作','对象'],items.map(row=>`<tr><td>${esc(new Date(row.created).toLocaleString('zh-CN'))}</td><td>${esc(row.actor)}</td><td>${esc(row.action)}</td><td>${esc(row.object)}</td></tr>`).join('')):empty('暂无操作记录。');
+ }
+ async function loadAuditPage(target) {
+  const requested=listPages.get('audit')||1;
+  const request=String(Number(target.dataset.request||0)+1);
+  target.dataset.request=request;
+  target.setAttribute('aria-busy','true');
+  const current=()=>target.isConnected&&target.dataset.request===request;
+  try{
+   const result=await requestJson('/api/audit?page='+requested);
+   if(!current())return;
+   listPages.set('audit',result.page);
+   target.dataset.loadedPage=result.page;
+   target.innerHTML=auditTable(result.items)+pageControls('audit',result.page,result.total,result.pageSize);
+   restorePageFocus('audit');
+  }catch(error){
+   if(!current())return;
+   listPages.set('audit',Number(target.dataset.loadedPage||1));
+   if(target.dataset.loadedPage)toast(error.message);
+   else target.textContent=error.message;
+   restorePageFocus('audit');
+  }finally{
+   if(current())target.removeAttribute('aria-busy');
+  }
  }
  function updateConversionSummaries(rows) {
   const byId=new Map(rows.map(item=>[item.id,item]));
@@ -125,25 +175,37 @@
   });
  }
 
+ let refreshLibraryPage;
  function watchResourceConversions(target, library) {
   const controller=new AbortController();
-  let timer, markup;
+  let timer, libraryRows, lastPage;
+  const draw=()=>{
+   if(!libraryRows)return;
+   const page=sliceList('library',libraryRows);
+   const fingerprint=JSON.stringify(page);
+   if(fingerprint!==lastPage){
+    target.innerHTML=resourceTable(page.items)+page.footer;
+    lastPage=fingerprint;
+   }
+   restorePageFocus('library');
+  };
+  if(library)refreshLibraryPage=draw;
   async function refresh() {
    if(controller.signal.aborted||!target.isConnected)return;
    try{
     const rows=await requestJson('/api/library',{signal:controller.signal});
     if(controller.signal.aborted||!target.isConnected)return;
     if(library){
-     const next=resourceTable(rows);
-     if(next!==markup){target.innerHTML=next;markup=next}
+     libraryRows=rows;
+     draw();
     }else updateConversionSummaries(rows);
    }catch(error){
-    if(library&&markup===undefined&&!controller.signal.aborted)target.textContent=error.message;
+    if(library&&libraryRows===undefined&&!controller.signal.aborted)target.textContent=error.message;
    }finally{
     if(!controller.signal.aborted&&target.isConnected)timer=setTimeout(refresh,4000);
    }
   }
-  cleanup=()=>{controller.abort();clearTimeout(timer);};
+  cleanup=()=>{controller.abort();clearTimeout(timer);if(library)refreshLibraryPage=undefined;};
   refresh();
  }
 
@@ -156,8 +218,9 @@
   }
   const section=target.dataset.platformLoad;
   if(section==='library'){watchResourceConversions(target,true);return;}
+  if(section==='audit'){loadAuditPage(target);return;}
   requestJson('/api/'+section).then(rows=>{
-   if(target.isConnected)target.innerHTML=section==='rewards'?rewardsTable(rows,target.dataset.manage==='1'):auditTable(rows);
+   if(target.isConnected)target.innerHTML=rewardsTable(rows,target.dataset.manage==='1');
   }).catch(err=>{if(target.isConnected)target.textContent=err.message;});
  }
 

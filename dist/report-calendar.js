@@ -30,6 +30,7 @@
  }
 
  function changeReportFilter(key,value) {
+  listPages.delete('report');
   transient[key]=value;
   if(key==='reportDept'||key==='reportCourse')transient.reportTask='';
   render();
@@ -37,6 +38,7 @@
  }
 
  function applyReportDateRange(from,to) {
+  listPages.delete('report');
   Object.assign(transient,{reportFrom:from,reportTo:to});
   render();
   document.querySelector('.report-range-button')?.focus({preventScroll:true});

@@ -176,7 +176,18 @@ def reject_course(db,user,data):
     audit(db,user,"退回课程",course["id"])
 
 
-def audit_rows(db,user):
-    require(user["role"] == SUPER,"仅超级管理员可以查看操作日志。",403)
-    rows = db.execute("SELECT * FROM events ORDER BY id DESC LIMIT 300")
-    return [dict(row) for row in rows]
+def audit_rows(db, user, requested_page=""):
+    require(user["role"] == SUPER, "仅超级管理员可以查看操作日志。", 403)
+    if not requested_page:
+        return [dict(row) for row in db.execute("SELECT * FROM events ORDER BY id DESC LIMIT 300")]
+
+    require(requested_page.isascii() and requested_page.isdecimal(), "页码无效。")
+    page = int(requested_page)
+    require(page >= 1, "页码无效。")
+    page_size = 20
+    db.execute("BEGIN")
+    total = db.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+    page = min(page, max(1, (total + page_size - 1) // page_size))
+    rows = db.execute("SELECT * FROM events ORDER BY id DESC LIMIT ? OFFSET ?",
+                      (page_size, (page - 1) * page_size))
+    return {"items": [dict(row) for row in rows], "page": page, "pageSize": page_size, "total": total}

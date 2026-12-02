@@ -18,7 +18,8 @@
    (!status || (status==='current' ? u.status!=='removed' : u.status===status)) &&
    (!query || [u.name,u.id].some(value=>value.toLowerCase().includes(query.toLowerCase())))
   );
-  const rows = users.map(u => {
+  const page = sliceList('users',users,12,'人');
+  const rows = page.items.map(u => {
    const self = u.id === connected.user.id;
    const removed = u.status === 'removed';
    const id = `data-id="${esc(u.id)}"`;
@@ -54,6 +55,7 @@
    <section class="panel pad accounts-panel">
     ${sectionHead(`用户列表 <span class="count">${users.length}</span>`)}
     ${rows?table(['姓名 / 账号','所属部门','角色','状态','操作'],rows):empty('没有符合条件的用户。')}
+    ${page.footer}
    </section>`;
  }
 
@@ -194,10 +196,11 @@ ${logoControls}
     button.setAttribute('aria-label',button.textContent+'初始密码');
     return;
    }
-   if (act==='account-clear') { accountFilters = {}; render(); return; }
+   if (act==='account-clear') { accountFilters = {}; listPages.delete('users'); render(); return; }
    if (act==='account-clear-filter' && ['query','dept','role','status'].includes(button.dataset.val)) {
     const key=button.dataset.val;
     delete accountFilters[key];
+    listPages.delete('users');
     render();
     focusSelect(document.querySelector(`#account-filters [name="${key}"]`));
     return;
@@ -225,6 +228,7 @@ ${logoControls}
    const values = Object.fromEntries(fields);
    if (formId==='account-filters') {
     accountFilters = {...values,query:values.query.trim()};
+    listPages.delete('users');
     render();
     return;
    }
