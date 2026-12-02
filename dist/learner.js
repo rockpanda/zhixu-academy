@@ -16,8 +16,13 @@
      ${length?`<span class="withicon">${ic('clock')}${length}</span>`:''}</div>
    </div>`;
  }
- function courseCard(c,showLength=false) {
-  return `<a class="course course-tile" href="${courseLink(c)}">${courseCardContent(c,myTask(c)?'必修':'选修',showLength===true)}</a>`;
+ function courseCard(c, {showLength=false, showProgress=false} = {}) {
+  const pct=showProgress?progress(c):null;
+  const footer=showProgress?`<div class="learning-card-progress" data-complete="${pct===100}">
+    <div><span>学习进度</span><strong>${pct}%</strong></div>
+    <progress max="100" value="${pct}" aria-label="学习进度"></progress>
+   </div>`:'';
+  return `<a class="course course-tile${showProgress?' learning-course-tile':''}" href="${courseLink(c)}">${courseCardContent(c,myTask(c)?'必修':'选修',showLength)}${footer}</a>`;
  }
  function hasLearningActivity(c) {
   return c.chapters.some(ch=>{
@@ -169,7 +174,7 @@
    </section>
    <section class="section">
     ${sectionHead('推荐课程',`<div class="sectabs">${['全部',...subjects].map(s=>`<button class="pill ${s===transient.rec?'sel':''}" data-act="rec" data-val="${esc(s)}" aria-pressed="${s===transient.rec}">${esc(s)}</button>`).join('')}</div>`)}
-    ${rec.length?`<div class="coursegrid recommend-grid">${rec.map(c=>courseCard(c,true)).join('')}</div>`:empty(transient.rec==='全部'?'暂无其他推荐课程。':'该分类暂无推荐课程。')}
+    ${rec.length?`<div class="coursegrid recommend-grid">${rec.map(c=>courseCard(c,{showLength:true})).join('')}</div>`:empty(transient.rec==='全部'?'暂无其他推荐课程。':'该分类暂无推荐课程。')}
    </section>
   `
  }
@@ -189,11 +194,8 @@
  return cardHead('课程中心','浏览公司课程，按岗位需要选择视频和课件。')+`<div class="sec-title catalog-list-head">
  <h2>全部课程 <span class="count">${db.length}</span></h2>
  <form id="catalog-form" class="filterbar catalog-toolbar" aria-label="课程筛选">
+  <div class="catalog-categories" role="group" aria-label="课程分类快捷筛选">${categoryTabs}</div>
   <div class="catalog-toolbar-controls">
-   <div class="filter-query catalog-search">
-    ${ic('search')}<input type="search" aria-label="搜索课程名称或讲师" name="query" value="${esc(f.q)}" placeholder="搜索课程或讲师">
-    <button type="submit" class="linkbtn">搜索</button>
-   </div>
    <details class="catalog-filter-menu">
     <summary class="catalog-filter-trigger" data-active="${Boolean(filterCount)}">${ic('filter')}筛选${filterCount?`<span class="catalog-filter-count">${filterCount}</span>`:''}</summary>
     <div class="catalog-filter-fields">
@@ -203,13 +205,16 @@
      ${tags.length?select('tag','课程标签',tags):''}
     </div>
    </details>
-   <label class="catalog-sort">${ic('sort')}<select data-filter="sort" aria-label="课程排序">${['最新发布','最热学习','完成率'].map(v=>opt(v,f.sort)).join('')}</select></label>
+   <div class="course-sort"><select data-filter="sort" aria-label="课程排序" data-sort-icon>${['最新发布','最热学习','完成率'].map(v=>opt(v,f.sort)).join('')}</select></div>
    ${f.cat||filters||f.sort!=='最新发布'?action('重置','reset-filters'):''}
+   <div class="filter-query catalog-search">
+    ${ic('search')}<input type="search" aria-label="搜索课程名称或讲师" name="query" value="${esc(f.q)}" placeholder="搜索课程或讲师">
+    <button type="submit" class="linkbtn">搜索</button>
+   </div>
   </div>
-  <div class="catalog-categories" role="group" aria-label="课程分类快捷筛选">${categoryTabs}</div>
- </form></div>${filters}`+(db.length?`<div class="coursegrid">${db.map(courseCard).join('')}</div>`:empty('没有找到符合条件的课程。',btn('清除筛选','reset-filters')))
+ </form></div>${filters}`+(db.length?`<div class="coursegrid">${db.map(c=>courseCard(c)).join('')}</div>`:empty('没有找到符合条件的课程。',btn('清除筛选','reset-filters')))
  }
- function myView(){const list=S.courses.filter(visible),tab=transient.group;const group={'进行中':list.filter(c=>hasLearningActivity(c)&&progress(c)<100),'已完成':list.filter(c=>progress(c)===100),'必修任务':list.filter(myTask)};return cardHead('我的学习','查看学习进度和必修课程。')+`<div class="tabbar">${Object.keys(group).map(s=>`<button class="tab ${s===tab?'sel':''}" data-act="group" data-val="${s}">${s} (${group[s].length})</button>`).join('')}</div>`+(group[tab].length?`<div class="coursegrid">${group[tab].map(c=>`<div>${courseCard(c)}${bar(progress(c))}</div>`).join('')}</div>`:empty('这里还没有课程。',linkBtn('浏览课程',href('courses'))))}
+ function myView(){const list=S.courses.filter(visible),tab=transient.group;const group={'进行中':list.filter(c=>hasLearningActivity(c)&&progress(c)<100),'已完成':list.filter(c=>progress(c)===100),'必修任务':list.filter(myTask)};return cardHead('我的学习','查看学习进度和必修课程。')+`<div class="tabbar">${Object.keys(group).map(s=>`<button class="tab ${s===tab?'sel':''}" data-act="group" data-val="${s}">${s} (${group[s].length})</button>`).join('')}</div>`+(group[tab].length?`<div class="coursegrid">${group[tab].map(c=>courseCard(c,{showProgress:true})).join('')}</div>`:empty('这里还没有课程。',linkBtn('浏览课程',href('courses'))))}
  function taskView(){const all=mine(),tab=transient.task,ts=all.filter(t=>tab==='已完成'?taskDone(t):!taskDone(t)&&(tab==='已逾期'?days(t)<0:days(t)>=0));return cardHead('学习任务','按截止时间安排必修课程。')+`<div class="tabbar">${['待完成','已逾期','已完成'].map(s=>`<button class="tab ${s===tab?'sel':''}" data-act="task-tab" data-val="${s}">${s}</button>`).join('')}</div><div class="panel pad">${ts.map(t=>{const c=course(t.course);return `<div class="row"><span class="badgeicon">${ic('task')}</span><div class="grow"><h3>${esc(c.title)} ${chip(taskDone(t)?'已完成':remaining(t),taskDone(t)?'success':days(t)<=2?'amber':'')}</h3><p>${esc(t.source)} 指派 · ${esc(t.due)} 截止 · 进度 ${progress(c)}%</p>${days(t)<0&&!t.late&&!taskDone(t)?'<p class="urgenttxt">仍可学习，本任务已停止计入完成。</p>':''}</div>${linkBtn(taskDone(t)?'复习课程':'去学习',courseLink(c))}</div>`}).join('')||empty('当前没有此状态的学习任务。')}</div>`}
  function detailView(id){const c=course(id);if(!visible(c))return empty(c?.status==='已下架'?'该课程已下架。':'该课程暂不可访问。',linkBtn('返回课程中心',href('courses')));
  const t=myTask(c),pc=progress(c);return cardHead(c.title,`${c.category} · ${c.dept} 发布`,linkBtn('课程中心',href('courses'),'back'))+`<div class="split"><div class="panel pad"><div class="detailhead"><div class="detailart">${courseArt(c)}</div><div class="grow">${chip(t?'必修课程':'选修课程')}<h2>课程概览</h2><p>${esc(c.intro)}</p><p class="footnote">${esc(c.author)} 主讲 · ${c.chapters.length} 个章节 · ${S.courseStats?.[c.id]?.started??people.filter(p=>learnt(c,p[0])).length} 人已开始</p>

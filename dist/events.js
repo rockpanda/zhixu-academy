@@ -65,17 +65,7 @@
    delete menu.dataset.positioned;
    return;
   }
-  const trigger=menu.previousElementSibling.getBoundingClientRect();
-  const width=document.documentElement.clientWidth,height=document.documentElement.clientHeight;
-  const gap=6,edge=8;
-  const below=height-trigger.bottom-gap-edge;
-  const above=trigger.top-gap-edge;
-  menu.style.maxHeight=Math.max(below,above)+'px';
-  const left=Math.max(edge,Math.min(trigger.right-menu.offsetWidth,width-menu.offsetWidth-edge));
-  const top=menu.offsetHeight<=below||below>=above?trigger.bottom+gap:trigger.top-gap-menu.offsetHeight;
-  menu.style.left=left+'px';
-  menu.style.top=Math.max(edge,top)+'px';
-  menu.dataset.positioned='';
+  placeDropdownPopup(menu,menu.previousElementSibling);
  },true);
  document.addEventListener('click',e=>{
   const filters=openCatalogFilters();
@@ -88,10 +78,10 @@
   }
  },true);
  document.addEventListener('scroll',e=>{
-  const menu=document.querySelector('.row-action-menu:popover-open');
+  const menu=document.querySelector('.dropdown-popup:popover-open');
   if(menu&&!menu.contains(e.target))menu.hidePopover();
  },true);
- window.addEventListener('resize',()=>document.querySelector('.row-action-menu:popover-open')?.hidePopover());
+ window.addEventListener('resize',()=>document.querySelector('.dropdown-popup:popover-open')?.hidePopover());
  document.addEventListener('click',async e=>{
   if(document.body.classList.contains('menuopen')&&e.target.closest('.sidebar a'))setMobileMenu(false);
   const b=e.target.closest('[data-act]');if(!b||b.disabled)return;const a=b.dataset.act,id=b.dataset.id,v=b.dataset.val,i=Number(b.dataset.index);if(b.tagName==='BUTTON')e.preventDefault();
@@ -255,7 +245,7 @@
   if(f.id==='admin-course-sort'&&Object.hasOwn(courseSortOptions,f.value)){
    adminCourseSort=f.value;
    render();
-   document.getElementById(f.id)?.focus();
+   focusSelect(document.getElementById(f.id));
    return;
   }
   if(f.dataset.filter){
@@ -267,7 +257,7 @@
    const field=document.querySelector(`[data-filter="${key}"]`);
    const menu=field?.closest('.catalog-filter-menu');
    if(keepOpen&&menu)menu.open=true;
-   field?.focus({preventScroll:true});
+   focusSelect(field);
    return;
   }
   if(f.dataset.rfilter){changeReportFilter(f.dataset.rfilter,f.value);return}

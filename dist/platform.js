@@ -310,6 +310,7 @@
      case 'quiz-add-question':{
       const list=document.getElementById('quiz-questions');
       if(list.children.length<50)list.insertAdjacentHTML('beforeend',quizQuestion(list.children.length+1));
+      mountDropdowns(list);
       break;
      }
      case 'quiz-remove-question': {

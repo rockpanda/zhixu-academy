@@ -49,7 +49,7 @@
   if(!items.trim())return '—';
   const id='row-actions-'+(++rowActionsId);
   return `<button type="button" class="btn row-action-trigger" popovertarget="${id}" aria-label="${esc(label)}的更多操作">更多${ic('down')}</button>
-   <div id="${id}" class="row-action-menu" popover="auto">${items}</div>`;
+   <div id="${id}" class="dropdown-popup row-action-menu" popover="auto">${items}</div>`;
  }
  function filterTags(items, actionName) {
   const tags=items.filter(([,label])=>label);
@@ -102,7 +102,7 @@
  let cleanup=()=>{},timer;
  function toast(s){const el=document.getElementById('toast');el.textContent=s;el.classList.add('show');clearTimeout(timer);timer=setTimeout(()=>el.classList.remove('show'),2600)}
  const dlg=document.getElementById('dialog');
- function modal(t,html){dlg.innerHTML=`<div class="dialogtitle"><h2>${esc(t)}</h2><button type="button" class="iconbtn" aria-label="关闭" data-act="close">${ic('x')}</button></div><div class="dialogbody">${html}</div>`;if(!dlg.open)dlg.showModal();refreshArt()}
+ function modal(t,html){dlg.innerHTML=`<div class="dialogtitle"><h2>${esc(t)}</h2><button type="button" class="iconbtn" aria-label="关闭" data-act="close">${ic('x')}</button></div><div class="dialogbody">${html}</div>`;mountDropdowns(dlg);if(!dlg.open)dlg.showModal();refreshArt()}
  const closeModal=()=>{if(dlg.open)dlg.close()};
  const confirmationImpact=(name,detail)=>`<div class="confirmation-impact"><strong>${esc(name)}</strong><p>${esc(detail)}</p></div>`;
  const reportable=()=>S.courses.filter(c=>scope(c)||(dataScope()==='department'&&visible(c)));
@@ -197,6 +197,7 @@
   const allowed=r==='admin-home'?hasManagementWorkspace():r==='editor'?canEdit():r==='assign'?canAssign():r==='reports'?canReport():r==='login-copy'?canManageUsers()&&!!S.loginCopy:['users','roles'].includes(r)?canManageUsers():r==='catalog-settings'?canSetCatalog():r==='operations'?canOperate():r==='resources'?platformEnabled()&&canEdit():true;
   if(!allowed)main.innerHTML=empty('当前角色没有此页面的访问权限。',linkBtn('返回学习首页',href('home')));
   else switch(r){case 'admin-home':main.innerHTML=managementView();break;case 'home':main.innerHTML=homeView();break;case 'courses':main.innerHTML=id?detailView(id):catalogView();break;case 'learn':main.innerHTML=learningView(id,ch);break;case 'tasks':main.innerHTML=taskView();break;case 'my-learning':main.innerHTML=myView();break;case 'editor':main.innerHTML=ch==='detail'?adminCourseDetails(id):editorView(id,ch,fragment);break;case 'assign':main.innerHTML=assignView();break;case 'reports':main.innerHTML=reportView();break;case 'users':main.innerHTML=usersView();break;case 'roles':main.innerHTML=rolesView(id);break;case 'catalog-settings':main.innerHTML=catalogSettingsView(id);break;case 'operations':main.innerHTML=operationsView(id);break;case 'resources':main.innerHTML=resourcesView();break;case 'login-copy':main.innerHTML=loginCopyView();break;case 'notifications':main.innerHTML=notificationsView();break;case 'profile':main.innerHTML=profileView();break;default:main.innerHTML=empty('页面不存在',linkBtn('返回学习首页',href('home')))}
+  mountDropdowns(main);
   refreshArt();refreshCourseCovers();if(allowed&&r==='home')mountHomeHero();if(allowed&&['operations','resources','editor'].includes(r))loadPlatformView();if(allowed&&r==='learn'&&visible(course(id))&&course(id).chapters.some(c=>c.id===ch))mountLearning(course(id),ch);
  }
  function setTitleCount(){

@@ -110,9 +110,8 @@
  const canPurgeCourses=()=>courseToolsAvailable()&&S.role==='超级管理员';
  const recycledCourses=()=>courseToolsAvailable()?S.deletedCourses.filter(scope).sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt)):[];
 
- function courseManagementToolbar() {
-  const sorting=`<label class="inline meta">${ic('sort')}<select class="searchinput" id="admin-course-sort" aria-label="课程排序">${Object.entries(courseSortOptions).map(([key,[label]])=>opt(key,adminCourseSort,label)).join('')}</select></label>`;
-  return `<div class="course-admin-tools">${sorting}</div>`;
+ function courseManagementSort() {
+  return `<div class="course-sort"><select class="searchinput" id="admin-course-sort" aria-label="课程排序" data-sort-icon>${Object.entries(courseSortOptions).map(([key,[label]])=>opt(key,adminCourseSort,label)).join('')}</select></div>`;
  }
 
  function courseTrashView(courses) {
@@ -272,13 +271,13 @@
    const recycle=courseTrash?btn('返回课程列表','course-trash-view','back'):
     courseToolsAvailable()?btn('回收站','course-trash-view','trash'):'';
    const cleanupButton=courseTrash&&canPurgeCourses()&&connected.supportsConversion?btn('自动清理','course-trash-settings'):'';
-   const headerActions=`<div class="actions course-header-actions">${recycle}${cleanupButton}${addCourse}</div>`;
+   const headerActions=`<div class="actions course-header-actions">${courseTrash?'':courseManagementSort()}${recycle}${cleanupButton}${addCourse}</div>`;
    const list=courseTrash?courseTrashView(courses):courses.length
     ? `<div class="coursegrid">${courses.map(adminCourseCard).join('')}</div>`
     : empty('暂无可管理课程。');
    return `<div class="admin-course-page">
     ${cardHead(courseTrash?'课程回收站':'课程管理',`共 ${courses.length} 门课程${courseTrash?(S.siteSettings?.courseTrashRetentionDays?` · 保留 ${S.siteSettings.courseTrashRetentionDays} 天`:' · 自动清理已关闭'):''}`,headerActions)}
-    ${courseTrash?'':draftConversionNotice()+courseManagementToolbar()}${list}
+    ${courseTrash?'':draftConversionNotice()}${list}
    </div>`;
   }
   const existing=course(id);if(id!=='new'&&(!existing||!scope(existing)))return empty('无权编辑此课程。');

@@ -33,7 +33,7 @@
   transient[key]=value;
   if(key==='reportDept'||key==='reportCourse')transient.reportTask='';
   render();
-  document.querySelector(`[data-rfilter="${key}"]`)?.focus({preventScroll:true});
+  focusSelect(document.querySelector(`[data-rfilter="${key}"]`));
  }
 
  function applyReportDateRange(from,to) {

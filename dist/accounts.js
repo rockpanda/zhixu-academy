@@ -199,7 +199,7 @@ ${logoControls}
     const key=button.dataset.val;
     delete accountFilters[key];
     render();
-    document.querySelector(`#account-filters [name="${key}"]`)?.focus({preventScroll:true});
+    focusSelect(document.querySelector(`#account-filters [name="${key}"]`));
     return;
    }
    const user = S.accounts.find(item=>item.id===id);

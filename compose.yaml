@@ -18,12 +18,12 @@ x-runtime: &runtime
         create_host_path: false
 
 x-image-labels: &image-labels
-  org.opencontainers.image.version: "${ACADEMY_VERSION:-v0.3.24}"
+  org.opencontainers.image.version: "${ACADEMY_VERSION:-v0.3.25}"
 
 services:
   academy:
     <<: *runtime
-    image: "zhixu-academy-academy:${ACADEMY_VERSION:-v0.3.24}"
+    image: "zhixu-academy-academy:${ACADEMY_VERSION:-v0.3.25}"
     build:
       context: .
       target: academy
@@ -43,7 +43,7 @@ services:
       start_period: 30s
   media-worker:
     <<: *runtime
-    image: "zhixu-academy-media-worker:${ACADEMY_VERSION:-v0.3.24}"
+    image: "zhixu-academy-media-worker:${ACADEMY_VERSION:-v0.3.25}"
     build:
       context: .
       target: media-worker
