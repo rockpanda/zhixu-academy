@@ -128,7 +128,6 @@
 
  function siteSettingsView(){
   const s=S.siteSettings||{};
-  const map=S.dingtalkDeptMap||[];
   const reminder=(s.reminderDays||[3,1]).join(',');
   const fields=hiddenValue('revision',s.revision||1)+
    `<div class="formgrid">
@@ -137,29 +136,32 @@
     </div>
     <label class="field">任务催办提前天数（逗号分隔）<input name="reminderDays" value="${esc(reminder)}" placeholder="3,1" required></label>
     <label class="field">课程回收站保留天数<select name="courseTrashRetentionDays">${[0,7,30,90].map(d=>opt(d,s.courseTrashRetentionDays||0,d?d+' 天':'关闭自动清理')).join('')}</select></label>`;
-  const mapRows=map.map((item,i)=>`<div class="formgrid dingtalk-map-row" data-map-index="${i}">
+  return cardHead('全站设置','学习规则对全部课程生效。登录页文案和图片也在这里配置。')+
+   panel('学习规则',platformForm('site-settings',fields,'保存全站设置'))+
+   (S.loginCopy?loginCopyView():'');
+ }
+ function dingtalkSettingsView(){
+  const map=S.dingtalkDeptMap||[];
+  const mapRows=map.map(item=>`<div class="formgrid dingtalk-map-row">
     <label class="field">钉钉部门 ID<input data-ding-id maxlength="64" value="${esc(item.ding_dept_id)}"></label>
     <label class="field">映射到部门<select data-ding-dept>${depts.map(d=>opt(d,item.dept_name)).join('')}</select></label>
     ${action('移除','dingtalk-map-remove')}
    </div>`).join('');
-  return cardHead('全站设置','学习规则对全部课程生效。登录页文案和钉钉部门也在这里配置。')+
-   panel('学习规则',platformForm('site-settings',fields,'保存全站设置'))+
-   (S.loginCopy?loginCopyView():'')+
-   (isSuperAdmin()?panel('钉钉部门映射',
-    `<p class="footnote">未映射的钉钉部门无法登录。可先在部门管理中维护。</p>
-     <div id="dingtalk-map-list">${mapRows||'<p class="footnote">暂无映射。</p>'}</div>
-     <div class="actions">${btn('添加映射','dingtalk-map-add','plus')}${btn('保存映射','dingtalk-map-save','save',true)}</div>`):'');
+  return cardHead('钉钉设置','把钉钉里的部门对应到本平台的部门。没有对应关系的部门不能登录。')+
+   panel('部门映射',`<p class="footnote">部门名称来自部门管理。保存后立即用于钉钉登录。</p>
+    <div id="dingtalk-map-list">${mapRows||'<p class="footnote">暂无映射。</p>'}</div>
+    <div class="actions">${btn('添加映射','dingtalk-map-add','plus')}${btn('保存映射','dingtalk-map-save','save',true)}</div>`);
  }
 
- function pathsView(section){
-  const manage=Array.isArray(S.managedPaths);
-  const items=manage?S.managedPaths:(S.paths||[]);
+ function pathsView(section,manage=false){
+  const items=manage?(S.managedPaths||[]):(S.paths||[]);
+  const list=href(manage?'path-admin':'paths');
   if(section&&section!=='list'){
    const item=items.find(p=>p.id===section);
-   if(!item)return empty('学习路径不存在。',linkBtn('返回路径列表',href('paths')));
+   if(!item)return empty('学习路径不存在。',linkBtn('返回路径列表',list));
    const courses=(item.courseIds||[]).map(id=>course(id)).filter(Boolean);
    const done=courses.filter(c=>progress(c)===100).length;
-   return cardHead(item.title,item.intro||'按顺序完成路径中的课程。',linkBtn('返回',href('paths'),'back'))+
+   return cardHead(item.title,item.intro||'按顺序完成路径中的课程。',linkBtn('返回',list,'back'))+
     `<section class="panel pad"><p class="meta">${manage?esc(item.audience)+' · ':''}${done} / ${courses.length} 门已完成</p>
      ${courses.map((c,i)=>`<a class="row" href="${courseLink(c)}"><span class="tileicon">${ic('book')}</span>
       <div class="grow"><b>${i+1}. ${esc(c.title)}</b><p>${progress(c)}%</p></div>${chip(progress(c)===100?'已完成':'未完成',progress(c)===100?'success':'neutral')}</a>`).join('')||empty('路径中还没有可用课程。')}
@@ -181,7 +183,7 @@
   const page=sliceList('paths',items,10);
   const rows=page.items.map(item=>{
    const count=(item.courseIds||[]).length;
-   return `<tr><td><a href="${href('paths',item.id)}"><strong>${esc(item.title)}</strong></a></td>
+   return `<tr><td><a href="${href('path-admin',item.id)}"><strong>${esc(item.title)}</strong></a></td>
     <td>${esc(item.audience)}</td><td>${count} 门</td>
     <td>${chip(item.published?'已发布':'草稿',item.published?'success':'neutral')}</td>
     <td>${manage?rowActions(item.title,
@@ -220,27 +222,64 @@
     checkbox('pinned','首页置顶',item?.pinned)+checkbox('published','发布公告并通知受众',item?.published)),remove?'确认删除':'保存公告',remove));
  }
 
+ let libraryItems=[], libraryCategories=[], libraryCanManage=false;
+ const libraryQuery={q:'',type:'',status:'',category:''};
+ const librarySelected=new Set();
  function resourcesView(){
   const accept=`.mp4,.webm,.pptx${connected?.supportsConversion?',.pdf':''}`;
-  return cardHead('资源库','批量上传课件供课程引用，查看转换进度与引用关系。未引用的资源可删除。',
-   `<div class="actions">${btn('批量上传','library-upload-pick','plus',true)}
-    <input type="file" id="library-upload" hidden multiple accept="${accept}"></div>`)+
-   `<p class="footnote">支持 MP4、WebM、PPTX${connected?.supportsConversion?' 和 PDF':''}，单个最大 ${courseUploadLimit}。课程老师可在课程编辑中直接引用，无需重复上传。</p>
+  return cardHead('资源库','按分类整理课件，搜索、预览，并删除没有被课程引用的文件。')+
+   `<p class="footnote">支持 MP4、WebM、PPTX${connected?.supportsConversion?' 和 PDF':''}，单个最大 ${courseUploadLimit}。每个文件可选一个分类。课程编辑里可以直接引用。</p>
    <p id="library-upload-status" class="footnote chapter-upload-status" role="status"></p>
-   <div class="resource-panel">${panel('课件与素材','<div data-platform-load="library" aria-live="polite">正在加载…</div>')}</div>`;
+   <div class="resource-panel">${panel('课件与素材','<div data-platform-load="library" aria-live="polite">正在加载…</div>')}</div>
+   <input type="file" id="library-upload" hidden multiple accept="${accept}">`;
+ }
+ function libraryTools(){
+  const statusOptions=[['','全部状态'],...Object.entries(assetStates)];
+  return `<div class="filterbar library-filters">
+    <input name="q" value="${esc(libraryQuery.q)}" placeholder="搜索文件名" aria-label="搜索文件名">
+    <select name="type" aria-label="资源类型">${opt('',libraryQuery.type,'全部类型')}${opt('video',libraryQuery.type,'视频')}${opt('slides',libraryQuery.type,'课件')}</select>
+    <select name="status" aria-label="转换状态">${statusOptions.map(([value,label])=>opt(value,libraryQuery.status,label)).join('')}</select>
+    <select name="category" aria-label="资源分类">${opt('',libraryQuery.category,'全部分类')}${opt('none',libraryQuery.category,'未分类')}${libraryCategories.map(c=>opt(c.id,libraryQuery.category,c.name)).join('')}</select>
+    <div class="library-toolbar-actions">
+     ${btn('批量上传','library-upload-pick','plus',true)}
+     ${libraryCanManage?btn('管理分类','library-categories','folder'):''}
+     ${btn('批量删除','library-delete-selected','trash',false,'data-danger')}
+    </div>
+   </div>`;
+ }
+ function filteredLibrary(rows){
+  const q=libraryQuery.q.trim().toLowerCase();
+  return rows.filter(it=>{
+   if(q&&!it.filename.toLowerCase().includes(q))return false;
+   const video=String(it.mime||'').startsWith('video/');
+   if(libraryQuery.type==='video'&&!video)return false;
+   if(libraryQuery.type==='slides'&&video)return false;
+   if(libraryQuery.status&&it.storage!==libraryQuery.status)return false;
+   if(libraryQuery.category==='none'&&it.category)return false;
+   if(libraryQuery.category&&libraryQuery.category!=='none'&&it.category!==libraryQuery.category)return false;
+   return true;
+  });
  }
  function resourceTable(items){
-  return items.length ? table(['文件','状态','引用课程','大小','操作'],items.map(it=>{
+  const allChecked=items.length>0&&items.every(it=>librarySelected.has(it.id));
+  return items.length ? table(['', '文件','分类','状态','引用课程','上传人','大小','操作'],items.map(it=>{
    const convert=connected.supportsConversion&&it.attachable&&Object.hasOwn(conversionActions,it.storage)?
     btn(it.direct&&it.storage==='failed'?'重试生成清晰度':conversionActions[it.storage],'queue-resource','file',false,`data-id="${esc(it.id)}"`):'';
    const remove=it.deletable?btn('删除','delete-resource','trash',false,`data-id="${esc(it.id)}" data-name="${esc(it.filename)}" data-danger`):'';
+   const rename=it.canRename?btn('改名','library-rename','edit',false,`data-id="${esc(it.id)}"`):'';
+   const categorize=btn('分类','library-categorize','folder',false,`data-id="${esc(it.id)}"`);
+   const check=`<input type="checkbox" class="library-check" value="${esc(it.id)}" ${librarySelected.has(it.id)?'checked':''} aria-label="选择${esc(it.filename)}">`;
    return `<tr>
-   <td><strong>${esc(it.filename)}</strong></td><td>${chip(resourceProgressLabel(it),it.direct||it.quickPreview||it.storage==='ready'?'success':['queued','working','failed'].includes(it.storage)?'amber':'neutral')}</td>
+   <td>${check}</td>
+   <td><strong class="library-name${it.filename.length>18?' is-long':''}" ${it.filename.length>18?`title="${esc(it.filename)}"`:''}><span>${esc(it.filename)}</span></strong></td>
+   <td>${it.categoryName?esc(it.categoryName):'—'}</td>
+   <td>${chip(resourceProgressLabel(it),it.direct||it.quickPreview||it.storage==='ready'?'success':['queued','working','failed'].includes(it.storage)?'amber':'neutral')}</td>
    <td>${it.courses.map(c=>`<a class="linkbtn" href="${href('editor',c.id,'detail')}">${esc(c.title)}</a>`).join(' · ')||'—'}</td>
+   <td>${esc(it.ownerName||'—')}</td>
    <td>${(it.size/1024/1024).toFixed(1)} MB</td>
-   <td>${convert||remove?rowActions(it.filename,convert+remove):'—'}</td></tr>`;
-  }).join(''))
-   :empty('暂无上传资源。可点击「批量上传」添加课件。');
+   <td class="library-actions">${btn('预览','library-preview','play',false,`data-id="${esc(it.id)}"`)}${rowActions(it.filename,rename+categorize+convert+remove)}</td></tr>`;
+  }).join('')).replace('<th></th>',`<th><input type="checkbox" id="library-check-page" ${allChecked?'checked':''} aria-label="选择本页资源"></th>`)
+   :empty(libraryItems.length?'没有符合筛选条件的资源。':'暂无上传资源。可点击「批量上传」添加课件。');
  }
  async function uploadLibraryFiles(files){
   if(!files?.length||uploading)return;
@@ -332,15 +371,72 @@
  }
 
  let refreshLibraryPage;
+ function libraryFile(id){return libraryItems.find(item=>item.id===id);}
+ function categoryManager(){
+  const rows=libraryCategories.map(item=>`<div class="row">
+   <div class="grow"><b>${esc(item.name)}</b></div>
+   <div class="actions">${btn('改名','library-category-rename','edit',false,`data-id="${esc(item.id)}" data-name="${esc(item.name)}"`)}
+    ${btn('删除','library-category-delete','trash',false,`data-id="${esc(item.id)}" data-name="${esc(item.name)}" data-danger`)}</div>
+  </div>`).join('');
+  modal('管理分类',(rows||empty('还没有分类。'))+
+   platformForm('library-category',hiddenValue('action','create')+fieldText('name','新分类','',20),'添加分类'));
+ }
+ let libraryPreview=null;
+ function drawLibraryPreview(){
+  const view=libraryPreview;
+  if(!view)return;
+  const last=Math.max(0,view.slides.length-1);
+  view.page=Math.min(Math.max(0,view.page),last);
+  const lines=(view.slides[view.page]||[]).map(line=>`<p>${esc(line)}</p>`).join('')||'<p class="footnote">这一页没有可提取的文字。</p>';
+  const pictures=Array.from({length:view.pptImages?.[view.page]||0},(_,index)=>
+   `<img class="library-preview-page" alt="" src="/api/slide-image/${encodeURIComponent(view.id)}/${view.page}/${index}">`).join('');
+  const ready=!pictures&&view.storage==='ready'
+   ?`<img class="library-preview-page" alt="" src="/api/stream/${encodeURIComponent(view.id)}/page-${view.page+1}.jpg">`:'';
+  modal(view.filename,`<div class="library-preview">${pictures||ready}<div class="library-preview-text">${lines}</div>
+   <div class="actions">${btn('上一页','library-preview-step','left',false,`data-step="-1" ${view.page?'':'disabled'}`)}
+    <span class="meta">${view.page+1} / ${view.slides.length}</span>
+    ${btn('下一页','library-preview-step','chevr',false,`data-step="1" ${view.page<last?'':'disabled'}`)}</div></div>`);
+ }
+ async function previewLibrary(id){
+  const item=libraryFile(id);
+  if(!item)return;
+  if(String(item.mime||'').startsWith('video/')){
+   modal(item.filename,`<video class="library-preview-video" src="/api/media/${encodeURIComponent(item.id)}" controls></video>
+    <p class="footnote">${esc(resourceProgressLabel(item))}</p>`);
+   return;
+  }
+  try{
+   const data=await requestJson('/api/resource?id='+encodeURIComponent(id));
+   if(data.kind==='slides'&&data.slides?.length){
+    libraryPreview={id,filename:item.filename,storage:item.storage,slides:data.slides,pptImages:data.pptImages||[],page:0};
+    drawLibraryPreview();
+    return;
+   }
+  }catch{/* 未转换的课件只显示状态。 */}
+  modal(item.filename,`<p class="footnote">${esc(resourceProgressLabel(item))}</p>`);
+ }
  function watchResourceConversions(target, library) {
   const controller=new AbortController();
   let timer, libraryRows, lastPage;
   const draw=()=>{
    if(!libraryRows)return;
-   const page=sliceList('library',libraryRows);
-   const fingerprint=JSON.stringify(page);
-   if(fingerprint!==lastPage){
-    target.innerHTML=resourceTable(page.items)+page.footer;
+   const rows=filteredLibrary(libraryRows);
+   const page=sliceList('library',rows,8,'个');
+   const signature=JSON.stringify([libraryCanManage,libraryCategories]);
+   const tools=target.querySelector('.library-filters');
+   if(!tools||target.dataset.tools!==signature){
+    const typing=tools&&target.contains(document.activeElement);
+    if(!typing){
+     target.innerHTML=libraryTools()+'<div class="library-table"></div>';
+     target.dataset.tools=signature;
+     mountDropdowns(target.querySelector('.library-filters'));
+    }
+   }
+   const slot=target.querySelector('.library-table');
+   const fingerprint=JSON.stringify([libraryQuery,page,[...librarySelected]]);
+   if(slot&&fingerprint!==lastPage){
+    const pager=page.footer||(rows.length?`<nav class="list-pagination" aria-label="列表分页"><span class="list-page-summary">共 ${rows.length} 个</span></nav>`:'');
+    slot.innerHTML=resourceTable(page.items)+pager;
     lastPage=fingerprint;
    }
    restorePageFocus('library');
@@ -352,7 +448,15 @@
     const rows=await requestJson('/api/library',{signal:controller.signal});
     if(controller.signal.aborted||!target.isConnected)return;
     if(library){
+     let catalog={categories:libraryCategories,canManage:libraryCanManage};
+     try{catalog=await requestJson('/api/library-categories',{signal:controller.signal});}catch{/* 分类接口失败时仍显示文件。 */}
+     if(controller.signal.aborted||!target.isConnected)return;
+     libraryItems=rows;
      libraryRows=rows;
+     libraryCategories=catalog.categories||[];
+     libraryCanManage=!!catalog.canManage;
+     const live=new Set(rows.map(item=>item.id));
+     for(const key of [...librarySelected])if(!live.has(key))librarySelected.delete(key);
      draw();
     }else updateConversionSummaries(rows);
    }catch(error){
@@ -488,6 +592,7 @@
    });
   }
   if(op==='take-quiz')data.answers=[...form.querySelectorAll('.quiz-answer')].map(q=>[...q.querySelectorAll('input:checked')].map(input=>Number(input.value)));
+  if(op==='delete-assets')data.ids=[...form.querySelectorAll('input[name=ids]')].map(input=>input.value);
   return data;
  }
  
@@ -547,6 +652,45 @@
       modal('删除资源',platformForm('delete-asset',hiddenValue('id',id)+
        confirmationImpact(name||'资源','删除后无法恢复。仅未被任何课程（含草稿与回收站）引用的资源可删除。'),'确认删除',true));
       break;
+     case 'library-preview': await previewLibrary(id); break;
+     case 'library-preview-step':
+      if(!libraryPreview)return;
+      libraryPreview.page+=Number(button.dataset.step)||0;
+      drawLibraryPreview();
+      break;
+     case 'library-rename': {
+      const item=libraryFile(id);
+      if(!item)return;
+      modal('重命名',platformForm('library-rename',hiddenValue('id',id)+
+       fieldText('filename','文件名',item.filename.replace(/\.[^.]+$/,''),180)+
+       '<p class="footnote">扩展名会自动保留。</p>','保存'));
+      break;
+     }
+     case 'library-categorize': {
+      const item=libraryFile(id);
+      if(!item)return;
+      const choices=`<option value="">未分类</option>${libraryCategories.map(category=>opt(category.id,item.category||'',category.name)).join('')}`;
+      modal('设置分类',platformForm('library-categorize',hiddenValue('id',id)+
+       `<label class="field">分类<select name="category">${choices}</select></label>`+
+       (libraryCanManage?'':'<p class="footnote">分类由全公司培训管理员维护，这里只能选用已有分类。</p>'),'保存'));
+      break;
+     }
+     case 'library-categories': categoryManager(); break;
+     case 'library-category-rename':
+      modal('重命名分类',platformForm('library-category',hiddenValue('action','rename')+hiddenValue('id',id)+
+       fieldText('name','分类名称',name,20),'保存'));
+      break;
+     case 'library-category-delete':
+      modal('删除分类',platformForm('library-category',hiddenValue('action','delete')+hiddenValue('id',id)+
+       confirmationImpact(name||'分类','分类删除后，其中的文件会变为未分类。文件本身不会删除。'),'确认删除',true));
+      break;
+     case 'library-delete-selected': {
+      const ids=[...librarySelected];
+      if(!ids.length){toast('请先勾选可删除的资源。');return;}
+      modal('批量删除',platformForm('delete-assets',ids.map(key=>hiddenValue('ids',key)).join('')+
+       confirmationImpact(ids.length+' 个资源','只删除未被课程引用、且你有权删除的文件。其余会跳过。'),'确认删除',true));
+      break;
+     }
      case 'caption-pick': document.getElementById('caption-upload').dataset.index=index;document.getElementById('caption-upload').click();break;
      case 'caption-remove': delete editDraft.chapters[Number(index)].captions;render();break;
      case 'queue-resource': await post('queue-asset',{id});render();toast('已加入转换队列');break;
@@ -607,7 +751,34 @@
    }catch(err){toast(err.message);}
   });
 
+  document.addEventListener('input',e=>{
+   if(!e.target.closest('.library-filters')||e.target.name!=='q')return;
+   libraryQuery.q=e.target.value;
+   listPages.set('library',1);
+   refreshLibraryPage?.();
+  });
   document.addEventListener('change',async e=>{
+   if(e.target.closest('.library-filters')&&e.target.name&&e.target.name!=='q'){
+    libraryQuery[e.target.name]=e.target.value;
+    listPages.set('library',1);
+    refreshLibraryPage?.();
+    return;
+   }
+   if(e.target.classList.contains('library-check')){
+    if(e.target.checked)librarySelected.add(e.target.value);
+    else librarySelected.delete(e.target.value);
+    refreshLibraryPage?.();
+    return;
+   }
+   if(e.target.id==='library-check-page'){
+    document.querySelectorAll('.library-check').forEach(box=>{
+     box.checked=e.target.checked;
+     if(e.target.checked)librarySelected.add(box.value);
+     else librarySelected.delete(box.value);
+    });
+    refreshLibraryPage?.();
+    return;
+   }
    if(e.target.id!=='caption-upload')return;
    const input=e.target, file=input.files[0], ch=editDraft?.chapters[Number(input.dataset.index)];
    if(!file||!ch)return;
@@ -633,7 +804,13 @@
      await quizDialog(data.course,false);
     }else if(op==='moderation'){
      toast('审核结果已保存');await discussionDialog(data.course);
-    }else if(op==='delete-asset'){closeModal();toast('资源已删除');}
+    }    else if(op==='delete-asset'){closeModal();toast('资源已删除');}
+    else if(op==='delete-assets'){
+     closeModal();librarySelected.clear();
+     toast(`已删除 ${result.deleted} 个，跳过 ${result.skipped} 个`);
+    }else if(op==='library-category'||op==='library-rename'||op==='library-categorize'){
+     closeModal();toast('已保存');
+    }
     else toast(op==='discussion'?'已提交审核':'已保存');
     if(op==='reject-course'){editDraft=null;editorKey='';render();}
    }catch(err){error.textContent=err.message;error.hidden=false;}

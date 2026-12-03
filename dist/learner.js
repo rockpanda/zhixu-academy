@@ -5,10 +5,11 @@
   if(!seconds)return '';
   return seconds<60?`${Math.round(seconds)} 秒`:`${Math.round(seconds/60)} 分钟`;
  }
- function courseCardContent(c,context,showLength=false) {
+ function courseCardContent(c,context,showLength=false,showFeatured=false) {
   const video=c.chapters.some(ch=>ch.kind==='video');
   const length=showLength?courseVideoLength(c):'';
-  return `<div class="cover">${courseArt(c)}<span class="cover-chip">${ic(video?'video':'ppt')}${video?'视频课程':'课件课程'}</span>${length?`<span class="cover-duration">${length}</span>`:''}</div>
+  const featured=showFeatured&&c.featured?'<span class="cover-featured">精选</span>':'';
+  return `<div class="cover">${courseArt(c)}<span class="cover-chip">${ic(video?'video':'ppt')}${video?'视频课程':'课件课程'}</span>${featured}${length?`<span class="cover-duration">${length}</span>`:''}</div>
    <div class="coursebody"><div class="tinyrow"><span>${esc(c.category)}</span><span>·</span><span>${esc(context)}</span></div>
     <h3 class="cardname">${esc(c.title)}</h3>
     <div class="coursebottom"><span class="withicon">${ic('user')}${esc(c.author||'讲师未填写')}</span>
@@ -21,7 +22,7 @@
     <div><span>学习进度</span><strong>${pct}%</strong></div>
     <progress max="100" value="${pct}" aria-label="学习进度"></progress>
    </div>`:'';
-  return `<a class="course course-tile${showProgress?' learning-course-tile':''}" href="${courseLink(c)}">${courseCardContent(c,myTask(c)?'必修':'选修',showLength)}${footer}</a>`;
+  return `<a class="course course-tile${showProgress?' learning-course-tile':''}" href="${courseLink(c)}">${courseCardContent(c,myTask(c)?'必修':'选修',showLength,true)}${footer}</a>`;
  }
  function hasLearningActivity(c) {
   return c.chapters.some(ch=>{
@@ -54,7 +55,7 @@
   const metadata=[c.author&&c.author+' 主讲',c.chapters.length+' 个章节',courseVideoLength(c),learners>0?`${learners} 人已学习`:''].filter(Boolean);
   return `<span class="hero-tag">${ic('spark')}本期精选</span>
    <h2>${esc(c.title)}</h2>
-   ${detail?`<p class="hero-desc">${esc(detail)}</p>`:''}
+   <p class="hero-desc">${detail?esc(detail):''}</p>
    <div class="hero-meta">${metadata.map(value=>`<span>${esc(value)}</span>`).join('')}</div>
    <a class="btn primary" href="${courseLink(c)}">${ic('book')}查看课程</a>`;
  }
@@ -127,6 +128,7 @@
    ['系统',[
     ['operations','运营管理','notice',canOperate()],
     ['site-settings','全站设置','settings',canManageUsers()&&isSuperAdmin()],
+    ['dingtalk','钉钉设置','people',isSuperAdmin()],
     ['audit','操作日志','clock',isSuperAdmin()]
    ]]
   ].map(([title,items])=>[title,items.filter(([, , , allowed])=>allowed)]).filter(([,items])=>items.length);
@@ -146,8 +148,8 @@
    const assigned=report.pairs.filter(t=>t.p[2]===dept),completed=assigned.filter(t=>t.done).length;
    return {dept,assigned:assigned.length,completed,rate:assigned.length?Math.round(100*completed/assigned.length):null};
   }).filter(row=>row.assigned).sort((a,b)=>a.rate-b.rate||b.assigned-a.assigned):[];
-  const metrics=stats.length?`<section class="overview-stats" aria-label="培训统计">${stats.map(([label,value,icon,route,detail])=>
-   `<a class="panel overview-stat" href="${href(route)}"><span>${ic(icon)}${label}</span><strong>${esc(value)}</strong><small>${esc(detail)}</small></a>`).join('')}</section>`:'';
+  const metrics=stats.length?`<section class="overview-stats" aria-label="培训统计">${stats.map(([label,value,icon,route,detail],index)=>
+   `<a class="panel overview-stat${index?'':' is-lead'}" href="${href(route)}"><span>${ic(icon)}${label}</span><strong>${esc(value)}</strong><small>${esc(detail)}</small></a>`).join('')}</section>`:'';
   const overdueRows=[...due].sort((a,b)=>a.due.localeCompare(b.due)).slice(0,3).map(t=>{
    const left=t.people.filter(id=>!taskDone(t,id)).length;
    return `<button type="button" class="overview-item" data-act="track" data-id="${esc(t.id)}"><span class="queue-tag late">已逾期</span><span><b>${esc(course(t.course)?.title||'课程')}</b><small>${esc(t.due)} 截止 · ${left} 人未完成</small></span>${ic('chevr')}</button>`;
@@ -166,7 +168,7 @@
    <div class="overview-groups">${groups.map(([title,items])=>`<div><h3>${title}</h3>${items.map(([route,label,icon])=>
     `<a href="${href(route)}">${ic(icon)}<span>${label}</span>${route==='users'&&S.accounts?`<small>${S.accounts.filter(u=>u.status==='active').length} 个启用账号</small>`:route==='editor'?`<small>${managed.filter(c=>c.status==='已发布').length} 门已发布</small>`:''}</a>`).join('')}</div>`).join('')}</div></section>`:'';
   const actions=`<div class="actions">${canAssign()?btn('指派任务','assign-new','plus',true):''}${linkBtn('进入学习空间',href('home'),'book')}</div>`;
-  return cardHead('管理概览',`${myDept} · ${roleLabel()}`,actions)+`<div class="overview">${metrics}
+  return cardHead('管理概览',`${myDept} · ${roleLabel()}`,actions)+`<div class="admin-overview">${metrics}
    ${inbox||ranking?`<div class="overview-work">${inbox}${ranking}</div>`:''}${links}</div>`;
  }
  function unfilteredReport(){

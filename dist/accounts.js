@@ -204,18 +204,35 @@
    ['message','登录提示或寄语',160]
   ];
 
-   const logoControls = Object.hasOwn(copy,'hasLogo')?`<fieldset class="permission-options">
-    <legend>登录页 Logo</legend>
-    ${copy.hasLogo?`<img class="login-brand-image login-logo-preview" src="/login-logo?v=${copy.revision}" alt="当前登录页 Logo">`:'<p class="footnote">当前使用语景橙默认标识。</p>'}
-    <label class="field">上传 Logo<input type="file" name="logoFile" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"></label>
-    <p class="footnote">支持 PNG、JPG、WebP，最大 1 MB。</p>
-    ${copy.hasLogo?'<label class="check"><input name="resetLogo" type="checkbox">恢复语景橙默认标识</label>':''}
-   </fieldset>`:'';
+   const imageInput = 'image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp';
+   const sceneCard = (name, title, note, custom, preview) => `<section class="login-asset-card">
+    <button type="button" class="login-scene-frame" data-act="login-scene-preview" data-title="${esc(title)}" data-src="${esc(preview.src)}">${preview.html}</button>
+    <div>
+     <h3>${title}</h3>
+     <p class="footnote">${note}支持 PNG、JPG、WebP，最大 1 MB。点击图片可以看全图。</p>
+     <label class="btn">选择图片<input type="file" name="${name}File" accept="${imageInput}" hidden></label>
+     ${custom?`<label class="check"><input name="reset${name[0].toUpperCase()}${name.slice(1)}" type="checkbox">恢复默认</label>`:''}
+    </div>
+   </section>`;
+   const logoControls = Object.hasOwn(copy,'hasLogo')?`<div class="login-asset-grid">
+    ${sceneCard('logo','登录页 Logo','显示在登录卡片和登录后的左上角。',copy.hasLogo,{
+      src:copy.hasLogo?`/login-logo?v=${copy.revision}`:'',
+      html:copy.hasLogo?`<img src="/login-logo?v=${copy.revision}" alt="">`:'<span class="login-scene-empty">默认标识</span>'
+    })}
+    ${sceneCard('panel','左侧图片','登录卡片左侧的大图。',copy.hasPanel,{
+      src:`/login-panel.jpg?v=${copy.revision}`,
+      html:`<img src="/login-panel.jpg?v=${copy.revision}" alt="">`
+    })}
+    ${sceneCard('backdrop','背景图片','登录页整页背景。',copy.hasBackdrop,{
+      src:`/login-bg.jpg?v=${copy.revision}`,
+      html:`<img src="/login-bg.jpg?v=${copy.revision}" alt="">`
+    })}
+   </div>`:'';
   return panel('登录页', `<form id="login-copy-form">
      <input type="hidden" name="revision" value="${copy.revision}">
      ${fields.map(([key,label,limit])=>`<label class="field">${label}
-      <input name="${key}" value="${esc(copy[key])}" maxlength="${limit}" required>
-     </label>`).join('')}
+      <input name="${key}" value="${esc(copy[key])}" maxlength="${limit}" ${key==='formTitle'?'':'required'}>
+     </label>${key==='formTitle'?'<p class="footnote">可以留空。留空后登录页不显示这一行。</p>':''}`).join('')}
 ${logoControls}
      <p class="error" role="alert" hidden></p>
      <div class="actions account-form-actions"><a class="btn" href="/login" target="_blank" rel="noopener">查看登录页</a><button type="submit" class="btn primary">保存设置</button></div>
@@ -224,6 +241,12 @@ ${logoControls}
 
  if (connected) {
   document.addEventListener('click', e => {
+   const preview = e.target.closest('[data-act="login-scene-preview"]');
+   if (preview?.dataset.src) {
+    e.preventDefault();
+    modal(preview.dataset.title, `<img class="login-scene-full" src="${esc(preview.dataset.src)}" alt="">`);
+    return;
+   }
    const button = e.target.closest('[data-act^="account-"]');
    if (!button || !canManageUsers()) return;
    e.preventDefault();
@@ -302,23 +325,26 @@ ${logoControls}
    submit.textContent = '正在提交…';
    try {
     if(loginCopy) {
-     const file=values.logoFile, reset=values.resetLogo;
-     delete values.logoFile;
-     delete values.resetLogo;
-     if(file?.name) {
-      if(reset)throw Error('请选择上传新 Logo 或恢复默认。');
-      if(!file.size||file.size>1024*1024)throw Error('请选择不超过 1 MB 的 Logo 图片。');
-      const dataUrl=await new Promise((resolve,reject)=>{
-       const reader=new FileReader();
-       reader.onload=()=>resolve(String(reader.result));
-       reader.onerror=()=>reject(Error('无法读取 Logo 文件，请重新选择。'));
-       reader.readAsDataURL(file);
-      });
-      const extension=file.name.split('.').at(-1).toLowerCase();
-      values.logoMime={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp'}[extension]||file.type;
-      values.logoAction='upload';
-      values.logoData=dataUrl.split(',',2)[1];
-     }else if(reset) values.logoAction='reset';
+     const readImage=file=>new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>resolve(String(reader.result).split(',',2)[1]);
+      reader.onerror=()=>reject(Error('无法读取图片，请重新选择。'));
+      reader.readAsDataURL(file);
+     });
+     for(const [name,label] of [['logo','Logo'],['panel','左侧图片'],['backdrop','背景图片']]) {
+      const action=name+'Action', file=values[name+'File'];
+      const reset=values['reset'+name[0].toUpperCase()+name.slice(1)];
+      delete values[name+'File'];
+      delete values['reset'+name[0].toUpperCase()+name.slice(1)];
+      if(file?.name) {
+       if(reset)throw Error(`请选择上传新${label}或恢复默认。`);
+       if(!file.size||file.size>1024*1024)throw Error(`${label}请选择不超过 1 MB 的图片。`);
+       const extension=file.name.split('.').at(-1).toLowerCase();
+       values[name+'Mime']={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp'}[extension]||file.type;
+       values[action]='upload';
+       values[name+'Data']=await readImage(file);
+      }else if(reset) values[action]='reset';
+     }
     }
     await post(password?'account-password':loginCopy?'login-copy':policy?'role-policy':'account', values);
     if(password && values.id===connected.user.id) {

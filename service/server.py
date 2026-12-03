@@ -91,6 +91,16 @@ def login_page(db,error="",status=200):
     )
     alert = f'<p class="error" role="alert">{html.escape(error)}</p>' if error else ""
     asset_v = (PUBLIC / "style.css").stat().st_mtime_ns
+    revision = int(settings["revision"])
+    scene = []
+    if settings["hasBackdrop"]:
+        scene.append(
+            '.login-backdrop{background-image:linear-gradient(165deg,rgba(255,249,242,.18),rgba(255,236,214,.22)),'
+            f'url("/login-bg.jpg?v={revision}")}}'
+        )
+    if settings["hasPanel"]:
+        scene.append(f'.loginintro,.loginpage .loginintro{{background-image:url("/login-panel.jpg?v={revision}")}}')
+    scene_css = f"<style>{''.join(scene)}</style>" if scene else ""
     dingtalk = (
         '<p class="footnote login-sso-divider">或</p>'
         '<a class="btn login-sso-btn" href="/auth/dingtalk">钉钉登录</a>'
@@ -104,6 +114,7 @@ def login_page(db,error="",status=200):
  <meta name="theme-color" content="#ff6600">
  <title>{copy['siteTitle']}</title>
  <link rel="stylesheet" href="/style.css?v={asset_v}">
+ {scene_css}
 </head>
 <body class="login-screen">
  <div class="login-backdrop" aria-hidden="true"></div>
@@ -111,8 +122,8 @@ def login_page(db,error="",status=200):
   <div class="loginintro" aria-hidden="true"></div>
   <section class="loginform" aria-label="登录">
    <div class="loginmast">{brand}</div>
-   <h2>{copy['formTitle']}</h2>
-   {f'<p class="footnote">{copy["message"]}</p>' if settings.get("message") else ''}
+   <div class="login-title-slot">{f'<h2>{copy["formTitle"]}</h2>' if settings["formTitle"] else ''}</div>
+   <div class="login-message-slot">{f'<p class="footnote">{copy["message"]}</p>' if settings.get("message") else ''}</div>
    <form id="login-form" action="/login" method="post">
     <label class="field">账号<input name="username" autocomplete="username" required autofocus placeholder="请输入账号"></label>
     <label class="field">密码<input name="password" type="password" autocomplete="current-password" enterkeyhint="go" required placeholder="请输入密码"></label>
@@ -329,7 +340,6 @@ def site_snapshot(db,user):
     state["paths"] = [item for item in paths if item.get("published") and item.get("audience") in ("全公司", user["dept"])]
     if learning_paths.can_manage_paths(user):
         state["managedPaths"] = paths
-        state["paths"] = paths
     state["dingtalkSso"] = sso_dingtalk.configured()
     if is_super(user):
         state["dingtalkDeptMap"] = sso_dingtalk.list_dept_map(db)
@@ -388,6 +398,14 @@ def command(db,u,name,v):
         return {"ok":True}
     if name == "delete-asset":
         return media.delete_asset(db, u, v, CONFIG / "media")
+    if name == "delete-assets":
+        return media.delete_assets(db, u, v, CONFIG / "media")
+    if name == "library-category":
+        return media.save_library_category(db, u, v)
+    if name == "library-rename":
+        return media.rename_asset(db, u, v)
+    if name == "library-categorize":
+        return media.categorize_asset(db, u, v)
     if name=="course":return save_course(db,u,v)
     if name=="course-review-publish":return publish_reviewed_course(db,u,v)
     elif name in ("unpublish", "republish"):
@@ -501,6 +519,12 @@ def routes(db,env):
         return reply(200,logo["logo"],logo["logo_mime"])
     if path=="/style.css" and method!="POST":return file_response(env,PUBLIC/"style.css","text/css")
     if path in ("/login-bg.jpg","/login-panel.jpg") and method!="POST":
+        column = "backdrop" if path=="/login-bg.jpg" else "panel"
+        custom=db.execute(
+            f"SELECT {column} AS image,{column}_mime AS mime FROM login_copy WHERE id=1 AND {column} IS NOT NULL"
+        ).fetchone()
+        if custom and custom["image"] is not None:
+            return reply(200, custom["image"], custom["mime"] or "image/jpeg")
         return file_response(env,PUBLIC/"assets"/path.lstrip("/"),"image/jpeg")
     u=user_for(db,env)
     if not u:
@@ -512,7 +536,8 @@ def routes(db,env):
         cfg=dumps(dict(site_snapshot(db,u), supportsCovers=True, supportsRepublish=True, supportsLargePptx=True,
                        supportsOperations=True, supportsConversion=MEDIA_WORKER,
                        courseUploadMaxBytes=COURSE_UPLOAD_MAX_BYTES)).replace("<","\\u003c")
-        content=(PUBLIC/"index.html").read_text().replace('<script src="art.js">','<script>window.academyServer='+cfg+';</script><script src="art.js">')
+        asset_v = (PUBLIC / "style.css").stat().st_mtime_ns
+        content=(PUBLIC/"index.html").read_text().replace('href="style.css"',f'href="style.css?v={asset_v}"').replace('<script src="art.js">','<script>window.academyServer='+cfg+';</script><script src="art.js">')
         return reply(200,content,"text/html; charset=utf-8")
     if path=="/api/state" and method=="GET":return json_reply(site_snapshot(db,u))
     if method=="GET":
@@ -524,6 +549,7 @@ def routes(db,env):
             return reply(200, bytes(row["avatar"]), "image/jpeg")
         if path=="/api/rewards":return json_reply(engagement.reward_view(db,u))
         if path=="/api/library":return json_reply(media.library(db,u))
+        if path=="/api/library-categories":return json_reply(media.category_catalog(db,u))
         if path=="/api/resource":return json_reply(media.resource(db,u,param("id")))
         if path=="/api/audit":return json_reply(operations.audit_rows(db,u,param("page")))
         if path=="/api/catalog-references":

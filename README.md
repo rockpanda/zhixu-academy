@@ -27,6 +27,7 @@ curl -fsS http://127.0.0.1:8765/healthz
 | 路径 | 用途 |
 | --- | --- |
 | `dist/` | HTML、CSS、JavaScript 前端和配套资源 |
+| `ui设计/` | 当前前端规范。改界面时先读 [规范](ui设计/规范.md) |
 | `service/` | Python 应用、PostgreSQL 数据层、媒体处理和转码进程 |
 | `tests/` | 接口、安装和持久化回归测试 |
 | `Dockerfile`、`compose.yaml` | 应用和转码服务的镜像与运行配置 |

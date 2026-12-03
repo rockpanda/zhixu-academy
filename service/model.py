@@ -227,6 +227,16 @@ def initialize(url=None, demo=True, admin_password=None, media_root=None, *, res
             db.execute("ALTER TABLE users ADD COLUMN roles TEXT")
         if "managed_depts" not in user_columns:
             db.execute("ALTER TABLE users ADD COLUMN managed_depts TEXT")
+        if "category" not in dbapi.schema_columns(db, "assets"):
+            db.execute("ALTER TABLE assets ADD COLUMN category TEXT")
+        login_columns = dbapi.schema_columns(db, "login_copy")
+        for column in ("panel", "backdrop"):
+            if column not in login_columns:
+                db.execute(f"ALTER TABLE login_copy ADD COLUMN {column} BYTEA")
+            if column + "_mime" not in login_columns:
+                db.execute(f"ALTER TABLE login_copy ADD COLUMN {column}_mime TEXT")
+        db.execute("CREATE TABLE IF NOT EXISTS library_categories (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS library_categories_name ON library_categories (name)")
         db.executescript("""
             ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT NOT NULL DEFAULT '';
             ALTER TABLE users ADD COLUMN IF NOT EXISTS employee_no TEXT;
@@ -473,9 +483,26 @@ def cover_matches(content, mime):
 
 def login_copy(db):
     row = db.execute(
-        'SELECT site_title AS "siteTitle",form_title AS "formTitle",message,revision,logo IS NOT NULL AS "hasLogo" FROM login_copy WHERE id=1'
+        'SELECT site_title AS "siteTitle",form_title AS "formTitle",message,revision,'
+        'logo IS NOT NULL AS "hasLogo",panel IS NOT NULL AS "hasPanel",backdrop IS NOT NULL AS "hasBackdrop" '
+        'FROM login_copy WHERE id=1'
     ).fetchone()
-    return dict(row, hasLogo=bool(row["hasLogo"])) if row else dict(LOGIN_COPY_DEFAULTS, revision=0, hasLogo=False)
+    if not row:
+        return dict(LOGIN_COPY_DEFAULTS, revision=0, hasLogo=False, hasPanel=False, hasBackdrop=False)
+    return dict(row, hasLogo=bool(row["hasLogo"]), hasPanel=bool(row["hasPanel"]), hasBackdrop=bool(row["hasBackdrop"]))
+
+
+def decode_login_image(data, mime_key, data_key, label):
+    mime, encoded = data.get(mime_key), data.get(data_key)
+    require(mime in COVER_TYPES.values(), f"{label}支持 PNG、JPG、WebP。")
+    require(isinstance(encoded, str) and 0 < len(encoded) <= 4 * ((1024 * 1024 + 2) // 3),
+            f"{label}不得超过 1 MB。")
+    try:
+        blob = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        raise Problem(400, f"{label}数据无效。")
+    require(0 < len(blob) <= 1024 * 1024 and cover_matches(blob, mime), f"请上传有效且不超过 1 MB 的{label}。")
+    return blob, mime
 
 
 def save_login_copy(db, actor, data):
@@ -484,35 +511,38 @@ def save_login_copy(db, actor, data):
     revision = data.get("revision")
     require(type(revision) is int and revision == current["revision"], "登录页文案已更新，请刷新后重试。", 409)
     copy = {}
-    for key, label, limit in (
-        ("siteTitle", "平台标题", 32),
-        ("formTitle", "登录标题", 40),
-        ("message", "登录提示或寄语", 160),
+    for key, label, limit, optional in (
+        ("siteTitle", "平台标题", 32, False),
+        ("formTitle", "登录标题", 40, True),
+        ("message", "登录提示或寄语", 160, False),
     ):
         value = data.get(key)
-        require(isinstance(value, str) and 0 < len(value.strip()) <= limit and "\n" not in value and "\r" not in value,
-                f"请填写{label}，限单行 1–{limit} 字。")
-        copy[key] = value.strip()
-    logo_action = data.get("logoAction", "keep")
-    require(logo_action in ("keep", "upload", "reset"), "Logo 操作无效。")
-    logo = mime = None
-    if logo_action == "upload":
-        mime, encoded = data.get("logoMime"), data.get("logoData")
-        require(mime in COVER_TYPES.values(), "Logo 支持 PNG、JPG、WebP。")
-        require(isinstance(encoded, str) and 0 < len(encoded) <= 4 * ((1024 * 1024 + 2) // 3),
-                "Logo 文件不得超过 1 MB。")
-        try:
-            logo = base64.b64decode(encoded, validate=True)
-        except ValueError:
-            raise Problem(400, "Logo 图片数据无效。")
-        require(0 < len(logo) <= 1024 * 1024 and cover_matches(logo, mime), "请上传有效且不超过 1 MB 的 Logo 图片。")
+        require(isinstance(value, str) and "\n" not in value and "\r" not in value, f"请填写{label}，限单行 1–{limit} 字。")
+        text = value.strip()
+        require(len(text) <= limit and (optional or text),
+                f"{label}限单行 {limit} 字。" if optional else f"请填写{label}，限单行 1–{limit} 字。")
+        copy[key] = text
+    images = {}
+    for action_key, mime_key, data_key, column, label in (
+        ("logoAction", "logoMime", "logoData", "logo", "Logo"),
+        ("panelAction", "panelMime", "panelData", "panel", "左侧图片"),
+        ("backdropAction", "backdropMime", "backdropData", "backdrop", "背景图片"),
+    ):
+        action = data.get(action_key, "keep")
+        require(action in ("keep", "upload", "reset"), f"{label}操作无效。")
+        if action == "upload":
+            images[column] = (action, *decode_login_image(data, mime_key, data_key, label))
+        else:
+            images[column] = (action, None, None)
     db.execute("""
         INSERT INTO login_copy(id,site_title,form_title,message,revision) VALUES(1,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET site_title=excluded.site_title,form_title=excluded.form_title,
                                     message=excluded.message,revision=excluded.revision
     """, (copy["siteTitle"], copy["formTitle"], copy["message"], revision + 1))
-    if logo_action != "keep":
-        db.execute("UPDATE login_copy SET logo=?,logo_mime=? WHERE id=1", (logo,mime))
+    for column, (action, blob, mime) in images.items():
+        if action == "keep":
+            continue
+        db.execute(f"UPDATE login_copy SET {column}=?,{column}_mime=? WHERE id=1", (blob, mime))
     audit(db, actor, "修改登录页设置", "login")
     return {"ok": True}
 
@@ -637,6 +667,8 @@ def snapshot(db,u,reminder_days=(1,3)):
     result=dict(role=u["role"],roles=u["roles"],grants=u["grants"],managedDepts=managed_departments(u),dataScope=u["scope"],permissions=u["permissions"],courses=[],edits={},
                 records={},tasks=[],fav=[],notes={},notices=[],touch={},managedTasks=[],assignable=[],courseStats={})
     result["featuredConfigured"] = True
+    brand = login_copy(db)
+    result["brandLogo"] = brand["revision"] if brand["hasLogo"] else 0
     if has(u,PUBLISH):
         result["deletedCourses"] = []
     if is_super(u):

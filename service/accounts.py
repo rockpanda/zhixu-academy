@@ -26,8 +26,8 @@ def save_profile(db, user, data):
     require(isinstance(phone, str) and isinstance(number, str) and type(revision) is int,
             "个人资料格式无效。")
     phone, number = phone.strip(), number.strip()
-    require(not phone or re.fullmatch(r"(?:1[3-9][0-9]{9}|\+[1-9][0-9]{6,14})", phone),
-            "请填写 11 位手机号，国际号码请包含 + 和国家码。")
+    require(not phone or re.fullmatch(r"1[3-9]\d{9}", phone),
+            "请填写 11 位国内手机号。")
     require(not number or re.fullmatch(r"[A-Za-z0-9_-]{1,32}", number),
             "工号限 1–32 位字母、数字、下划线或连字符。")
     fields = ["phone=?", "employee_no=?", "profile_revision=profile_revision+1"]

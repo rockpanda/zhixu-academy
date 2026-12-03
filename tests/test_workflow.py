@@ -81,6 +81,7 @@ class PilotWorkflow(unittest.TestCase):
         edit.update(revision=saved["revision"], avatar=None)
         self.post("student", "profile", dict(edit, id="author"), 400)
         self.post("student", "profile", dict(edit, phone="123"), 400)
+        self.post("student", "profile", dict(edit, phone="+8613800138000"), 400)
         self.post("student", "profile", dict(edit, avatar="not_an_image"), 400)
         reset = self.post("student", "profile", dict(edit, phone="", employeeNo=""))
         self.assertFalse(reset["hasAvatar"])
@@ -305,6 +306,8 @@ class PilotWorkflow(unittest.TestCase):
         self.post("admin","login-copy",logo)
         current = self.state("admin")["loginCopy"]
         self.assertTrue(current["hasLogo"])
+        self.assertEqual(self.state("student")["brandLogo"], current["revision"])
+        self.assertEqual(self.state("admin")["brandLogo"], current["revision"])
         self.assertNotIn("logoData",current)
         page=self.req("/login")[2].decode()
         self.assertIn(f'/login-logo?v={current["revision"]}',page)
@@ -315,16 +318,34 @@ class PilotWorkflow(unittest.TestCase):
         current=self.state("admin")["loginCopy"]
         self.post("admin","login-copy",dict(current,logoAction="reset"))
         self.assertFalse(self.state("admin")["loginCopy"]["hasLogo"])
+        self.assertEqual(self.state("student")["brandLogo"], 0)
         self.assertEqual(self.req("/login-logo")[0],404)
         self.assertIn("语景橙 Orange English",self.req("/login")[2].decode())
-        self.post("admin","login-copy",dict(original,revision=current["revision"]+1))
+        latest = self.state("admin")["loginCopy"]
+        picture = dict(latest, panelAction="upload", panelMime="image/png", panelData=payload,
+                       backdropAction="upload", backdropMime="image/png", backdropData=payload)
+        self.post("admin", "login-copy", picture)
+        shown = self.state("admin")["loginCopy"]
+        self.assertTrue(shown["hasPanel"] and shown["hasBackdrop"])
+        page = self.req("/login")[2].decode()
+        self.assertIn(f'/login-panel.jpg?v={shown["revision"]}', page)
+        self.assertIn(f'/login-bg.jpg?v={shown["revision"]}', page)
+        png = base64.b64decode(payload)
+        self.assertEqual(self.req("/login-panel.jpg")[2], png)
+        self.assertEqual(self.req("/login-bg.jpg")[2], png)
+        self.post("admin", "login-copy", dict(shown, panelAction="reset", backdropAction="reset"))
+        cleared = self.state("admin")["loginCopy"]
+        self.assertFalse(cleared["hasPanel"] or cleared["hasBackdrop"])
+        self.assertNotEqual(self.req("/login-panel.jpg")[2][:8], b"\x89PNG\r\n\x1a\n")
+        self.post("admin","login-copy",dict(original,revision=cleared["revision"]))
 
     def test_login_copy_defaults_permissions_and_rendering(self):
         self.login("admin")
         self.login("student")
         defaults = self.state("admin")["loginCopy"]
         self.assertEqual(defaults, dict(siteTitle="知序学堂", formTitle="登录知序学堂",
-                                        message="欢迎回来，开始今天的学习。", revision=defaults["revision"], hasLogo=False))
+                                        message="欢迎回来，开始今天的学习。", revision=defaults["revision"],
+                                        hasLogo=False, hasPanel=False, hasBackdrop=False))
         self.assertNotIn("loginCopy", self.state("student"))
         code, _, page = self.req("/login")
         self.assertEqual(code, 200)
@@ -339,10 +360,14 @@ class PilotWorkflow(unittest.TestCase):
         self.post(None, "login-copy", proposal, 401)
         self.post("admin", "login-copy", dict(proposal, message="  "), 400)
         self.post("admin", "login-copy", dict(proposal, formTitle="新" * 41), 400)
-        self.post("admin", "login-copy", proposal)
-        self.post("admin", "login-copy", proposal, 409)
+        self.post("admin", "login-copy", dict(proposal, formTitle="   "))
+        blank = self.state("admin")["loginCopy"]
+        self.assertEqual(blank["formTitle"], "")
+        self.assertNotIn("<h2>", self.req("/login")[2].decode())
+        self.post("admin", "login-copy", dict(blank, formTitle=proposal["formTitle"]))
         saved = self.state("admin")["loginCopy"]
-        self.assertEqual(saved, dict(proposal, revision=defaults["revision"]+1))
+        self.assertEqual(saved, dict(proposal, revision=defaults["revision"]+2))
+        self.post("admin", "login-copy", proposal, 409)
         code, _, page = self.req("/login")
         self.assertEqual(code, 200)
         page_text = page.decode()
@@ -1218,5 +1243,52 @@ class PilotWorkflow(unittest.TestCase):
         self.assertEqual(self.post("admin", "delete-asset", {"id": asset}), {"ok": True})
         self.assertFalse((server.CONFIG / "media" / asset).exists())
         self.assertFalse(any(item["id"] == asset for item in json.loads(self.req("/api/library", "admin")[2])))
+
+    def test_library_categories_rename_and_batch_delete(self):
+        from unittest.mock import patch
+
+        self.login("admin")
+        self.login("author")
+        self.login("student")
+        self.assertEqual(self.req("/api/library-categories", "student")[0], 403)
+        with patch.object(server, "MEDIA_WORKER", True), patch("worker.pages_for_pdf", return_value=1):
+            shared = json.loads(self.req("/api/upload", "admin", "POST", raw=b"%PDF-1.7\nshared",
+                                         headers={"HTTP_X_FILE_NAME": "shared.pdf"})[2])
+            own = json.loads(self.req("/api/upload", "author", "POST", raw=b"%PDF-1.7\nown",
+                                       headers={"HTTP_X_FILE_NAME": "own.pdf"})[2])
+        self.assertEqual(self.post("author", "library-category", {"action": "create", "name": "课件"}, 403)["error"],
+                         "仅全公司范围的培训管理员可以维护资源分类。")
+        self.post("admin", "library-category", {"action": "create", "name": "课件"})
+        self.post("admin", "library-category", {"action": "create", "name": "课件"}, 400)
+        self.post("admin", "library-category", {"action": "create", "name": "一二三四五六七八九十一二三四五六七八九十一"}, 400)
+        catalog = json.loads(self.req("/api/library-categories", "author")[2])
+        self.assertFalse(catalog["canManage"])
+        category = catalog["categories"][0]["id"]
+        self.post("author", "library-categorize", {"id": shared["id"], "category": category})
+        self.assertEqual(self.post("author", "library-rename", {"id": shared["id"], "filename": "手册"}, 403)["error"],
+                         "仅上传者或全公司管理员可重命名资源。")
+        self.post("admin", "library-rename", {"id": shared["id"], "filename": "手册"})
+        listed = next(item for item in json.loads(self.req("/api/library", "author")[2]) if item["id"] == shared["id"])
+        self.assertEqual(listed["filename"], "手册.pdf")
+        self.assertEqual(listed["category"], category)
+        self.assertEqual(listed["categoryName"], "课件")
+        self.assertTrue(listed["ownerName"])
+        self.post("admin", "library-category", {"action": "delete", "id": category})
+        cleared = next(item for item in json.loads(self.req("/api/library", "admin")[2]) if item["id"] == shared["id"])
+        self.assertIsNone(cleared["category"])
+        self.assertEqual(cleared["categoryName"], "")
+
+        chapter = json.loads(self.req("/api/resource?id=" + shared["id"], "author")[2])
+        course = dict(
+            id="library-batch-course", title="批量删除引用", intro="保留被引用的文件", author="周明",
+            dept="研发中心", category="技术研发", visible="研发中心",
+            chapters=[dict(id="doc", kind="slides", title="共享课件", asset=shared["id"], slides=chapter["slides"])],
+        )
+        self.post("author", "course", dict(course=course, publish=False, saveIfConverting=True))
+        result = self.post("admin", "delete-assets", {"ids": [shared["id"], own["id"]]})
+        self.assertEqual(result, {"deleted": 1, "skipped": 1})
+        remaining = [item["id"] for item in json.loads(self.req("/api/library", "admin")[2])]
+        self.assertIn(shared["id"], remaining)
+        self.assertNotIn(own["id"], remaining)
 
 if __name__=="__main__":unittest.main(verbosity=2)

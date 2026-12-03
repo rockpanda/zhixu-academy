@@ -26,6 +26,7 @@
  check:'m4 12 5 5L20 6', plus:'M12 5v14 M5 12h14',x:'m5 5 14 14M19 5 5 19',menu:'M3 6h18M3 12h18M3 18h18',
  ban:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M6.2 6.2l11.6 11.6',
  flag:'M5 21V3c5-3 9 3 15 0v11c-6 3-10-3-15 0',user:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M3 21c1-9 17-9 18 0',
+ logout:'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4 M16 17l5-5-5-5 M21 12H9',
  settings:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2',
  sidebar:'M3 4h18v16H3z M9 4v16',
  expand:'M3 9V3h6m6 0h6v6 M21 15v6h-6 M9 21H3v-6',save:'M4 3h14l3 3v15H3V3z M7 3v6h9V3 M7 20v-7h10v7',
@@ -37,6 +38,13 @@
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const siteBrand=()=>esc(S?.loginCopy?.siteTitle||'知序学堂');
  const brandWordmark=()=>`<span class="oen-wordmark" aria-hidden="true"><strong>${siteBrand()}</strong><small>ORANGE<br>ENGLISH</small></span>`;
+ const brandLockup=()=>{
+  const revision=Number(S?.brandLogo)||0;
+  const home=href(hasManagementWorkspace()?'admin-home':'home');
+  const label=`aria-label="${siteBrand()}首页"`;
+  if(revision)return `<a class="brand brand-logo" href="${home}" ${label}><img class="sidebar-logo" src="/login-logo?v=${revision}" alt=""></a>`;
+  return `<a class="brand oen-lockup" href="${home}" ${label}>${brandWordmark()}</a>`;
+ };
  const mediaUrl=k=>globalThis.embeddedAcademyVideos?.[k]||k;
  const href=(r,...p)=>'#/'+[r,...p.map(encodeURIComponent)].join('/');
  const course=id=>S.courses.find(c=>c.id===id);
@@ -208,7 +216,7 @@
    ['assign','任务指派','assign',canAssign()],
    ['reports','学习报表','chart',canReport()],
    ['resources','资源库','folder',platformEnabled()&&canEdit()],
-   ['paths','学习路径','layers',platformEnabled()&&Array.isArray(S.managedPaths)],
+   ['path-admin','学习路径','layers',platformEnabled()&&Array.isArray(S.managedPaths)],
    ['operations','运营管理','notice',canOperate()]
   ].filter(([, , , allowed])=>allowed);
   const people=[
@@ -218,6 +226,7 @@
   ].filter(([, , , allowed])=>allowed);
   const settings=[
    ['site-settings','全站设置','settings',canManageUsers()&&isSuperAdmin()&&(!!S.siteSettings||!!S.loginCopy)],
+   ['dingtalk','钉钉设置','people',isSuperAdmin()],
    ['audit','操作日志','clock',isSuperAdmin()]
   ].filter(([, , , allowed])=>allowed);
   const home=hasManagementWorkspace()?sideLink('admin-home','管理概览','home',active):'';
@@ -227,13 +236,13 @@
   return `${home||work.length?'<div class="navgroup admin"><span>管理后台</span></div>':''}${home}${links(work)}${group('组织权限',people)}${group('系统设置',settings)}`;
  }
 
- const navNames={'admin-home':'管理概览',home:'学习首页',courses:'课程中心','my-learning':'我的学习',tasks:'学习任务',paths:'学习路径',learn:'课程学习',editor:'课程管理',assign:'任务管理',reports:'学习报表',users:'用户管理',roles:'角色权限','login-copy':'全站设置','site-settings':'全站设置','catalog-settings':'分类与标签',departments:'部门管理',audit:'操作日志',operations:'运营管理',resources:'资源库',notifications:'通知中心',profile:'个人设置'};
+ const navNames={'admin-home':'管理概览',home:'学习首页',courses:'课程中心','my-learning':'我的学习',tasks:'学习任务',paths:'学习路径','path-admin':'学习路径',learn:'课程学习',editor:'课程管理',assign:'任务管理',reports:'学习报表',users:'用户管理',roles:'角色权限','login-copy':'全站设置','site-settings':'全站设置',dingtalk:'钉钉设置','catalog-settings':'分类与标签',departments:'部门管理',audit:'操作日志',operations:'运营管理',resources:'资源库',notifications:'通知中心',profile:'个人设置'};
  function render(){
   if(current()[0]==='operations'&&current()[1]==='audit'){location.replace(href('audit'));return;}
   if(current()[0]==='catalog-settings'&&current()[1]==='department'){location.replace(href('departments'));return;}
   cleanup();cleanup=()=>{};closeModal();document.body.classList.remove('menuopen');
   const pageScroll=window.scrollY;
-  const [r=hasManagementWorkspace()?'admin-home':'home',id,ch,fragment]=current(),adminRoute=['admin-home','editor','assign','reports','users','roles','departments','login-copy','site-settings','catalog-settings','audit','operations','resources','paths'].includes(r)&&!(r==='paths'&&!Array.isArray(S.managedPaths)),admin=adminRoute&&hasManagementWorkspace(),active=r==='learn'?'courses':r==='login-copy'?'site-settings':r==='catalog-settings'?'editor':r;
+  const [r=hasManagementWorkspace()?'admin-home':'home',id,ch,fragment]=current(),adminRoute=['admin-home','editor','assign','reports','users','roles','departments','login-copy','site-settings','dingtalk','catalog-settings','audit','operations','resources','path-admin'].includes(r),admin=adminRoute&&hasManagementWorkspace(),active=r==='learn'?'courses':r==='login-copy'?'site-settings':r==='catalog-settings'?'editor':r;
   let title=navNames[r]||'页面不存在';if(r==='courses'&&id)title='课程详情';if(r==='editor'&&id)title=ch==='detail'?'课程详情':'课程编辑';if(r==='catalog-settings')title=catalogLabels[courseCatalogKinds().includes(id)?id:courseCatalogKinds()[0]]||'课程管理';
   document.title=title+' · '+siteBrand();
   const num=mine().filter(t=>!taskDone(t)).length,unread=S.notices.filter(n=>!n.read).length;
@@ -243,7 +252,7 @@
   const focusedRoute=previousNav?.querySelector('.navlink:focus')?.getAttribute('href');
   shell.classList.toggle('nav-collapsed',sidebarCollapsed);
   shell.classList.toggle('management-space',admin);
-  shell.innerHTML=`<div class="shell"><button class="mobileveil" data-act="close-nav" aria-hidden="true" tabindex="-1"></button><aside class="sidebar" id="primary-sidebar"><a class="brand oen-lockup" href="${href(hasManagementWorkspace()?'admin-home':'home')}" aria-label="${siteBrand()}首页">${brandWordmark()}</a><button class="iconbtn mobile-close" type="button" data-act="close-nav" aria-label="收起导航">${ic('x')}</button><nav class="side-scroll" aria-label="主导航"><div class="navgroup"><span>学习空间</span></div>${sideLink('home','学习首页','home',active)}${sideLink('courses','课程中心','grid',active)}${sideLink('my-learning','我的学习','book',active)}${sideLink('tasks','学习任务','task',active,num)}${Array.isArray(S.paths)?sideLink('paths','学习路径','layers',active):''}${adminNavigation(active)}</nav><div class="sidefoot"><button class="user-box" data-act="profile" aria-label="个人设置" title="个人设置"><span class="avatar">${accountAvatar()}</span><span class="user-info"><b>${esc(displayName)}</b><small>${esc(myDept)} · ${esc(roleLabel())}</small></span>${ic('down')}</button></div></aside><div class="area"><header class="topbar"><div class="crumb"><button type="button" class="iconbtn nav-toggle" data-act="toggle-nav" aria-controls="primary-sidebar"><span class="desktop-nav-icon">${ic('sidebar')}</span><span class="mobile-nav-icon">${ic('menu')}</span></button><span class="workspace-label">${admin?'管理后台':'学习空间'}</span></div><div class="topactions"><form class="globalsearch filter-query" id="global-form">${ic('search')}<input type="search" aria-label="全局搜索课程" aria-keyshortcuts="${searchKeyShortcuts}" name="query" placeholder="搜索课程、讲师…" autocomplete="off"><kbd aria-hidden="true">${searchShortcut}</kbd></form><button class="iconbtn" data-act="notifications" aria-label="通知中心，${unread}条未读">${ic('bell')}${unread?'<i class="notice-dot"></i>':''}</button><span class="topdivider"></span><button type="button" class="avatar topavatar" data-act="profile" aria-label="个人设置">${accountAvatar()}</button></div></header><main tabindex="-1" class="content" id="main"></main></div></div>`;
+  shell.innerHTML=`<div class="shell"><button class="mobileveil" data-act="close-nav" aria-hidden="true" tabindex="-1"></button><aside class="sidebar" id="primary-sidebar">${brandLockup()}<button class="iconbtn mobile-close" type="button" data-act="close-nav" aria-label="收起导航">${ic('x')}</button><nav class="side-scroll" aria-label="主导航"><div class="navgroup"><span>学习空间</span></div>${sideLink('home','学习首页','home',active)}${sideLink('courses','课程中心','grid',active)}${sideLink('my-learning','我的学习','book',active)}${sideLink('tasks','学习任务','task',active,num)}${Array.isArray(S.paths)?sideLink('paths','学习路径','layers',active):''}${adminNavigation(active)}</nav><div class="sidefoot"><button class="user-box" data-act="profile" aria-label="个人设置" title="个人设置"><span class="avatar">${accountAvatar()}</span><span class="user-info"><b>${esc(displayName)}</b><small>${esc(myDept)} · ${esc(roleLabel())}</small></span>${ic('down')}</button></div></aside><div class="area"><header class="topbar"><div class="crumb"><button type="button" class="iconbtn nav-toggle" data-act="toggle-nav" aria-controls="primary-sidebar"><span class="desktop-nav-icon">${ic('sidebar')}</span><span class="mobile-nav-icon">${ic('menu')}</span></button><span class="workspace-label">${admin?'管理后台':'学习空间'}</span></div><div class="topactions"><form class="globalsearch filter-query" id="global-form">${ic('search')}<input type="search" aria-label="全局搜索课程" aria-keyshortcuts="${searchKeyShortcuts}" name="query" placeholder="搜索课程、讲师…" autocomplete="off"><kbd aria-hidden="true">${searchShortcut}</kbd></form><button class="iconbtn" data-act="notifications" aria-label="通知中心，${unread}条未读">${ic('bell')}${unread?'<i class="notice-dot"></i>':''}</button><span class="topdivider"></span><button type="button" class="avatar topavatar" popovertarget="account-menu" aria-label="账户菜单" aria-haspopup="menu">${accountAvatar()}</button><div id="account-menu" class="dropdown-popup row-action-menu account-menu" popover="auto" role="menu"><div class="account-menu-head"><b>${esc(displayName)}</b><small>${esc(myDept)} · ${esc(roleLabel())}</small></div><button type="button" class="btn" role="menuitem" data-act="profile">${ic('user')}个人设置</button>${connected?'<div class="menu-divider"></div><button type="button" class="btn" role="menuitem" data-act="logout" data-danger>'+ic('logout')+'退出</button>':''}</div></div></header><main tabindex="-1" class="content" id="main"></main></div></div>`;
   updateNavigation();
   const navigation=shell.querySelector('.side-scroll');
   navigation.scrollTop=navScroll;
@@ -252,9 +261,9 @@
    link?.focus({preventScroll:true});
   }
   const main=document.getElementById('main');
-  const allowed=r==='admin-home'?hasManagementWorkspace():r==='editor'?canEdit():r==='assign'?canAssign():r==='reports'?canReport():r==='login-copy'||r==='site-settings'?canManageUsers()&&isSuperAdmin():['users','roles'].includes(r)?canManageUsers():r==='catalog-settings'?canSetCatalog():r==='departments'?canManageDepartments():r==='audit'?isSuperAdmin():r==='operations'?canOperate():r==='resources'?platformEnabled()&&canEdit():r==='paths'?platformEnabled()&&(Array.isArray(S.paths)||Array.isArray(S.managedPaths)):true;
+  const allowed=r==='admin-home'?hasManagementWorkspace():r==='editor'?canEdit():r==='assign'?canAssign():r==='reports'?canReport():r==='login-copy'||r==='site-settings'?canManageUsers()&&isSuperAdmin():r==='dingtalk'?isSuperAdmin():['users','roles'].includes(r)?canManageUsers():r==='catalog-settings'?canSetCatalog():r==='departments'?canManageDepartments():r==='audit'?isSuperAdmin():r==='operations'?canOperate():r==='resources'?platformEnabled()&&canEdit():r==='paths'?platformEnabled()&&Array.isArray(S.paths):r==='path-admin'?platformEnabled()&&Array.isArray(S.managedPaths):true;
   if(!allowed)main.innerHTML=empty('当前角色没有此页面的访问权限。',linkBtn('返回学习首页',href('home')));
-  else switch(r){case 'admin-home':main.innerHTML=managementView();break;case 'home':main.innerHTML=homeView();break;case 'courses':main.innerHTML=id?detailView(id):catalogView();break;case 'learn':main.innerHTML=learningView(id,ch);break;case 'tasks':main.innerHTML=taskView();break;case 'my-learning':main.innerHTML=myView();break;case 'paths':main.innerHTML=pathsView(id);break;case 'editor':main.innerHTML=ch==='detail'?adminCourseDetails(id):editorView(id,ch,fragment);break;case 'assign':main.innerHTML=assignView();break;case 'reports':main.innerHTML=reportView();break;case 'users':main.innerHTML=usersView();break;case 'roles':main.innerHTML=rolesView(id);break;case 'catalog-settings':main.innerHTML=catalogSettingsView(id);break;case 'departments':main.innerHTML=departmentSettingsView();break;case 'site-settings':case 'login-copy':main.innerHTML=siteSettingsView();break;case 'operations':main.innerHTML=operationsView();break;case 'audit':main.innerHTML=auditLogView();break;case 'resources':main.innerHTML=resourcesView();break;case 'notifications':main.innerHTML=notificationsView();break;case 'profile':main.innerHTML=profileView();break;default:main.innerHTML=empty('页面不存在',linkBtn('返回学习首页',href('home')))}
+  else switch(r){case 'admin-home':main.innerHTML=managementView();break;case 'home':main.innerHTML=homeView();break;case 'courses':main.innerHTML=id?detailView(id):catalogView();break;case 'learn':main.innerHTML=learningView(id,ch);break;case 'tasks':main.innerHTML=taskView();break;case 'my-learning':main.innerHTML=myView();break;case 'paths':main.innerHTML=pathsView(id,false);break;case 'path-admin':main.innerHTML=pathsView(id,true);break;case 'editor':main.innerHTML=ch==='detail'?adminCourseDetails(id):editorView(id,ch,fragment);break;case 'assign':main.innerHTML=assignView();break;case 'reports':main.innerHTML=reportView();break;case 'users':main.innerHTML=usersView();break;case 'roles':main.innerHTML=rolesView(id);break;case 'catalog-settings':main.innerHTML=catalogSettingsView(id);break;case 'departments':main.innerHTML=departmentSettingsView();break;case 'site-settings':case 'login-copy':main.innerHTML=siteSettingsView();break;case 'dingtalk':main.innerHTML=dingtalkSettingsView();break;case 'operations':main.innerHTML=operationsView();break;case 'audit':main.innerHTML=auditLogView();break;case 'resources':main.innerHTML=resourcesView();break;case 'notifications':main.innerHTML=notificationsView();break;case 'profile':main.innerHTML=profileView();break;default:main.innerHTML=empty('页面不存在',linkBtn('返回学习首页',href('home')))}
   if(r==='profile')mountProfile(main);
   mountDropdowns(main);
   refreshArt();refreshCourseCovers();if(allowed&&r==='home')mountHomeHero();if(allowed&&['operations','audit','resources','editor'].includes(r))loadPlatformView();if(allowed&&r==='learn'&&visible(course(id))&&course(id).chapters.some(c=>c.id===ch))mountLearning(course(id),ch);

@@ -1,6 +1,7 @@
 """Asset metadata, scope checks and the durable conversion queue."""
 import json
 import shutil
+import uuid
 from pathlib import Path
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
@@ -154,6 +155,89 @@ def resource(db,user,key):
     require(False,"该旧资源还没有可复用的章节信息。",409)
 
 
+def library_categories(db):
+    return [dict(id=row["id"], name=row["name"]) for row in
+            db.execute("SELECT id, name FROM library_categories ORDER BY name, id")]
+
+
+def category_catalog(db, user):
+    require(has(user, EDIT), "没有资源库的访问权限。", 403)
+    return {"categories": library_categories(db), "canManage": manages_all_media(user)}
+
+
+def category_name(name):
+    require(isinstance(name, str) and "\n" not in name and "\r" not in name, "分类名称限单行 1–20 字。")
+    text = name.strip()
+    require(0 < len(text) <= 20, "分类名称限单行 1–20 字。")
+    return text
+
+
+def save_library_category(db, user, data):
+    require(manages_all_media(user), "仅全公司范围的培训管理员可以维护资源分类。", 403)
+    action = data.get("action")
+    if action == "create":
+        text = category_name(data.get("name"))
+        require(not db.execute("SELECT 1 FROM library_categories WHERE name=?", (text,)).fetchone(), "已有同名分类。")
+        db.execute("INSERT INTO library_categories(id, name) VALUES(?,?)", (str(uuid.uuid4()), text))
+        audit(db, user, "新增资源分类", text)
+        return {"ok": True}
+    key = data.get("id")
+    require(isinstance(key, str) and ASSET.fullmatch(key), "分类编号无效。")
+    current = db.execute("SELECT name FROM library_categories WHERE id=?", (key,)).fetchone()
+    require(current, "分类不存在。", 404)
+    if action == "rename":
+        text = category_name(data.get("name"))
+        require(not db.execute(
+            "SELECT 1 FROM library_categories WHERE name=? AND id<>?", (text, key)).fetchone(), "已有同名分类。")
+        db.execute("UPDATE library_categories SET name=? WHERE id=?", (text, key))
+        audit(db, user, "重命名资源分类", text)
+        return {"ok": True}
+    require(action == "delete", "分类操作无效。")
+    db.execute("UPDATE assets SET category=NULL WHERE category=?", (key,))
+    db.execute("DELETE FROM library_categories WHERE id=?", (key,))
+    audit(db, user, "删除资源分类", current["name"])
+    return {"ok": True}
+
+
+def visible_asset(db, user, key):
+    require(isinstance(key, str) and ASSET.fullmatch(key), "资源编号无效。")
+    row = db.execute("SELECT * FROM assets WHERE id=?", (key,)).fetchone()
+    require(row and reusable(user, row, asset_index(db, user)), "无权使用该资源。", 403)
+    return row
+
+
+def categorize_asset(db, user, data):
+    row = visible_asset(db, user, data.get("id"))
+    category = data.get("category") or ""
+    if category:
+        require(isinstance(category, str) and ASSET.fullmatch(category), "分类无效。")
+        require(db.execute("SELECT 1 FROM library_categories WHERE id=?", (category,)).fetchone(), "分类不存在。", 404)
+    else:
+        category = None
+    db.execute("UPDATE assets SET category=? WHERE id=?", (category, row["id"]))
+    audit(db, user, "设置资源分类", row["filename"])
+    return {"ok": True}
+
+
+def renamed_filename(name, current):
+    require(isinstance(name, str) and "\n" not in name and "\r" not in name, "文件名限 1–180 字，不能包含换行。")
+    text = name.strip().replace("\\", "/").split("/")[-1]
+    suffix = Path(current).suffix
+    if suffix and not text.lower().endswith(suffix.lower()):
+        text += suffix
+    require(0 < len(text) <= 180 and text not in {".", ".."} and "/" not in text, "文件名限 1–180 字，不能包含换行。")
+    return text
+
+
+def rename_asset(db, user, data):
+    row = visible_asset(db, user, data.get("id"))
+    require(manages_all_media(user) or row["owner"] == user["id"], "仅上传者或全公司管理员可重命名资源。", 403)
+    filename = renamed_filename(data.get("filename"), row["filename"])
+    db.execute("UPDATE assets SET filename=? WHERE id=?", (filename, row["id"]))
+    audit(db, user, "重命名资源", filename)
+    return {"ok": True}
+
+
 def library(db,user):
     require(has(user,EDIT),"没有资源库的访问权限。",403)
     indexed = asset_index(db,user)
@@ -162,6 +246,8 @@ def library(db,user):
     for row in db.execute("SELECT body,draft FROM courses"):
         for raw in filter(None, (row["body"], row["draft"])):
             referenced |= referenced_assets(json.loads(raw)) - {None}
+    names = {row["id"]: row["name"] for row in db.execute("SELECT id, name FROM users")}
+    categories = {row["id"]: row["name"] for row in db.execute("SELECT id, name FROM library_categories")}
     rows = db.execute("SELECT a.*, d.body FROM assets a LEFT JOIN asset_details d ON a.id=d.asset ORDER BY a.id DESC")
     items = []
     for row in rows:
@@ -169,13 +255,19 @@ def library(db,user):
             continue
         meta = json.loads(row["body"]) if row["body"] else {}
         courses = indexed.get(row["id"], [])
+        category = row["category"] if row["category"] in categories else None
+        owned = manages_all_media(user) or row["owner"] == user["id"]
         items.append(dict(id=row["id"], filename=row["filename"], mime=row["type"], size=row["size"],
                           storage=meta.get("status","original"), stage=meta.get("stage"),
                           direct=meta.get("direct", False),
                           quickPreview=row["type"] == PPTX and has_pptx_preview(meta),
                           courses=courses,
                           attachable=shareable(row),
-                          deletable=(manages_all_media(user) or row["owner"] == user["id"]) and row["id"] not in referenced))
+                          deletable=owned and row["id"] not in referenced,
+                          canRename=owned,
+                          category=category,
+                          categoryName=categories.get(category, ""),
+                          ownerName=names.get(row["owner"], row["owner"] or "")))
     return items
 
 
@@ -192,16 +284,25 @@ def queue_asset(db,user,data):
     save_details(db,key,meta)
 
 
-def delete_asset(db, user, data, media_dir):
-    key = data.get("id")
-    require(isinstance(key, str) and ASSET.fullmatch(key), "资源编号无效。")
+def deletion_block(db, user, key):
+    if not isinstance(key, str) or not ASSET.fullmatch(key):
+        return "资源编号无效。", 400, None
     row = db.execute("SELECT * FROM assets WHERE id=?", (key,)).fetchone()
-    require(row and reusable(user, row, asset_index(db, user)), "无权管理该资源。", 403)
-    require(manages_all_media(user) or row["owner"] == user["id"], "仅上传者或全公司管理员可删除资源。", 403)
-    refs = all_references(db, key)
-    require(not refs, "仍有课程引用该资源，请先从课程中移除后再删除。", 409)
-    status = details(db, key).get("status")
-    require(status != "working", "资源正在转换，请稍后再删除。", 409)
+    if not row or not reusable(user, row, asset_index(db, user)):
+        return "无权管理该资源。", 403, None
+    if not (manages_all_media(user) or row["owner"] == user["id"]):
+        return "仅上传者或全公司管理员可删除资源。", 403, None
+    if all_references(db, key):
+        return "仍有课程引用该资源，请先从课程中移除后再删除。", 409, None
+    if details(db, key).get("status") == "working":
+        return "资源正在转换，请稍后再删除。", 409, None
+    return "", 200, row
+
+
+def delete_asset(db, user, data, media_dir):
+    message, status, row = deletion_block(db, user, data.get("id"))
+    require(not message, message, status)
+    key = row["id"]
     db.execute("DELETE FROM asset_details WHERE asset=?", (key,))
     db.execute("DELETE FROM assets WHERE id=?", (key,))
     audit(db, user, "删除资源", row["filename"])
@@ -216,6 +317,20 @@ def delete_asset(db, user, data, media_dir):
     except OSError:
         pass
     return {"ok": True}
+
+
+def delete_assets(db, user, data, media_dir):
+    keys = data.get("ids")
+    require(isinstance(keys, list) and 1 <= len(keys) <= 100, "请选择要删除的资源。")
+    deleted = skipped = 0
+    for key in keys:
+        message, _, row = deletion_block(db, user, key)
+        if message:
+            skipped += 1
+            continue
+        delete_asset(db, user, {"id": row["id"]}, media_dir)
+        deleted += 1
+    return {"deleted": deleted, "skipped": skipped}
 
 
 def rendition_status(db,courses):

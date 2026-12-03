@@ -28,7 +28,7 @@ function profileView() {
     <small>JPG、PNG 或 WebP，最多 5 MB</small></div>
     <input type="file" accept="image/jpeg,image/png,image/webp" id="photo-file" hidden>
    </div>
-   <div class="formgrid"><label class="field">手机号<input type="tel" name="phone" autocomplete="tel" maxlength="16" placeholder="请输入手机号" value="${esc(profile.phone)}"></label>
+   <div class="formgrid"><label class="field">手机号<input type="tel" name="phone" autocomplete="tel" inputmode="numeric" maxlength="11" placeholder="请输入 11 位手机号" value="${esc(profile.phone)}"></label>
    <label class="field">工号<input name="employeeNo" maxlength="32" placeholder="请输入工号" value="${esc(profile.employeeNo)}"></label></div>
    <div class="profile-save"><span role="status"></span><button class="btn primary" type="submit" disabled>保存修改</button></div>
   </form></div>`;
@@ -77,8 +77,8 @@ function mountProfile(main) {
  form.onsubmit=async event=>{
   event.preventDefault();if(submit.disabled)return;
   const phone=form.elements.phone.value.trim(), employeeNo=form.elements.employeeNo.value.trim();
-  if(phone&&!/^(?:1[3-9][0-9]{9}|\+[1-9][0-9]{6,14})$/.test(phone)){
-   status.textContent='请填写 11 位手机号，国际号码请包含 + 和国家码。';form.elements.phone.focus();return;
+  if(phone&&!/^1[3-9]\d{9}$/.test(phone)){
+   status.textContent='请填写 11 位国内手机号。';form.elements.phone.focus();return;
   }
   if(employeeNo&&!/^[A-Za-z0-9_-]{1,32}$/.test(employeeNo)){
    status.textContent='工号可使用字母、数字、下划线和连字符。';form.elements.employeeNo.focus();return;
