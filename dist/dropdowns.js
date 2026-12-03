@@ -24,7 +24,8 @@ function mountDropdowns(root) {
   if (typeof HTMLElement.prototype.showPopover !== 'function') return;
   root.querySelectorAll('select').forEach(select => {
     if (selectTriggers.has(select) || select.multiple || select.size > 1 ||
-        !select.options.length || select.querySelector('optgroup')) return;
+        !select.options.length || select.querySelector('optgroup') ||
+        select.closest('.head-filter')) return;
 
     const label = select.labels[0]?.cloneNode(true);
     label?.querySelector('select')?.remove();

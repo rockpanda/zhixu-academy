@@ -15,34 +15,30 @@ def save_quiz(db, user, data):
     require(owns_scope(user,course) and has(user,PUBLISH), "无权维护该课程测验。",403)
     row = quiz_row(db,course["id"])
     require(data.get("revision") == (row["revision"] if row else 0),"测验已更新，请刷新。",409)
-    if data.get("enabled") is not True:
-        quiz = {"enabled":False, **(json.loads(row["body"]) if row else {})}
-        quiz["enabled"] = False
-    else:
-        mark = data.get("passing")
-        attempts = data.get("maxAttempts")
-        require(type(mark) is int and 1<=mark<=100 and type(attempts) is int and 1<=attempts<=50,
-                "请填写有效及格线和次数。")
-        raw = data.get("questions")
-        require(isinstance(raw,list) and 1<=len(raw)<=50,"请设置 1–50 道题。")
-        questions = []
-        for question in raw:
-            require(isinstance(question,dict) and question.get("type") in ("single","multiple","boolean"),"题型无效。")
-            kind = question["type"]
-            options = question.get("options")
-            require(isinstance(options,list) and 2<=len(options)<=8,"每题需有 2–8 个选项。")
-            if kind == "boolean":
-                options = ["正确","错误"]
-            else:
-                options = [text(o,150,"选项") for o in options]
-            allowed = question.get("answers")
-            require(isinstance(allowed,list) and all(type(n) is int and 0<=n<len(options) for n in allowed),
-                    "请选择有效答案。")
-            key = sorted(set(allowed))
-            require(len(key) >= 2 if kind=="multiple" else len(key)==1, "正确答案数量和题型不匹配。")
-            questions.append(dict(type=kind,prompt=text(question.get("prompt"),500,"题干"),options=options,answers=key))
-        quiz = dict(enabled=True,passing=mark,maxAttempts=attempts,
-                    questions=questions)
+    enabled = data.get("enabled") is True
+    mark = data.get("passing")
+    attempts = data.get("maxAttempts")
+    require(type(mark) is int and 1<=mark<=100 and type(attempts) is int and 1<=attempts<=50,
+            "请填写有效及格线和次数。")
+    raw = data.get("questions")
+    require(isinstance(raw,list) and len(raw)<=50 and (not enabled or len(raw)>=1),"请设置 1–50 道题。")
+    questions = []
+    for question in raw:
+        require(isinstance(question,dict) and question.get("type") in ("single","multiple","boolean"),"题型无效。")
+        kind = question["type"]
+        options = question.get("options")
+        require(isinstance(options,list) and 2<=len(options)<=8,"每题需有 2–8 个选项。")
+        if kind == "boolean":
+            options = ["正确","错误"]
+        else:
+            options = [text(o,150,"选项") for o in options]
+        allowed = question.get("answers")
+        require(isinstance(allowed,list) and all(type(n) is int and 0<=n<len(options) for n in allowed),
+                "请选择有效答案。")
+        key = sorted(set(allowed))
+        require(len(key) >= 2 if kind=="multiple" else len(key)==1, "正确答案数量和题型不匹配。")
+        questions.append(dict(type=kind,prompt=text(question.get("prompt"),500,"题干"),options=options,answers=key))
+    quiz = dict(enabled=enabled,passing=mark,maxAttempts=attempts,questions=questions)
     quiz.pop("certificate", None)
     db.execute("""INSERT INTO quizzes(course,body,revision) VALUES(?,?,1) ON CONFLICT(course)
                   DO UPDATE SET body=excluded.body,revision=quizzes.revision+1""",(course["id"],dumps(quiz)))

@@ -577,6 +577,8 @@ def routes(db,env):
     if path.startswith("/api/media/") and method!="POST":
         key=path.rsplit("/",1)[-1];require(ASSET.fullmatch(key),"无效资源编号。",404)
         rec=db.execute("SELECT * FROM assets WHERE id=?",(key,)).fetchone();require(rec,"资源不存在。",404)
+        if env.get("QUERY_STRING")=="download=1" and media.library_accessible(u, rec):
+            return file_response(env,CONFIG/"media"/key,rec["type"],rec["filename"])
         require(rec["type"] not in (MIME_PPT,media.PDF), "PPT / PDF 课件仅支持在线预览。", 403)
         is_cover = rec["type"] in COVER_TYPES.values()
         is_captions = rec["type"] == "text/vtt"

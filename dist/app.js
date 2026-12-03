@@ -70,6 +70,9 @@
    </button>`).join('')}</div>`;
  }
  const opt=(v,selected,label=v)=>`<option value="${esc(v)}" ${v===selected?'selected':''}>${esc(label)}</option>`;
+ function headFilter(cls, name, current, choices, shown, active){
+  return `<span class="head-filter${active?' is-active':''}"><span class="head-filter-text">${esc(shown)}</span><select class="${cls}" name="${esc(name)}" aria-label="${esc(shown)}">${choices.map(([value,label])=>opt(value,current,label)).join('')}</select></span>`;
+ }
  const art=k=>`<canvas data-art="${Object.hasOwn(palettes,k)?k:'cloud'}" aria-hidden="true"></canvas>`;
  const chip=(s,style='')=>`<span class="chip ${style}">${esc(s)}</span>`;
  const bar=n=>`<div class="progressline"><span class="track"><i style="width:${n}%"></i></span><small>${n}%</small></div>`;

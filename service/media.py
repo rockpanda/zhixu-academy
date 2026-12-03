@@ -253,6 +253,9 @@ def library(db,user):
     for row in rows:
         if not reusable(user,row,indexed):
             continue
+        # 抽帧封面和上传封面挂在课程上，不进资源库列表。
+        if row["type"] in COVER_TYPES.values() or (row["filename"] or "").lower() == "course-frame.jpg":
+            continue
         meta = json.loads(row["body"]) if row["body"] else {}
         courses = indexed.get(row["id"], [])
         category = row["category"] if row["category"] in categories else None

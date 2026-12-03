@@ -224,7 +224,6 @@
 
  let libraryItems=[], libraryCategories=[], libraryCanManage=false;
  const libraryQuery={q:'',type:'',status:'',category:''};
- const librarySelected=new Set();
  function resourcesView(){
   const accept=`.mp4,.webm,.pptx${connected?.supportsConversion?',.pdf':''}`;
   return cardHead('资源库','按分类整理课件，搜索、预览，并删除没有被课程引用的文件。')+
@@ -234,22 +233,18 @@
    <input type="file" id="library-upload" hidden multiple accept="${accept}">`;
  }
  function libraryTools(){
-  const statusOptions=[['','全部状态'],...Object.entries(assetStates)];
-  return `<div class="filterbar library-filters">
-    <input name="q" value="${esc(libraryQuery.q)}" placeholder="搜索文件名" aria-label="搜索文件名">
-    <select name="type" aria-label="资源类型">${opt('',libraryQuery.type,'全部类型')}${opt('video',libraryQuery.type,'视频')}${opt('slides',libraryQuery.type,'课件')}</select>
-    <select name="status" aria-label="转换状态">${statusOptions.map(([value,label])=>opt(value,libraryQuery.status,label)).join('')}</select>
-    <select name="category" aria-label="资源分类">${opt('',libraryQuery.category,'全部分类')}${opt('none',libraryQuery.category,'未分类')}${libraryCategories.map(c=>opt(c.id,libraryQuery.category,c.name)).join('')}</select>
-    <div class="library-toolbar-actions">
-     ${btn('批量上传','library-upload-pick','plus',true)}
-     ${libraryCanManage?btn('管理分类','library-categories','folder'):''}
-     ${btn('批量删除','library-delete-selected','trash',false,'data-danger')}
+  return `<div class="library-toolbar-actions">
+    <div class="filterbar library-filters">
+     <input name="q" value="${esc(libraryQuery.q)}" placeholder="搜索文件名" aria-label="搜索文件名">
     </div>
+    ${libraryCanManage?btn('管理分类','library-categories','folder'):''}
+    ${btn('批量上传','library-upload-pick','plus',true)}
    </div>`;
  }
  function filteredLibrary(rows){
   const q=libraryQuery.q.trim().toLowerCase();
   return rows.filter(it=>{
+   if(String(it.mime||'').startsWith('image/')||it.filename.toLowerCase()==='course-frame.jpg')return false;
    if(q&&!it.filename.toLowerCase().includes(q))return false;
    const video=String(it.mime||'').startsWith('video/');
    if(libraryQuery.type==='video'&&!video)return false;
@@ -260,26 +255,34 @@
    return true;
   });
  }
- function resourceTable(items){
-  const allChecked=items.length>0&&items.every(it=>librarySelected.has(it.id));
-  return items.length ? table(['', '文件','分类','状态','引用课程','上传人','大小','操作'],items.map(it=>{
-   const convert=connected.supportsConversion&&it.attachable&&Object.hasOwn(conversionActions,it.storage)?
+ function resourceTable(items, offset=0){
+  if(!libraryItems.length)return empty('暂无上传资源。可点击「批量上传」添加课件。');
+  const typeChoices=[['', '全部'],['video','视频'],['slides','课件']];
+  const statusChoices=[['', '状态'],...Object.entries(assetStates)];
+  const categoryChoices=[['', '分类'],['none','未分类'],...libraryCategories.map(c=>[c.id,c.name])];
+  const shown=(choices,current,idle)=>choices.find(([value])=>value===current)?.[1]||idle;
+  const body=items.length?items.map((it,index)=>{
+   const convert=connected?.supportsConversion&&it.attachable&&Object.hasOwn(conversionActions,it.storage)?
     btn(it.direct&&it.storage==='failed'?'重试生成清晰度':conversionActions[it.storage],'queue-resource','file',false,`data-id="${esc(it.id)}"`):'';
    const remove=it.deletable?btn('删除','delete-resource','trash',false,`data-id="${esc(it.id)}" data-name="${esc(it.filename)}" data-danger`):'';
    const rename=it.canRename?btn('改名','library-rename','edit',false,`data-id="${esc(it.id)}"`):'';
    const categorize=btn('分类','library-categorize','folder',false,`data-id="${esc(it.id)}"`);
-   const check=`<input type="checkbox" class="library-check" value="${esc(it.id)}" ${librarySelected.has(it.id)?'checked':''} aria-label="选择${esc(it.filename)}">`;
+   const download=btn('下载','library-download','download',false,`data-id="${esc(it.id)}"`);
    return `<tr>
-   <td>${check}</td>
+   <td><span class="library-index">${offset+index+1}</span></td>
    <td><strong class="library-name${it.filename.length>18?' is-long':''}" ${it.filename.length>18?`title="${esc(it.filename)}"`:''}><span>${esc(it.filename)}</span></strong></td>
    <td>${it.categoryName?esc(it.categoryName):'—'}</td>
    <td>${chip(resourceProgressLabel(it),it.direct||it.quickPreview||it.storage==='ready'?'success':['queued','working','failed'].includes(it.storage)?'amber':'neutral')}</td>
    <td>${it.courses.map(c=>`<a class="linkbtn" href="${href('editor',c.id,'detail')}">${esc(c.title)}</a>`).join(' · ')||'—'}</td>
    <td>${esc(it.ownerName||'—')}</td>
    <td>${(it.size/1024/1024).toFixed(1)} MB</td>
-   <td class="library-actions">${btn('预览','library-preview','play',false,`data-id="${esc(it.id)}"`)}${rowActions(it.filename,rename+categorize+convert+remove)}</td></tr>`;
-  }).join('')).replace('<th></th>',`<th><input type="checkbox" id="library-check-page" ${allChecked?'checked':''} aria-label="选择本页资源"></th>`)
-   :empty(libraryItems.length?'没有符合筛选条件的资源。':'暂无上传资源。可点击「批量上传」添加课件。');
+   <td class="library-actions">${btn('预览','library-preview','play',false,`data-id="${esc(it.id)}"`)}${rowActions(it.filename,download+rename+categorize+convert+remove)}</td></tr>`;
+  }).join(''):'<tr><td class="library-none" colspan="8">没有符合筛选条件的资源。</td></tr>';
+  const typeShown=libraryQuery.type?shown(typeChoices,libraryQuery.type,'文件'):'文件';
+  return table(['序号','文件','分类','状态','引用课程','上传人','大小','操作'],body)
+   .replace('<th>文件</th>',`<th>${headFilter('library-head-filter','type',libraryQuery.type,typeChoices,typeShown,Boolean(libraryQuery.type))}</th>`)
+   .replace('<th>分类</th>',`<th>${headFilter('library-head-filter','category',libraryQuery.category,categoryChoices,shown(categoryChoices,libraryQuery.category,'分类'),Boolean(libraryQuery.category))}</th>`)
+   .replace('<th>状态</th>',`<th>${headFilter('library-head-filter','status',libraryQuery.status,statusChoices,shown(statusChoices,libraryQuery.status,'状态'),Boolean(libraryQuery.status))}</th>`);
  }
  async function uploadLibraryFiles(files){
   if(!files?.length||uploading)return;
@@ -390,9 +393,10 @@
   const lines=(view.slides[view.page]||[]).map(line=>`<p>${esc(line)}</p>`).join('')||'<p class="footnote">这一页没有可提取的文字。</p>';
   const pictures=Array.from({length:view.pptImages?.[view.page]||0},(_,index)=>
    `<img class="library-preview-page" alt="" src="/api/slide-image/${encodeURIComponent(view.id)}/${view.page}/${index}">`).join('');
-  const ready=!pictures&&view.storage==='ready'
-   ?`<img class="library-preview-page" alt="" src="/api/stream/${encodeURIComponent(view.id)}/page-${view.page+1}.jpg">`:'';
-  modal(view.filename,`<div class="library-preview">${pictures||ready}<div class="library-preview-text">${lines}</div>
+  const ready=view.storage==='ready'
+   ?`<img class="library-preview-page" alt="第 ${view.page+1} 页" src="/api/stream/${encodeURIComponent(view.id)}/page-${view.page+1}.jpg">`:'';
+  const frame=ready||pictures;
+  modal(view.filename,`<div class="library-preview"><div class="library-preview-stage">${frame||`<div class="library-preview-text">${lines}</div>`}</div>
    <div class="actions">${btn('上一页','library-preview-step','left',false,`data-step="-1" ${view.page?'':'disabled'}`)}
     <span class="meta">${view.page+1} / ${view.slides.length}</span>
     ${btn('下一页','library-preview-step','chevr',false,`data-step="1" ${view.page<last?'':'disabled'}`)}</div></div>`);
@@ -433,10 +437,11 @@
     }
    }
    const slot=target.querySelector('.library-table');
-   const fingerprint=JSON.stringify([libraryQuery,page,[...librarySelected]]);
+   const fingerprint=JSON.stringify([libraryQuery,page,libraryCategories]);
    if(slot&&fingerprint!==lastPage){
     const pager=page.footer||(rows.length?`<nav class="list-pagination" aria-label="列表分页"><span class="list-page-summary">共 ${rows.length} 个</span></nav>`:'');
-    slot.innerHTML=resourceTable(page.items)+pager;
+    const start=((listPages.get('library')||1)-1)*8;
+    slot.innerHTML=resourceTable(page.items,start)+pager;
     lastPage=fingerprint;
    }
    restorePageFocus('library');
@@ -455,8 +460,6 @@
      libraryRows=rows;
      libraryCategories=catalog.categories||[];
      libraryCanManage=!!catalog.canManage;
-     const live=new Set(rows.map(item=>item.id));
-     for(const key of [...librarySelected])if(!live.has(key))librarySelected.delete(key);
      draw();
     }else updateConversionSummaries(rows);
    }catch(error){
@@ -523,13 +526,22 @@
 
  function quizQuestion(number,item){
   const opts=item?.options??['','','',''];
-  return `<fieldset class="permission-options quiz-question"><legend>第 ${number} 题</legend>
-   <label class="field">题型<select data-question-type>${[['single','单选'],['multiple','多选'],['boolean','判断']].map(([v,l])=>opt(v,item?.type||'single',l)).join('')}</select></label>
+  const kind=item?.type||'single';
+  return `<section class="quiz-question" data-kind="${kind}">
+   <div class="quiz-question-head"><h3>第 ${number} 题</h3>${action('移除此题','quiz-remove-question')}</div>
+   <label class="field">题型<select data-question-type>${[['single','单选'],['multiple','多选'],['boolean','判断']].map(([v,l])=>opt(v,kind,l)).join('')}</select></label>
    ${fieldText('prompt','题干',item?.prompt,500)}
-   <p class="footnote">勾选正确答案。判断题使用前两个选项，分别为正确和错误。</p>
-   <div class="quiz-options">${Array.from({length:Math.max(4,opts.length)},(_,i)=>`<label class="quiz-option"><input type="checkbox" data-answer aria-label="第 ${i+1} 个选项为正确答案" ${item?.answers.includes(i)?'checked':''}><input data-option maxlength="150" aria-label="选项 ${i+1}" placeholder="选项 ${i+1}" value="${esc(opts[i])}"></label>`).join('')}</div>
-   ${action('移除此题','quiz-remove-question')}
-  </fieldset>`;
+   <p class="footnote">勾选左侧，标出正确答案。判断题只显示前两项，依次是正确和错误。</p>
+   <div class="quiz-options">${Array.from({length:Math.max(4,opts.length)},(_,i)=>`<label class="quiz-option"><input type="checkbox" data-answer aria-label="第 ${i+1} 个选项为正确答案" ${item?.answers?.includes(i)?'checked':''}><input data-option maxlength="150" aria-label="选项 ${i+1}" placeholder="选项 ${i+1}" value="${esc(opts[i]||'')}"></label>`).join('')}</div>
+  </section>`;
+ }
+ function tuneQuizQuestion(row){
+  const kind=row.querySelector('[data-question-type]').value;
+  row.dataset.kind=kind;
+  if(kind==='multiple')return;
+  const visible=[...row.querySelectorAll('.quiz-option')].filter((_,i)=>kind!=='boolean'||i<2);
+  visible.map(option=>option.querySelector('[data-answer]')).filter(box=>box.checked).slice(1).forEach(box=>{box.checked=false});
+  if(kind==='boolean')[...row.querySelectorAll('.quiz-option')].slice(2).forEach(option=>{option.querySelector('[data-answer]').checked=false});
  }
  async function quizDialog(id,edit){
   const page=location.hash;
@@ -652,6 +664,16 @@
       modal('删除资源',platformForm('delete-asset',hiddenValue('id',id)+
        confirmationImpact(name||'资源','删除后无法恢复。仅未被任何课程（含草稿与回收站）引用的资源可删除。'),'确认删除',true));
       break;
+     case 'library-download': {
+      const item=libraryFile(id);
+      if(!item)return;
+      try{
+       const response=await fetch('/api/media/'+encodeURIComponent(id)+'?download=1');
+       if(!response.ok)throw Error();
+       deliver(await response.blob(), item.filename);
+      }catch{toast('无法下载该文件');}
+      break;
+     }
      case 'library-preview': await previewLibrary(id); break;
      case 'library-preview-step':
       if(!libraryPreview)return;
@@ -684,13 +706,6 @@
       modal('删除分类',platformForm('library-category',hiddenValue('action','delete')+hiddenValue('id',id)+
        confirmationImpact(name||'分类','分类删除后，其中的文件会变为未分类。文件本身不会删除。'),'确认删除',true));
       break;
-     case 'library-delete-selected': {
-      const ids=[...librarySelected];
-      if(!ids.length){toast('请先勾选可删除的资源。');return;}
-      modal('批量删除',platformForm('delete-assets',ids.map(key=>hiddenValue('ids',key)).join('')+
-       confirmationImpact(ids.length+' 个资源','只删除未被课程引用、且你有权删除的文件。其余会跳过。'),'确认删除',true));
-      break;
-     }
      case 'caption-pick': document.getElementById('caption-upload').dataset.index=index;document.getElementById('caption-upload').click();break;
      case 'caption-remove': delete editDraft.chapters[Number(index)].captions;render();break;
      case 'queue-resource': await post('queue-asset',{id});render();toast('已加入转换队列');break;
@@ -742,8 +757,9 @@
       break;
      }
      case 'quiz-remove-question': {
+      e.preventDefault();
       button.closest('.quiz-question').remove();
-      document.querySelectorAll('.quiz-question legend').forEach((node,i)=>node.textContent='第 '+(i+1)+' 题');
+      document.querySelectorAll('.quiz-question h3').forEach((node,i)=>node.textContent='第 '+(i+1)+' 题');
       break;
      }
      default: return;
@@ -757,25 +773,19 @@
    listPages.set('library',1);
    refreshLibraryPage?.();
   });
+  document.addEventListener('change',e=>{
+   const type=e.target.closest?.('[data-question-type]');
+   if(type){tuneQuizQuestion(type.closest('.quiz-question'));return;}
+   const answer=e.target.closest?.('.quiz-question [data-answer]');
+   if(!answer?.checked)return;
+   const row=answer.closest('.quiz-question');
+   if(row.dataset.kind==='multiple')return;
+   row.querySelectorAll('[data-answer]').forEach(box=>{if(box!==answer)box.checked=false;});
+  });
   document.addEventListener('change',async e=>{
-   if(e.target.closest('.library-filters')&&e.target.name&&e.target.name!=='q'){
+   if(e.target.classList.contains('library-head-filter')){
     libraryQuery[e.target.name]=e.target.value;
     listPages.set('library',1);
-    refreshLibraryPage?.();
-    return;
-   }
-   if(e.target.classList.contains('library-check')){
-    if(e.target.checked)librarySelected.add(e.target.value);
-    else librarySelected.delete(e.target.value);
-    refreshLibraryPage?.();
-    return;
-   }
-   if(e.target.id==='library-check-page'){
-    document.querySelectorAll('.library-check').forEach(box=>{
-     box.checked=e.target.checked;
-     if(e.target.checked)librarySelected.add(box.value);
-     else librarySelected.delete(box.value);
-    });
     refreshLibraryPage?.();
     return;
    }
@@ -805,10 +815,7 @@
     }else if(op==='moderation'){
      toast('审核结果已保存');await discussionDialog(data.course);
     }    else if(op==='delete-asset'){closeModal();toast('资源已删除');}
-    else if(op==='delete-assets'){
-     closeModal();librarySelected.clear();
-     toast(`已删除 ${result.deleted} 个，跳过 ${result.skipped} 个`);
-    }else if(op==='library-category'||op==='library-rename'||op==='library-categorize'){
+    else if(op==='library-category'||op==='library-rename'||op==='library-categorize'){
      closeModal();toast('已保存');
     }
     else toast(op==='discussion'?'已提交审核':'已保存');

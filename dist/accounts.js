@@ -23,9 +23,13 @@
   const users = S.accounts.filter(u =>
    (!role || (role==='普通用户'?(u.roles||[u.role]).every(item=>item==='普通用户'):(u.roles||[u.role]).includes(role))) && (!dept || u.dept===dept) &&
    (!status || (status==='current' ? u.status!=='removed' : u.status===status)) &&
-   (!query || [u.name,u.id].some(value=>value.toLowerCase().includes(query.toLowerCase())))
+   (!query.trim() || [u.name,u.id].some(value=>value.toLowerCase().includes(query.trim().toLowerCase())))
   );
   const page = sliceList('users',users,12,'人');
+  const deptChoices=[['', '所属部门'],...depts.map(d=>[d,d])];
+  const roleChoices=[['', '角色'],...S.rolePolicies.map(p=>[p.role,p.role])];
+  const statusChoices=[['current','未删除'],['','全部状态'],...Object.entries(accountStates)];
+  const statusLabel=status==='current'?'未删除':status===''?'全部状态':(accountStates[status]||'状态');
   const rows = page.items.map(u => {
    const self = u.id === connected.user.id;
    const removed = u.status === 'removed';
@@ -46,24 +50,21 @@
     <td>${rowActions(u.name,items)}</td>
    </tr>`;
   }).join('');
-  return cardHead('用户管理', '维护账号、部门归属与角色。', btn('新增用户','account-add','plus',true)) +
-   `<form id="account-filters" class="panel filterbar" aria-label="用户筛选">
-    <div class="filter-search">
-     <div class="filter-query">${ic('search')}<input type="search" name="query" aria-label="搜索姓名或账号" placeholder="搜索姓名或账号" value="${esc(query)}"></div>
-     <button type="submit" class="btn primary">搜索</button>
-    </div>
-    <div class="filter-options">
-     <select name="dept" aria-label="所属部门" data-active="${Boolean(dept)}">${opt('',dept,'全部部门')}${depts.map(d=>opt(d,dept)).join('')}</select>
-     <select name="role" aria-label="用户角色" data-active="${Boolean(role)}">${opt('',role,'全部角色')}${S.rolePolicies.map(p=>opt(p.role,role)).join('')}</select>
-     <select name="status" aria-label="账号状态" data-active="${status!=='current'}">${opt('current',status,'未删除')}${opt('',status,'全部状态')}${Object.entries(accountStates).map(([v,l])=>opt(v,status,l)).join('')}</select>
-    </div>
-    ${action('重置','account-clear')}
-   </form>
-   ${filterTags([['query',query],['dept',dept],['role',role],['status',status==='current'?'':accountStates[status]||'全部状态']],'account-clear-filter')}
-   <section class="panel pad accounts-panel">
+  const body=rows||'<tr><td class="list-none" colspan="5">没有符合条件的用户。</td></tr>';
+  const list=table(['姓名 / 账号','所属部门','角色','状态','操作'],body)
+   .replace('<th>所属部门</th>',`<th>${headFilter('account-head-filter','dept',dept,deptChoices,dept||'所属部门',Boolean(dept))}</th>`)
+   .replace('<th>角色</th>',`<th>${headFilter('account-head-filter','role',role,roleChoices,role||'角色',Boolean(role))}</th>`)
+   .replace('<th>状态</th>',`<th>${headFilter('account-head-filter','status',status,statusChoices,statusLabel,status!=='current')}</th>`);
+  return cardHead('用户管理', '维护账号、部门归属与角色。') +
+   `<section class="panel pad accounts-panel list-panel">
     ${sectionHead(`用户列表 <span class="count">${users.length}</span>`)}
-    ${rows?table(['姓名 / 账号','所属部门','角色','状态','操作'],rows):empty('没有符合条件的用户。')}
-    ${page.footer}
+    <div class="list-toolbar-actions">
+     <div class="list-search">
+      <input name="query" value="${esc(query)}" placeholder="搜索姓名或账号" aria-label="搜索姓名或账号">
+     </div>
+     ${btn('新增用户','account-add','plus',true)}
+    </div>
+    <div class="list-table">${list}${page.footer}</div>
    </section>`;
  }
 
@@ -260,15 +261,6 @@ ${logoControls}
     button.setAttribute('aria-label',button.textContent+'初始密码');
     return;
    }
-   if (act==='account-clear') { accountFilters = {}; listPages.delete('users'); render(); return; }
-   if (act==='account-clear-filter' && ['query','dept','role','status'].includes(button.dataset.val)) {
-    const key=button.dataset.val;
-    delete accountFilters[key];
-    listPages.delete('users');
-    render();
-    focusSelect(document.querySelector(`#account-filters [name="${key}"]`));
-    return;
-   }
    const user = S.accounts.find(item=>item.id===id);
    if (!user) return;
    if (act==='account-edit') editAccount(user);
@@ -279,6 +271,24 @@ ${logoControls}
   document.addEventListener('change', e => {
    const form=e.target.closest('#account-form');
    if(form&&e.target.name==='roles')syncManagedDepts(form);
+   if(e.target.classList.contains('account-head-filter')){
+    accountFilters={...accountFilters,[e.target.name]:e.target.value};
+    listPages.delete('users');
+    render();
+   }
+  });
+  document.addEventListener('input', e => {
+   const input=e.target.closest('.accounts-panel .list-search input');
+   if(!input)return;
+   const caret=input.selectionStart;
+   accountFilters={...accountFilters,query:input.value};
+   listPages.delete('users');
+   render();
+   const next=document.querySelector('.accounts-panel .list-search input');
+   if(!next)return;
+   next.focus();
+   const pos=Math.min(caret??next.value.length,next.value.length);
+   next.setSelectionRange(pos,pos);
   });
   document.addEventListener('input', e => {
    const form = e.target.closest('#role-form, #login-copy-form');
@@ -288,18 +298,12 @@ ${logoControls}
    const form = e.target;
    // The login account input is named "id" and shadows the form's id property.
    const formId = form.getAttribute('id');
-   if (!['account-filters','account-form','account-password-form','account-status-form','role-form','login-copy-form'].includes(formId)) return;
+   if (!['account-form','account-password-form','account-status-form','role-form','login-copy-form'].includes(formId)) return;
    e.preventDefault();
    e.stopImmediatePropagation();
    if (!canManageUsers() || form.dataset.saving) return;
    const fields = new FormData(form);
    const values = Object.fromEntries(fields);
-   if (formId==='account-filters') {
-    accountFilters = {...values,query:values.query.trim()};
-    listPages.delete('users');
-    render();
-    return;
-   }
    if (values.revision) values.revision = Number(values.revision);
    const policy = formId==='role-form';
    const loginCopy = formId==='login-copy-form';

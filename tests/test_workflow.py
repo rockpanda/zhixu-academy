@@ -810,6 +810,10 @@ class PilotWorkflow(unittest.TestCase):
         self.assertEqual(self.req(image_url, "engineer")[0], 403)
         for suffix in ("", "?download=1"):
             self.assertEqual(self.req(original_url+suffix, "student")[0], 403)
+        status, headers, _ = self.req(original_url+"?download=1", "trainer", "HEAD")
+        self.assertEqual(status, 200)
+        self.assertIn("attachment", headers["Content-Disposition"])
+        self.assertEqual(self.req(original_url, "trainer")[0], 403)
         self.assertEqual(self.req(image_url, "student", "HEAD")[0], 200)
         self.assertEqual(self.req(f"/api/slide-image/{asset}/1/0", "student")[0], 404)
 
@@ -863,6 +867,8 @@ class PilotWorkflow(unittest.TestCase):
         self.post("trainer", "course", dict(course=pending, publish=True))
         status, response_headers, body = self.req(cover_url, "student")
         self.assertEqual((status, response_headers["Content-Type"], body), (200, "image/jpeg", photo))
+        listed = json.loads(self.req("/api/library", "author")[2])
+        self.assertFalse(any(item["id"] in {cover, poster} for item in listed))
         self.assertEqual(self.req(cover_url, "engineer")[0], 403)
         self.assertEqual(self.req("/api/media/" + poster, "student")[2], photo)
 
@@ -1004,6 +1010,11 @@ class PilotWorkflow(unittest.TestCase):
         self.post("student","quiz",quiz,403)
         self.post("admin","quiz",quiz)
         learner_path="/api/quiz?course="+c["id"]
+        self.post("admin","quiz",dict(quiz,revision=1,enabled=False,questions=quiz["questions"][:1]))
+        stored=json.loads(self.req(learner_path+"&edit=1","admin")[2])
+        self.assertEqual((stored["enabled"],len(stored["questions"]),stored["questions"][0]["prompt"]),(False,1,"1 + 1?"))
+        self.assertEqual(json.loads(self.req(learner_path,"student")[2]),{"enabled":False})
+        self.post("admin","quiz",dict(quiz,revision=stored["revision"]))
         quiz_output=json.loads(self.req(learner_path,"student")[2])
         self.assertTrue(all("answers" not in q for q in quiz_output["questions"]))
         self.assertNotIn("certificate",quiz_output)

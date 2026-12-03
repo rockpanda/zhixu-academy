@@ -6,10 +6,9 @@
   return seconds<60?`${Math.round(seconds)} 秒`:`${Math.round(seconds/60)} 分钟`;
  }
  function courseCardContent(c,context,showLength=false,showFeatured=false) {
-  const video=c.chapters.some(ch=>ch.kind==='video');
   const length=showLength?courseVideoLength(c):'';
   const featured=showFeatured&&c.featured?'<span class="cover-featured">精选</span>':'';
-  return `<div class="cover">${courseArt(c)}<span class="cover-chip">${ic(video?'video':'ppt')}${video?'视频课程':'课件课程'}</span>${featured}${length?`<span class="cover-duration">${length}</span>`:''}</div>
+  return `<div class="cover">${courseArt(c)}${featured}${length?`<span class="cover-duration">${length}</span>`:''}</div>
    <div class="coursebody"><div class="tinyrow"><span>${esc(c.category)}</span><span>·</span><span>${esc(context)}</span></div>
     <h3 class="cardname">${esc(c.title)}</h3>
     <div class="coursebottom"><span class="withicon">${ic('user')}${esc(c.author||'讲师未填写')}</span>
@@ -179,6 +178,35 @@
   finally{keys.forEach((key,index)=>{transient[key]=saved[index]})}
  }
 
+ function homeStudyParts(){
+  const seconds=S.courses.filter(visible).reduce((n,c)=>n+duration(c),0);
+  if(seconds<60)return ['0','分钟'];
+  if(seconds<3600)return [String(Math.round(seconds/60)),'分钟'];
+  return [String(Math.round(seconds/360)/10),'小时'];
+ }
+ function homePlain(text){
+  return String(text||'').replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,'').replace(/\s+/g,' ').trim();
+ }
+ function homeDateLabel(value){
+  const match=String(value||'').match(/(\d{4})-(\d{2})-(\d{2})/);
+  return match?`${match[2]}-${match[3]}`:homePlain(value);
+ }
+ function homeNews(){
+  const posts=(S.announcements||[]).filter(item=>item.published!==false)
+   .sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||String(b.updated||'').localeCompare(String(a.updated||'')));
+  const item=(tag,attrs,title,date,excerpt)=>{
+   const body=excerpt&&excerpt!==title?`<span class="home-news-excerpt">${esc(excerpt)}</span>`:'';
+   return `<${tag} class="home-news-item" ${attrs}><span class="home-news-copy"><b>${esc(title)}</b>${body}</span><small>${esc(date)}</small></${tag}>`;
+  };
+  if(posts.length)return posts.slice(0,3).map(post=>{
+   const title=homePlain(post.title)||'公告';
+   return item('button',`type="button" data-act="bulletin-view" data-id="${esc(post.id)}"`,title,homeDateLabel(post.updated),homePlain(post.content));
+  }).join('');
+  return (S.notices||[]).slice(0,3).map(post=>{
+   const title=homePlain(post.title)||'通知';
+   return item('a',`href="#/notifications"`,title,homeDateLabel(post.date),'');
+  }).join('');
+ }
  function homeView(){
   const all=S.courses.filter(visible),featured=featuredCourses(all);
   const tasks=mine().filter(t=>!taskDone(t));
@@ -196,12 +224,17 @@
   const fresh=unpinned.filter(c=>!featuredIds.has(c.id)&&!started.has(c.id));
   const rec=[...pinned,...(fresh.length?fresh:unpinned.filter(c=>featuredIds.has(c.id)))].slice(0,3);
   const date=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'long',day:'numeric',weekday:'long'}).format(new Date());
+  const glance=[['待办',String(tasks.length),'','#/tasks','task'],['累计学习',...homeStudyParts(),'','clock'],['已完成',String(completed),'门','#/my-learning','check']];
+  const news=homeNews();
   return cardHead('欢迎回来，'+displayName,completed?`你已完成 ${completed} 门课程。`:'',`<span class="date home-date">${ic('cal')}${date}</span>`)+`
    <div class="overview home-overview">${homeFeatured(featured,all.length>0)}
-    <section class="taskpanel panel">
-     ${sectionHead(`待办任务 <span class="count">${tasks.length}</span>`,tasks.length?`<a class="linkbtn" href="#/tasks">全部任务${ic('chevr')}</a>`:'')}
-     ${tasks.length?tasks.slice(0,3).map(taskRow).join(''):`<div class="home-task-empty"><span class="taskicon">${ic('check')}</span>
-      <div><b>今天没有待办</b><p>有空可以去看看新课程。</p></div></div>${linkBtn('浏览课程',href('courses'))}`}
+    <section class="panel home-glance" aria-label="学习概览">
+     ${sectionHead('学习概览')}
+     <div class="home-glance-stats">${glance.map(([name,num,unit,href,icon])=>`${href?`<a class="home-glance-stat" href="${href}">`:`<span class="home-glance-stat">`}<span class="home-glance-label">${ic(icon)}<small>${esc(name)}</small></span><span class="home-glance-value"><b>${esc(num)}</b><em>${esc(unit)}</em></span>${href?'</a>':'</span>'}`).join('')}</div>
+    </section>
+    <section class="panel home-board">
+     ${sectionHead('通知公告',`<a class="linkbtn" href="#/notifications">通知中心${ic('chevr')}</a>`)}
+     <div class="home-board-list">${news||`<p class="home-board-empty"><span class="home-board-mark">${ic('notice')}</span>暂无公告。</p>`}</div>
     </section>
    </div>
    <section class="section resume-section">${sectionHead(`继续学习 ${inProgress.length?`<span class="count">${inProgress.length}</span>`:''}`,
@@ -248,9 +281,9 @@
     <button type="submit" class="linkbtn">搜索</button>
    </div>
   </div>
- </form></div>${filters}`+(db.length?`<div class="coursegrid">${db.map(c=>courseCard(c)).join('')}</div>`:empty('没有找到符合条件的课程。',btn('清除筛选','reset-filters')))
+ </form></div>${filters}`+(db.length?`<div class="coursegrid catalog-grid">${db.map(c=>courseCard(c)).join('')}</div>`:empty('没有找到符合条件的课程。',btn('清除筛选','reset-filters')))
  }
- function myView(){const list=S.courses.filter(visible),tab=transient.group;const group={'进行中':list.filter(c=>hasLearningActivity(c)&&progress(c)<100),'已完成':list.filter(c=>progress(c)===100),'必修任务':list.filter(myTask)};return cardHead('我的学习','查看学习进度和必修课程。')+`<div class="tabbar">${Object.keys(group).map(s=>`<button class="tab ${s===tab?'sel':''}" data-act="group" data-val="${s}">${s} (${group[s].length})</button>`).join('')}</div>`+(group[tab].length?`<div class="coursegrid">${group[tab].map(c=>courseCard(c,{showProgress:true})).join('')}</div>`:empty('这里还没有课程。',linkBtn('浏览课程',href('courses'))))}
+ function myView(){const list=S.courses.filter(visible),tab=transient.group;const group={'进行中':list.filter(c=>hasLearningActivity(c)&&progress(c)<100),'已完成':list.filter(c=>progress(c)===100),'必修任务':list.filter(myTask)};return cardHead('我的学习','查看学习进度和必修课程。')+`<div class="tabbar">${Object.keys(group).map(s=>`<button class="tab ${s===tab?'sel':''}" data-act="group" data-val="${s}">${s} (${group[s].length})</button>`).join('')}</div>`+(group[tab].length?`<div class="coursegrid catalog-grid">${group[tab].map(c=>courseCard(c,{showProgress:true})).join('')}</div>`:empty('这里还没有课程。',linkBtn('浏览课程',href('courses'))))}
  function taskView(){const all=mine(),tab=transient.task,ts=all.filter(t=>tab==='已完成'?taskDone(t):!taskDone(t)&&(tab==='已逾期'?days(t)<0:days(t)>=0));return cardHead('学习任务','按截止时间安排必修课程。')+`<div class="tabbar">${['待完成','已逾期','已完成'].map(s=>`<button class="tab ${s===tab?'sel':''}" data-act="task-tab" data-val="${s}">${s}</button>`).join('')}</div><div class="panel pad">${ts.map(t=>{const c=course(t.course);return `<div class="row"><span class="badgeicon">${ic('task')}</span><div class="grow"><h3>${esc(c.title)} ${chip(taskDone(t)?'已完成':remaining(t),taskDone(t)?'success':days(t)<=2?'amber':'')}</h3><p>${esc(t.source)} 指派 · ${esc(t.due)} 截止 · 进度 ${progress(c)}%</p>${days(t)<0&&!t.late&&!taskDone(t)?'<p class="urgenttxt">仍可学习，本任务已停止计入完成。</p>':''}</div>${linkBtn(taskDone(t)?'复习课程':'去学习',courseLink(c))}</div>`}).join('')||empty('当前没有此状态的学习任务。')}</div>`}
  function detailView(id){const c=course(id);if(!visible(c))return empty(c?.status==='已下架'?'该课程已下架。':'该课程暂不可访问。',linkBtn('返回课程中心',href('courses')));
  const t=myTask(c),pc=progress(c);return cardHead(c.title,`${c.category} · ${c.dept} 发布`,linkBtn('课程中心',href('courses'),'back'))+`<div class="split"><div class="panel pad"><div class="detailhead"><div class="detailart">${courseArt(c)}</div><div class="grow">${chip(t?'必修课程':'选修课程')}<h2>课程概览</h2><p>${esc(c.intro)}</p><p class="footnote">${esc(c.author)} 主讲 · ${c.chapters.length} 个章节 · ${S.courseStats?.[c.id]?.started??people.filter(p=>learnt(c,p[0])).length} 人已开始</p>
@@ -260,10 +293,7 @@
    <div class="course-progress-task">${t?`<p class="footnote">${esc(t.source)} 指派 · ${esc(t.due)} 截止</p>
     <p class="footnote">${taskDone(t)?'任务已完成':remaining(t)}</p>`:'<p class="footnote">自主选修 · 无截止日期</p>'}</div>
    ${linkBtn(pc===100?'复习课程':learnt(c)?'继续学习':'开始学习',learnLink(c),'play',true)}
-   ${platformEnabled()?`<div class="actions course-social-actions">
-    ${btn('课程问答','discussion-open','notice',false,`data-id="${esc(id)}"`)}
-    ${btn(pc===100?'课程测验':'课程测验','quiz-open','task',false,`data-id="${esc(id)}"`)}
-   </div>`:''}
+   ${platformEnabled()?`<div class="actions course-social-actions">${btn('课程测验','quiz-open','task',false,`data-id="${esc(id)}"`)}</div>`:''}
   </aside></div>`}
  const watermarkTime=new Intl.DateTimeFormat('zh-CN',{
   timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',
@@ -538,7 +568,7 @@
  const ix=c.chapters.indexOf(ch),m=mark(id,chid);return cardHead(c.title,`第 ${ix+1} 节 / 共 ${c.chapters.length} 节 · ${ch.title}`,linkBtn('课程详情',courseLink(c),'back'))+`<div class="learnlayout"><aside class="panel pad learnlist" id="learnlist"><h2>章节目录</h2><span class="footnote learn-course-progress-label">课程总进度</span><div id="learn-progress">${bar(progress(c))}</div><hr class="rule">${c.chapters.map((v,i)=>`<a class="row ${v.id===chid?'active':''}" href="${href('learn',id,v.id)}">${ic(mark(id,v.id).done?'check':v.kind==='video'?'video':'ppt')}<span>${i+1}. ${esc(v.title)}</span></a>`).join('')}</aside><div class="panel pad media"><div class="labelrow subheading"><h2>${esc(ch.title)}</h2><span id="learn-status">${chip(m.done?'已完成':'学习中',m.done?'success':'')}</span></div>${ch.kind==='video'?lessonVideo(c,ch,Math.floor(100*fraction(c,ch,m))):`<div class="slide-stage" id="slide-stage" data-media-stage><div class="watermarked-media"><div class="deck" id="deck"></div>${learningWatermark()}</div><div class="media-bar"><div class="pages"><button class="iconbtn" data-act="slide-prev" aria-label="上一页">${ic('left')}</button><span id="page-num"></span><button class="iconbtn" data-act="slide-next" aria-label="下一页">${ic('chevr')}</button></div>${slideFullscreenButton()}</div></div><p class="footnote" id="slide-rule">每页阅读 ${c.dwell} 秒后计入完成。可用 ← → 或 PageUp / PageDown 翻页。</p>`} ${c.chapters.length>1?`<nav class="lesson-navigation" aria-label="章节切换">
      <button type="button" class="btn mobile-catalog" data-act="catalog-toggle">${ic('menu')}目录</button>
      ${ix<c.chapters.length-1?linkBtn('下一节',href('learn',id,c.chapters[ix+1].id),'chevr',true):''}
-    </nav>`:''}${platformEnabled()&&progress(c)===100?`<div class="actions course-social-actions">${btn('去测验','quiz-open','task',true,`data-id="${esc(id)}"`)}${btn('课程问答','discussion-open','notice',false,`data-id="${esc(id)}"`)}</div>`:''}</div></div>${learningTools(c,ch)}`
+    </nav>`:''}${platformEnabled()&&progress(c)===100?`<div class="actions course-social-actions">${btn('去测验','quiz-open','task',true,`data-id="${esc(id)}"`)}</div>`:''}</div></div>${learningTools(c,ch)}`
  }
  let mediaSession=null;
  function mergeRanges(r,a,b){if(!(b>a))return r;const s=[...r,[a,b]].sort((x,y)=>x[0]-y[0]),o=[];for(const x of s){const tail=o[o.length-1];if(tail&&x[0]<=tail[1]+.05)tail[1]=Math.max(tail[1],x[1]);else o.push([...x])}return o}

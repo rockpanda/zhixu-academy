@@ -75,9 +75,8 @@
   const canReview = platformEnabled()&&canPublish();
   const controls = canReview&&(S.edits[id]||selected).status==='待审核'?
    btn('退回审核','reject-course','back',false,`data-id="${esc(id)}"`):'';
-  const learn = canLearn?linkBtn('开始学习', learnLink(selected), 'play', true):'';
-  const social = platformEnabled()?`${btn('问答','discussion-open','notice',false,`data-id="${esc(id)}"`)}${canPublish()?btn('配置测验','quiz-edit','edit',false,`data-id="${esc(id)}"`):''}`:'';
-  const actions = `<div class="actions">${back}${learn}${social}${linkBtn('编辑课程', href('editor', id), 'edit', !republish&&!publish)}${republish}${controls}${publish}</div>`;
+  const social = platformEnabled()&&canPublish()?btn('配置测验','quiz-edit','edit',false,`data-id="${esc(id)}"`):'';
+  const actions = `<div class="actions">${back}${social}${linkBtn('编辑课程', href('editor', id), 'edit', !republish&&!publish)}${republish}${controls}${publish}</div>`;
 
   return `<div class="admin-course-detail">
    ${cardHead(selected.title, '', actions)}
@@ -282,7 +281,7 @@
    const headerActions=`<div class="actions course-header-actions">${courseTrash?'':courseManagementSort()}${recycle}${cleanupButton}${addCourse}</div>`;
    const page=courseTrash?null:sliceList('management-courses',courses,12,'门');
    const list=courseTrash?courseTrashView(courses):courses.length
-    ? `<div class="coursegrid">${page.items.map(adminCourseCard).join('')}</div>${page.footer}`
+    ? `<div class="coursegrid catalog-grid">${page.items.map(adminCourseCard).join('')}</div>${page.footer}`
     : empty('暂无可管理课程。');
    return `<div class="admin-course-page">
     ${cardHead(courseTrash?'课程回收站':'课程管理',`共 ${courses.length} 门课程${courseTrash?(S.siteSettings?.courseTrashRetentionDays?` · 保留 ${S.siteSettings.courseTrashRetentionDays} 天`:' · 自动清理已关闭'):''}`,headerActions)}
