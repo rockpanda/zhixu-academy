@@ -43,7 +43,7 @@
  async function updateServerView(){await studyQueue;const snap=await requestJson('/api/state');applySnapshot(snap);render()}
  if(connected){
   let refreshSeq=0,locked=false;
-  window.addEventListener('hashchange',()=>{const seq=++refreshSeq;const route=current()[0];if(['editor','learn'].includes(route))return;setTimeout(async()=>{try{await studyQueue;const s=await requestJson('/api/state');if(seq!==refreshSeq||dlg.open||document.querySelector('#role-form[data-dirty], #login-copy-form[data-dirty]')||['learn','editor'].includes(current()[0]))return;applySnapshot(s);render()}catch(e){toast(e.message)}},0)});
+  window.addEventListener('hashchange',()=>{const seq=++refreshSeq;const route=current()[0];if(['editor','learn'].includes(route))return;setTimeout(async()=>{try{await studyQueue;const s=await requestJson('/api/state');if(seq!==refreshSeq||dlg.open||document.querySelector('#profile-form[data-dirty], #role-form[data-dirty], #login-copy-form[data-dirty]')||['learn','editor'].includes(current()[0]))return;applySnapshot(s);render()}catch(e){toast(e.message)}},0)});
   window.addEventListener('online',()=>{if(pendingStudy.size)flushStudy()});
   setInterval(()=>{if(pendingStudy.size)flushStudy()},15000);
   document.addEventListener('submit',async e=>{const form=e.target;if(form.id!=='assign-form')return;e.preventDefault();e.stopImmediatePropagation();if(locked)return;locked=true;

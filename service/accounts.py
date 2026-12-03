@@ -1,9 +1,56 @@
 """User lifecycle and editable policies for the platform's built-in roles."""
+import base64
+import binascii
+import re
 import secrets
 
+from psycopg.errors import UniqueViolation
+
 from model import ID, EDIT, LEARNER, PUBLISH, PERMISSIONS, ROLE_DEFAULTS, SUPER
-from model import (PASSWORD_REQUIREMENTS, audit, catalog_names, dumps, is_super, load_managed_depts,
+from model import (PASSWORD_REQUIREMENTS, audit, cover_matches, catalog_names, dumps, is_super, load_managed_depts,
                    load_roles, normalize_roles, password_error, primary_role, pw_hash, require, role_policy)
+
+
+def own_profile(db, user):
+    row = db.execute(
+        """SELECT phone, employee_no, avatar IS NOT NULL AS has_avatar, profile_revision
+           FROM users WHERE id=?""", (user["id"],)
+    ).fetchone()
+    return dict(phone=row["phone"], employeeNo=row["employee_no"] or "",
+                hasAvatar=row["has_avatar"], revision=row["profile_revision"])
+
+
+def save_profile(db, user, data):
+    require(set(data) <= {"phone", "employeeNo", "revision", "avatar"}, "个人资料字段无效。")
+    phone, number, revision = data.get("phone"), data.get("employeeNo"), data.get("revision")
+    require(isinstance(phone, str) and isinstance(number, str) and type(revision) is int,
+            "个人资料格式无效。")
+    phone, number = phone.strip(), number.strip()
+    require(not phone or re.fullmatch(r"(?:1[3-9][0-9]{9}|\+[1-9][0-9]{6,14})", phone),
+            "请填写 11 位手机号，国际号码请包含 + 和国家码。")
+    require(not number or re.fullmatch(r"[A-Za-z0-9_-]{1,32}", number),
+            "工号限 1–32 位字母、数字、下划线或连字符。")
+    fields = ["phone=?", "employee_no=?", "profile_revision=profile_revision+1"]
+    args = [phone, number or None]
+    if "avatar" in data:
+        image = data["avatar"]
+        if image is not None:
+            require(isinstance(image, str) and 0 < len(image) <= 98304, "头像文件过大或无效。")
+            try:
+                image = base64.b64decode(image, validate=True)
+            except (ValueError, binascii.Error):
+                require(False, "头像数据无效。")
+            require(cover_matches(image, "image/jpeg"), "头像图片无效。")
+        fields.append("avatar=?")
+        args.append(image)
+    try:
+        result = db.execute("UPDATE users SET " + ",".join(fields) + " WHERE id=? AND profile_revision=?",
+                            (*args, user["id"], revision))
+    except UniqueViolation:
+        require(False, "该工号已被使用。", 409)
+    require(result.rowcount == 1, "个人资料有更新，请刷新后重试。", 409)
+    audit(db, user, "修改个人资料", user["id"])
+    return own_profile(db, user)
 
 
 def user_command(db, actor, operation, data):

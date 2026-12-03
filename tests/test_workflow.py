@@ -56,6 +56,36 @@ class PilotWorkflow(unittest.TestCase):
     def post(self,p,name,data,code=200):
         s,_,b=self.req("/api/"+name,p,"POST",data);self.assertEqual(s,code,b);return json.loads(b)
 
+    def test_personal_profile_is_private_persistent_and_versioned(self):
+        import base64
+        for person in ("student", "author"):
+            self.login(person)
+        def profile(person):
+            status, _, body = self.req("/api/state", person)
+            self.assertEqual(status, 200)
+            return json.loads(body)["user"]["profile"]
+        first = profile("student")
+        image = (ROOT/"dist/assets/team.jpg").read_bytes()
+        edit = dict(revision=first["revision"], phone="13800138000", employeeNo="ZX-010",
+                    avatar=base64.b64encode(image).decode())
+        saved = self.post("student", "profile", edit)
+        self.login("student")
+        self.assertEqual(profile("student"), saved)
+        self.assertEqual(saved["phone"], edit["phone"])
+        self.assertTrue(saved["hasAvatar"])
+        self.assertEqual(self.req("/api/profile-avatar", "student")[2], image)
+        self.assertEqual(self.req("/api/profile-avatar", "author")[0], 404)
+        self.assertNotIn(edit["phone"].encode(), self.req("/api/state", "author")[2])
+        self.post("student", "profile", edit, 409)
+        self.post("author", "profile", dict(edit, revision=profile("author")["revision"], employeeNo="zx-010"), 409)
+        edit.update(revision=saved["revision"], avatar=None)
+        self.post("student", "profile", dict(edit, id="author"), 400)
+        self.post("student", "profile", dict(edit, phone="123"), 400)
+        self.post("student", "profile", dict(edit, avatar="not_an_image"), 400)
+        reset = self.post("student", "profile", dict(edit, phone="", employeeNo=""))
+        self.assertFalse(reset["hasAvatar"])
+        self.assertEqual(self.req("/api/profile-avatar", "student")[0], 404)
+
     def test_audit_pagination_reaches_beyond_the_previous_limit(self):
         from contextlib import closing
         from unittest.mock import patch

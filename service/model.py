@@ -227,6 +227,13 @@ def initialize(url=None, demo=True, admin_password=None, media_root=None, *, res
             db.execute("ALTER TABLE users ADD COLUMN roles TEXT")
         if "managed_depts" not in user_columns:
             db.execute("ALTER TABLE users ADD COLUMN managed_depts TEXT")
+        db.executescript("""
+            ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT NOT NULL DEFAULT '';
+            ALTER TABLE users ADD COLUMN IF NOT EXISTS employee_no TEXT;
+            ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar BYTEA;
+            ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_revision INTEGER NOT NULL DEFAULT 0;
+            CREATE UNIQUE INDEX IF NOT EXISTS users_employee_no ON users (lower(employee_no));
+        """)
         if seed and not db.execute("SELECT 1 FROM users LIMIT 1").fetchone():
             for login, name, dept, role in ACCOUNTS if demo else ACCOUNTS[:1]:
                 pw = (admin_password if login=="admin" else None) or generate_password()

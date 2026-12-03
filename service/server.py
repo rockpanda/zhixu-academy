@@ -19,7 +19,7 @@ from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, unquote
 from wsgiref.simple_server import WSGIServer, make_server
 from model import *
-from accounts import user_command
+from accounts import own_profile, save_profile, user_command
 from course_admin import organize_courses, publish_reviewed_course, save_trash_retention
 from catalog import catalog_command, catalog_references
 import assessment
@@ -316,6 +316,7 @@ def site_snapshot(db,user):
     announcements = operations.announcements(db,user)
     operations.sync_announcement_notices(db,user,announcements)
     current = snapshot(db,user,conf["reminderDays"])
+    current["user"]["profile"] = own_profile(db, user)
     state = current["state"]
     state["siteSettings"] = conf
     state["announcements"] = announcements
@@ -350,6 +351,7 @@ def rendered_asset(db,env,user,path):
     return file_response(env,file,mime[file.suffix])
 
 EXTRA_COMMANDS = {
+    "profile":save_profile,
     "catalog":catalog_command,
     "announcement":operations.save_announcement,
     "discussion":operations.submit_discussion,
@@ -516,6 +518,10 @@ def routes(db,env):
     if method=="GET":
         query = parse_qs(env.get("QUERY_STRING",""),max_num_fields=5)
         param = lambda k: query.get(k,[""])[0]
+        if path == "/api/profile-avatar":
+            row = db.execute("SELECT avatar FROM users WHERE id=?", (u["id"],)).fetchone()
+            require(row and row["avatar"] is not None, "尚未设置头像。", 404)
+            return reply(200, bytes(row["avatar"]), "image/jpeg")
         if path=="/api/rewards":return json_reply(engagement.reward_view(db,u))
         if path=="/api/library":return json_reply(media.library(db,u))
         if path=="/api/resource":return json_reply(media.resource(db,u,param("id")))
