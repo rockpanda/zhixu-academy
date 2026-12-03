@@ -1,0 +1,16 @@
+# Local preview overlay: Docker bridge networking is unreliable in this VM.
+# Postgres publishes to the host; academy uses host networking + host DATABASE_URL.
+services:
+  postgres:
+    ports:
+      - "5432:5432"
+  academy:
+    network_mode: host
+    environment:
+      DATABASE_URL: postgresql://zhixu:zhixu@127.0.0.1:5432/zhixu
+      ACADEMY_DEMO: "${ACADEMY_DEMO:-1}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # host network already binds 8765; drop compose port mapping
+    ports: !reset []

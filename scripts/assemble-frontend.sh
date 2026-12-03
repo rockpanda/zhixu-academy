@@ -23,7 +23,10 @@ case "$MODE" in
     rm -rf dist/*
     cp -a web/dist/. dist/
     if [[ -f "$tmp/style.css" ]]; then cp -a "$tmp/style.css" dist/style.css; fi
-    if [[ -d "$tmp/assets" ]]; then cp -a "$tmp/assets" dist/assets; fi
+    if [[ -d "$tmp/assets" ]]; then
+      mkdir -p dist/assets
+      cp -a "$tmp/assets"/. dist/assets/
+    fi
     rm -rf "$tmp"
     echo "react: web/dist overlaid onto dist/ (style.css + assets preserved for login)."
     ;;

@@ -539,9 +539,13 @@ def routes(db,env):
         asset_v = (PUBLIC / "style.css").stat().st_mtime_ns
         boot = "<script>window.academyServer="+cfg+";</script>"
         content = (PUBLIC / "index.html").read_text()
-        if "<!-- academy-bootstrap -->" in content:
+        if "<!-- academy-bootstrap" in content:
             # React (Vite) shell: marker in web/index.html survives into dist/.
-            content = content.replace("<!-- academy-bootstrap -->", boot)
+            content = content.replace("<!-- academy-bootstrap -->", boot, 1)
+            if "window.academyServer=" not in content:
+                # Tolerate a longer HTML comment that still starts with the marker.
+                import re as _re
+                content = _re.sub(r"<!-- academy-bootstrap.*?-->", boot, content, count=1)
         else:
             content = content.replace('href="style.css"', f'href="style.css?v={asset_v}"').replace(
                 '<script src="art.js">', boot + '<script src="art.js">'
