@@ -537,8 +537,16 @@ def routes(db,env):
                        supportsOperations=True, supportsConversion=MEDIA_WORKER,
                        courseUploadMaxBytes=COURSE_UPLOAD_MAX_BYTES)).replace("<","\\u003c")
         asset_v = (PUBLIC / "style.css").stat().st_mtime_ns
-        content=(PUBLIC/"index.html").read_text().replace('href="style.css"',f'href="style.css?v={asset_v}"').replace('<script src="art.js">','<script>window.academyServer='+cfg+';</script><script src="art.js">')
-        return reply(200,content,"text/html; charset=utf-8")
+        boot = "<script>window.academyServer="+cfg+";</script>"
+        content = (PUBLIC / "index.html").read_text()
+        if "<!-- academy-bootstrap -->" in content:
+            # React (Vite) shell: marker in web/index.html survives into dist/.
+            content = content.replace("<!-- academy-bootstrap -->", boot)
+        else:
+            content = content.replace('href="style.css"', f'href="style.css?v={asset_v}"').replace(
+                '<script src="art.js">', boot + '<script src="art.js">'
+            )
+        return reply(200, content, "text/html; charset=utf-8")
     if path=="/api/state" and method=="GET":return json_reply(site_snapshot(db,u))
     if method=="GET":
         query = parse_qs(env.get("QUERY_STRING",""),max_num_fields=5)
@@ -599,6 +607,26 @@ def routes(db,env):
             require(allowed_editor(u) or asset_allowed(db,u,"src",path[1:],download),"没有该资源的访问权限。",403)
             return file_response(env,PUBLIC/path[1:],"video/webm",Path(path).name if download else None)
         if path in {"/"+p.name for p in PUBLIC.glob("*.js")}:return file_response(env,PUBLIC/path[1:],"text/javascript; charset=utf-8")
+        # Vite production assets live under dist/assets/ (alongside login sample media).
+        if path.startswith("/assets/") and ".." not in path:
+            asset = PUBLIC / path.lstrip("/")
+            if asset.is_file() and asset.resolve().is_relative_to(PUBLIC.resolve()):
+                mime = {
+                    ".js": "text/javascript; charset=utf-8",
+                    ".css": "text/css; charset=utf-8",
+                    ".map": "application/json",
+                    ".svg": "image/svg+xml",
+                    ".woff": "font/woff",
+                    ".woff2": "font/woff2",
+                    ".ttf": "font/ttf",
+                    ".jpg": "image/jpeg",
+                    ".jpeg": "image/jpeg",
+                    ".png": "image/png",
+                    ".webp": "image/webp",
+                    ".webm": "video/webm",
+                }.get(asset.suffix.lower())
+                if mime:
+                    return file_response(env, asset, mime)
     raise Problem(404,"页面或资源不存在。")
 
 def app(env,start):

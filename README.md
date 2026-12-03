@@ -26,11 +26,12 @@ curl -fsS http://127.0.0.1:8765/healthz
 
 | 路径 | 用途 |
 | --- | --- |
-| `dist/` | HTML、CSS、JavaScript 前端和配套资源 |
+| `dist/` | 当前生产静态前端（旧 SPA）和登录页共用的 `style.css`、登录图 |
+| `web/` | Vite + React + TypeScript 迁移源码（脚手架）。开发与构建见 [web/README.md](web/README.md) |
 | `ui设计/` | 当前前端规范。改界面时先读 [规范](ui设计/规范.md) |
 | `service/` | Python 应用、PostgreSQL 数据层、媒体处理和转码进程 |
 | `tests/` | 接口、安装和持久化回归测试 |
-| `Dockerfile`、`compose.yaml` | 应用和转码服务的镜像与运行配置 |
+| `Dockerfile`、`compose.yaml` | 应用和转码服务的镜像与运行配置（`ACADEMY_UI=legacy|react`） |
 | `data/` | 运行数据。`media/`、`rendered/` 为课件文件，`postgres/` 为数据库 |
 | `启动容器.command` | 构建镜像、启动服务和迁移旧数据 |
 

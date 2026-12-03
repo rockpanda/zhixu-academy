@@ -50,6 +50,9 @@ services:
       context: .
       target: academy
       labels: *image-labels
+      args:
+        # legacy = committed dist/ SPA (default). react = overlay web/ Vite build; keep login CSS/assets.
+        ACADEMY_UI: "${ACADEMY_UI:-legacy}"
     ports:
       - "${ACADEMY_HOST:-127.0.0.1}:${ACADEMY_PORT:-8765}:8765"
     environment:

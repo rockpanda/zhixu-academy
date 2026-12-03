@@ -4,5 +4,9 @@
 !service/**
 !dist/
 !dist/**
+!web/
+!web/**
+web/node_modules/
+web/dist/
 **/__pycache__/
 **/*.pyc
