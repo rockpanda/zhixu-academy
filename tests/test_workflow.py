@@ -27,7 +27,11 @@ class PilotWorkflow(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):cls.tmp.cleanup()
 
-    def setUp(self):self.cookies={}
+    def setUp(self):
+        self.cookies={}
+        import db as dbapi
+        # Restore class DB after tests that initialize an isolated schema.
+        dbapi.ACTIVE_SCHEMA = dbapi.schema_for_path(server.CONFIG/"academy.sqlite3")
 
     def req(self,path,person=None,method="GET",data=None,raw=None,mime=None,headers=None,source=None):
         env={};setup_testing_defaults(env)
@@ -322,7 +326,17 @@ class PilotWorkflow(unittest.TestCase):
         self.assertIn("账号或密码有误。", page.decode())
 
     def test_review_assign_complete_and_revisions(self):
+        self.login("admin")
         for p in ("author","trainer","student"):self.login(p)
+        policy = next(item for item in self.state("admin")["rolePolicies"] if item["role"]=="部门管理员")
+        self.post("admin", "role-policy", dict(policy, permissions=["course.edit", "report.view"]))
+        try:
+            self._review_assign_complete_and_revisions()
+        finally:
+            current = next(item for item in self.state("admin")["rolePolicies"] if item["role"]=="部门管理员")
+            self.post("admin", "role-policy", dict(current, scope=policy["scope"], permissions=policy["permissions"]))
+
+    def _review_assign_complete_and_revisions(self):
         c=copy.deepcopy(next(c for c in self.state("author")["courses"] if c["id"]=="cloud"))
         c.update(id="test-course",title="试点协作流程",intro="按页完成阅读",visible="解决方案部",dept="研发中心",chapters=[dict(id="slide",kind="slides",title="练习",slides=[["第一页","阅读"],["第二页","复盘"]])],dwell=2)
         c.pop("revision");self.post("author","course",dict(course=c,publish=True))
@@ -422,13 +436,13 @@ class PilotWorkflow(unittest.TestCase):
         from contextlib import closing
         from model import database, import_users, Problem
         content=Path(self.tmp.name)/"accounts.csv"
-        content.write_text("账号,姓名,部门,角色\npilot-import,练习员,试点一部,学员\n")
+        content.write_text("账号,姓名,部门,角色\npilot-import,练习员,试点一部,普通用户\n")
         with closing(database(server.CONFIG/"academy.sqlite3")) as db:
             with db:new,_=import_users(db,content)
             self.assertEqual(len(new),1);self.creds["pilot-import"]=new[0][3]
             with db:new,changed=import_users(db,content)
             self.assertEqual((len(new),changed),(0,0))
-            content.write_text("账号,姓名,部门,角色\nrolledback,练习员,试点一部,学员\nrolledback,练习员,试点一部,学员\n")
+            content.write_text("账号,姓名,部门,角色\nrolledback,练习员,试点一部,普通用户\nrolledback,练习员,试点一部,普通用户\n")
             with self.assertRaises(Problem):
                 with db:import_users(db,content)
             self.assertFalse(db.execute("SELECT 1 FROM users WHERE id='rolledback'").fetchone())
@@ -448,6 +462,18 @@ class PilotWorkflow(unittest.TestCase):
         res=json.loads(self.req("/api/state","student")[2])
         self.assertEqual([p[0] for p in res["people"]],["me"]);self.assertTrue(all(k.startswith("me:") for k in res["state"]["records"]))
         self.assertTrue(all(p[2]=="解决方案部" for p in json.loads(self.req("/api/state","manager")[2])["people"]))
+        self.login("admin")
+        leader = next(a for a in self.state("admin")["accounts"] if a["id"]=="manager")
+        self.post("admin", "account", dict(id="manager", revision=leader["revision"], roles=["部门管理员"],
+                                            managedDepts=["解决方案部", "研发中心"]))
+        self.login("manager")
+        seen = {p[2] for p in json.loads(self.req("/api/state","manager")[2])["people"]}
+        self.assertIn("研发中心", seen)
+        self.assertIn("解决方案部", seen)
+        self.assertNotIn("培训中心", seen)
+        leader = next(a for a in self.state("admin")["accounts"] if a["id"]=="manager")
+        self.post("admin", "account", dict(id="manager", revision=leader["revision"], roles=["部门管理员"],
+                                            managedDepts=["解决方案部"]))
         self.assertEqual(self.req("/logout","student","POST")[0],303)
         self.assertEqual(self.req("/api/state","student")[0],401)
 
@@ -456,7 +482,7 @@ class PilotWorkflow(unittest.TestCase):
             self.login(person)
         key = "lifecycle-learner"
         original = "Trial!ab"
-        new = dict(id=key, name="新员工", dept="解决方案部", role="学员", password=original)
+        new = dict(id=key, name="新员工", dept="解决方案部", role="普通用户", password=original)
         self.post("trainer", "account", new, 403)
         self.assertNotIn("accounts", self.state("trainer"))
         for weak in ("Short!a", "lowercase!", "UPPERCASE!", "Letters123"):
@@ -469,7 +495,9 @@ class PilotWorkflow(unittest.TestCase):
         def account():
             return next(a for a in self.state("admin")["accounts"] if a["id"] == key)
 
-        self.assertEqual(set(account()), {"id", "name", "dept", "role", "status", "revision"})
+        self.assertEqual(set(account()), {"id", "name", "dept", "role", "roles", "managedDepts", "status", "revision"})
+        self.assertEqual(account()["roles"], ["普通用户"])
+        self.assertEqual(account()["managedDepts"], ["解决方案部"])
         self.creds[key] = original
         self.login(key)
         task = dict(id="account-history", course="ops", due=today(), people=[key], late=True)
@@ -499,15 +527,46 @@ class PilotWorkflow(unittest.TestCase):
         self.login(key)
         self.creds[key] = "Updated-password-29"
         self.post("admin", "account", dict(id=key, revision=account()["revision"], name="更新姓名",
-                                          dept="研发中心", role="讲师/内容作者", password=self.creds[key]))
+                                          dept="研发中心", role="部门管理员", password=self.creds[key]))
         self.assertEqual(self.req("/api/state", key)[0], 401)
         self.assertEqual(self.req("/login", method="POST", raw=rejected)[0], 401)
         self.login(key)
-        self.assertEqual(self.state(key)["role"], "讲师/内容作者")
+        self.assertEqual(self.state(key)["role"], "部门管理员")
         self.assertEqual(account()["dept"], "研发中心")
         own = next(a for a in self.state("admin")["accounts"] if a["id"] == "admin")
         self.post("admin", "account", dict(id="admin", revision=own["revision"], status="removed"), 409)
-        self.post("admin", "account", dict(id="admin", revision=own["revision"], role="学员"), 409)
+        self.post("admin", "account", dict(id="admin", revision=own["revision"], role="普通用户"), 409)
+
+    def test_account_can_learn_and_teach_without_widening_audit(self):
+        self.login("admin")
+        self.login("engineer")
+        key = "teacher-auditor"
+        self.post("admin", "account", dict(
+            id=key, name="既学又讲", dept="研发中心", roles=["部门管理员", "审计只读"], password="Teach!audit1"))
+        self.creds[key] = "Teach!audit1"
+        self.login(key)
+        state = self.state(key)
+        self.assertEqual(state["role"], "部门管理员")
+        self.assertEqual(state["roles"], ["部门管理员", "审计只读", "普通用户"])
+        self.assertIn("course.edit", state["permissions"])
+        self.assertIn("report.view", state["permissions"])
+        audit = next(grant for grant in state["grants"] if grant["role"]=="审计只读")
+        self.assertEqual(audit["permissions"], ["report.view"])
+        own = {
+            "id": "dual-course", "title": "研发内训", "intro": "自己的课程",
+            "author": "既学又讲", "category": "技术研发", "dept": "研发中心", "visible": "研发中心",
+            "art": "cloud", "chapters": [{"id": "dual-note", "kind": "slides", "title": "笔记", "slides": [["第一页"]]}],
+        }
+        saved = self.post(key, "course", {"course": own})
+        self.assertEqual(saved["status"], "草稿")
+        after = self.state(key)
+        foreign = next(item for item in after["courses"] if item["dept"] != "研发中心")
+        self.post(key, "course", {"course": dict(foreign, title="不该改到别人的课")}, 403)
+        mine = next(item for item in after["courses"] if item["id"] == "dual-course")
+        self.post(key, "course", {"course": dict(mine, dept="解决方案部")}, 403)
+        learning = {item["id"] for item in self.state(key)["courses"]}
+        self.assertIn("dual-course", learning)
+        self.assertGreater(len(learning), 1)
 
     def test_role_policy_controls_operations_and_data_scope(self):
         for person in ("admin", "manager", "trainer", "student"):
@@ -612,7 +671,8 @@ class PilotWorkflow(unittest.TestCase):
         s,_,b=self.req(path,"author","POST",raw=video,headers=headers);self.assertEqual(s,201);k=json.loads(b)["id"]
         s,_,_=self.req("/api/media/"+k,"student");self.assertEqual(s,403)
         c=dict(id="media-test",author="周明",category="技术研发",dept="研发中心",intro="视频试学",art="cloud",visible="解决方案部",title="上传视频",chapters=[dict(id="v",kind="video",title="导读",asset=k,duration=30)],threshold=90,dwell=2)
-        self.post("author","course",dict(course=c,publish=True));c=self.state("trainer")["courses"][0]
+        self.post("author","course",dict(course=c,publish=True))
+        c=next(item for item in self.state("trainer")["courses"] if item["id"]=="media-test")
         self.post("trainer","course",dict(course=c,publish=True))
         s,h,b=self.req("/api/media/"+k,"student",headers={"HTTP_RANGE":"bytes=7-31"})
         self.assertEqual((s,b),(206,video[7:32]));self.assertIn("7-31/",h["Content-Range"])
@@ -742,7 +802,7 @@ class PilotWorkflow(unittest.TestCase):
                                         src="assets/cloud.webm", duration=30, poster=poster)],
             threshold=90, dwell=2, download=False,
         )
-        self.post("author", "course", dict(course=draft, publish=True))
+        self.post("author", "course", dict(course=draft, publish=False))
         self.assertEqual(self.req(cover_url, "student")[0], 403)
         pending = next(c for c in self.state("trainer")["courses"] if c["id"] == "cover-test")
         self.post("trainer", "course", dict(course=pending, publish=True))
@@ -768,7 +828,7 @@ class PilotWorkflow(unittest.TestCase):
             self.post("student", "catalog", payload, 403)
             self.post("admin", "catalog", payload)
         self.post("trainer","catalog",dict(kind="department",action="create",name="无权新增"),403)
-        self.post("admin","account",dict(id="catalog-learner",dept=department,role="学员",name="试点学员",
+        self.post("admin","account",dict(id="catalog-learner",dept=department,role="普通用户",name="试点学员",
                                          password="Catalog-learner-30"))
         self.creds["catalog-learner"]="Catalog-learner-30"
         self.login("catalog-learner")
@@ -778,6 +838,11 @@ class PilotWorkflow(unittest.TestCase):
         self.post("admin","course",dict(course=dict(c,category="不存在分类"),publish=True),400)
         self.post("admin","course",dict(course=c,publish=True))
         self.assertIn(c["id"], [i["id"] for i in self.state("catalog-learner")["courses"]])
+        blocked = self.post("admin","catalog",dict(kind="category",action="delete",old=category),409)
+        self.assertIn("分类和部门维护", blocked["error"])
+        self.assertIn("已发布", blocked["error"])
+        listed = json.loads(self.req("/api/catalog-references?kind=category&name="+urllib.parse.quote(category), "admin")[2])
+        self.assertIn({"label": "分类和部门维护", "detail": "已发布"}, listed)
         for kind,name,new in (("category",category,"业务训练"),("department",department,"工程实施部"),("tag",tag,"必看推荐")):
             self.post("admin","catalog",dict(kind=kind,action="delete",old=name),409)
             self.post("admin","catalog",dict(kind=kind,action="rename",old=name,name=new))
@@ -791,6 +856,22 @@ class PilotWorkflow(unittest.TestCase):
         self.assertEqual(current["version"],1)
         self.assertNotIn(c["id"], [i["id"] for i in self.state("student")["courses"]])
 
+    def test_removed_account_does_not_keep_a_department(self):
+        self.login("admin")
+        name = "待清理部门"
+        self.post("admin", "catalog", dict(kind="department", action="create", name=name))
+        self.post("admin", "account", dict(id="gone-user", name="已删学员", dept=name, role="普通用户",
+                                            password="Gone-user-30"))
+        account = next(item for item in self.state("admin")["accounts"] if item["id"] == "gone-user")
+        self.post("admin", "account", dict(id="gone-user", revision=account["revision"], status="removed"))
+        listed = json.loads(self.req("/api/catalog-references?kind=department&name="+urllib.parse.quote(name), "admin")[2])
+        self.assertEqual(listed, [])
+        self.post("admin", "catalog", dict(kind="department", action="delete", old=name))
+        snapshot = json.loads(self.req("/api/state", "admin")[2])
+        removed = next(item for item in snapshot["state"]["accounts"] if item["id"] == "gone-user")
+        self.assertNotEqual(removed["dept"], name)
+        self.assertNotIn(name, snapshot["depts"])
+
     def test_announcements_reach_users_created_after_publication(self):
         self.login("admin")
         bulletin = dict(title="新增账号公告验证", content="公告内容", published=True)
@@ -801,7 +882,7 @@ class PilotWorkflow(unittest.TestCase):
 
         person = "announcements-new-user"
         self.creds[person] = "Announcement#NewUser"
-        self.post("admin", "account", dict(id=person, name="测试新学员", dept="解决方案部", role="学员",
+        self.post("admin", "account", dict(id=person, name="测试新学员", dept="解决方案部", role="普通用户",
                                           password=self.creds[person]))
         self.login(person)
         self.assertIn(bulletin["title"].encode(), self.req("/", person)[2])
@@ -835,9 +916,12 @@ class PilotWorkflow(unittest.TestCase):
         self.post("admin","live",live)
         self.assertIn(live["id"], {r["id"] for r in self.state("student")["liveSessions"]})
         self.assertNotIn(live["id"], {r["id"] for r in self.state("engineer")["liveSessions"]})
-        self.post("admin","path",dict(id="map-qa",title="解决方案入职",audience="解决方案部",courses=[c["id"]],published=True),404)
-        self.assertNotIn("paths",self.state("student"))
-        self.assertNotIn("managedPaths",self.state("admin"))
+        self.post("admin","path",dict(id="map-qa",title="解决方案入职",audience="解决方案部",
+                                      courseIds=[c["id"]],published=True,revision=0))
+        student_paths={row["id"] for row in self.state("student")["paths"]}
+        self.assertIn("map-qa",student_paths)
+        self.assertIn("map-qa",{row["id"] for row in self.state("admin")["managedPaths"]})
+        self.assertNotIn("map-qa",{row["id"] for row in self.state("engineer")["paths"]})
         self.post("student","discussion",dict(course=c["id"],text="如何使用？"))
         self.post("engineer","discussion",dict(course=c["id"],text="跨部门内容"),403)
         url="/api/discussions?course="+c["id"]

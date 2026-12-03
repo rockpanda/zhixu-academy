@@ -1,4 +1,4 @@
- const catalogLabels={category:'课程分类',department:'发布部门',tag:'课程标签'};
+ const catalogLabels={category:'课程分类',department:'部门',tag:'课程标签'};
  const assetStates={original:'原件可用',direct:'原画可播放',queued:'等待转换',working:'转换中',ready:'转换完成',failed:'转换失败'};
  const optionalVideoStates={queued:'原画可播放 · 等待生成清晰度',working:'原画可播放 · 正在生成清晰度',
   ready:'原画及标清 / 高清可播放',failed:'原画可播放 · 清晰度生成失败'};
@@ -21,7 +21,9 @@
  }
  const platformEnabled=()=>!!connected?.supportsOperations;
  const canOperate=()=>platformEnabled()&&S.operationsManager;
- const canSetCatalog=()=>platformEnabled()&&S.catalogKinds?.length>0;
+ const courseCatalogKinds=()=>(S.catalogKinds||[]).filter(kind=>kind!=='department');
+ const canSetCatalog=()=>platformEnabled()&&courseCatalogKinds().length>0;
+ const canManageDepartments=()=>platformEnabled()&&(S.catalogKinds||[]).includes('department');
  const panel=(title,html)=>`<section class="panel pad platform-section">${sectionHead(title)}${html}</section>`;
  const platformForm=(op,fields,label='保存',danger=false)=>`<form class="platform-form" data-operation="${op}">
   ${fields}<p class="error" role="alert" hidden></p>
@@ -34,68 +36,180 @@
  const audienceField=value=>`<label class="field">可见范围<select name="audience">${['全公司',...depts].map(d=>opt(d,value||'全公司')).join('')}</select></label>`;
  const platformTabs=(route,tabs,current)=>`<nav class="tabbar platform-tabs">${tabs.map(([id,label])=>`<a class="tab ${id===current?'sel':''}" href="${href(route,id)}" ${id===current?'aria-current="page"':''}>${label}</a>`).join('')}</nav>`;
 
+ function courseModuleTabs(current){
+  const kinds=courseCatalogKinds();
+  if(!kinds.length)return '';
+  const items=[['courses','课程',href('editor')],...kinds.map(kind=>[kind,catalogLabels[kind],href('catalog-settings',kind)])];
+  return `<nav class="tabbar course-module-tabs" aria-label="课程管理">${items.map(([id,label,url])=>
+   `<a class="tab ${id===current?'sel':''}" href="${url}" ${id===current?'aria-current="page"':''}>${label}</a>`).join('')}</nav>`;
+ }
+
  function catalogSettingsView(section){
-  const kinds=S.catalogKinds,kind=kinds.includes(section)?section:kinds[0];
-  const items={category:subjects,department:depts,tag:tags}[kind];
+  const kinds=courseCatalogKinds();
+  const kind=kinds.includes(section)?section:kinds[0];
+  if(!kind)return empty('当前账号不能维护课程分类或标签。');
+  const items={category:subjects,tag:tags}[kind]||[];
   const page=sliceList('catalog-'+kind,items,12,'项');
-  const source=k=>`data-kind="${kind}" data-name="${esc(k)}"`;
-  const courses=new Map(),accounts=new Map();
-  const values=c=>kind==='category'?[c.category]:kind==='department'?[c.dept]:c.tags||[];
+  const courses=new Map();
+  const values=c=>kind==='category'?[c.category]:(c.tags||[]);
   for(const course of S.courses){
    const draft=S.edits[course.id];
    for(const name of new Set([...values(course),...(draft?values(draft):[])])){
     courses.set(name,(courses.get(name)||0)+1);
    }
   }
-  if(kind==='department'){
-   for(const user of S.accounts||[]){
-    if(user.status!=='removed')accounts.set(user.dept,(accounts.get(user.dept)||0)+1);
+  const label=catalogLabels[kind];
+  const rows=page.items.map(name=>{
+   const source=`data-kind="${kind}" data-name="${esc(name)}"`;
+   return `<tr><td><strong>${esc(name)}</strong></td><td>${courses.get(name)||0}</td>
+    <td>${rowActions(name,btn('改名','catalog-rename','edit',false,source)+btn('删除','catalog-delete','trash',false,`${source} data-danger`))}</td></tr>`;
+  }).join('');
+  return `<div class="admin-course-page">${cardHead('课程管理','分类和标签供课程筛选、编辑使用，课程数包含可见课程及其草稿。',btn('新增'+label,'catalog-add','plus',true,`data-kind="${kind}"`))}
+   ${courseModuleTabs(kind)}
+   <section class="panel pad accounts-panel">${sectionHead(`${label} <span class="count">${items.length}</span>`)}
+    ${rows?table(['名称','课程','操作'],rows):empty('暂无'+label+'。')}${page.footer}</section></div>`;
+ }
+
+ function departmentSettingsView(){
+  const page=sliceList('catalog-department',depts,12,'个');
+  const courses=new Map(),accounts=new Map();
+  for(const course of S.courses){
+   const draft=S.edits[course.id];
+   for(const name of new Set([course.dept,draft?.dept].filter(Boolean))){
+    courses.set(name,(courses.get(name)||0)+1);
    }
   }
-  const icon={category:'grid',department:'people',tag:'flag'}[kind];
-  return cardHead('基础设置','维护课程和账号共用的分类、部门与标签。')+
-   `<section class="panel catalog-settings-panel" aria-label="${catalogLabels[kind]}">
-    <div class="catalog-settings-toolbar">
-     ${platformTabs('catalog-settings',kinds.map(k=>[k,catalogLabels[k]]),kind)}
-     ${btn('新增'+catalogLabels[kind],'catalog-add','plus',true,`data-kind="${kind}"`)}
-    </div>
-    <div class="catalog-settings-content">
-     <div class="catalog-settings-summary"><strong>共 ${items.length} 项</strong><small>课程数按可见课程及其草稿统计</small></div>
-     ${items.length?`<ul class="catalog-entry-list">${page.items.map(name=>`<li class="catalog-entry">
-      <span class="catalog-entry-icon">${ic(icon)}</span>
-      <div class="catalog-entry-name"><strong>${esc(name)}</strong><small>${courses.get(name)||0} 门课程${kind==='department'?` · ${accounts.get(name)||0} 个账号`:''}</small></div>
-      ${rowActions(name,btn('改名','catalog-rename','edit',false,source(name))+btn('删除','catalog-delete','trash',false,`${source(name)} data-danger`))}
-     </li>`).join('')}</ul>`:empty('暂无'+catalogLabels[kind]+'。')}
-     ${page.footer}
-    </div>
-   </section>`;
+  for(const user of S.accounts||[]){
+   if(user.status!=='removed')accounts.set(user.dept,(accounts.get(user.dept)||0)+1);
+  }
+  const rows=page.items.map(name=>{
+   const source=`data-kind="department" data-name="${esc(name)}"`;
+   return `<tr><td><strong>${esc(name)}</strong></td><td>${accounts.get(name)||0}</td><td>${courses.get(name)||0}</td>
+    <td>${rowActions(name,btn('改名','catalog-rename','edit',false,source)+btn('删除','catalog-delete','trash',false,`${source} data-danger`))}</td></tr>`;
+  }).join('');
+  return cardHead('部门管理','部门决定账号归属，以及课程、任务和报表能看到的数据范围。',btn('新增部门','catalog-add','plus',true,'data-kind="department"'))+
+   `<section class="panel pad accounts-panel">${sectionHead(`部门列表 <span class="count">${depts.length}</span>`)}
+    ${rows?table(['部门','账号','课程','操作'],rows):empty('暂无部门。')}${page.footer}</section>`;
  }
 
- function editCatalog(kind,name,act){
+ async function editCatalog(kind,name,act){
   const title=(act==='delete'?'删除':act==='rename'?'改名':'新增')+catalogLabels[kind];
   const fields=hiddenValue('kind',kind)+hiddenValue('action',act)+hiddenValue('old',name||'');
+  let used=[];
+  if(act==='delete'){
+   used=await requestJson('/api/catalog-references?kind='+encodeURIComponent(kind)+'&name='+encodeURIComponent(name));
+  }
+  const shown=used.slice(0,12);
+  const referenceTone=detail=>detail==='回收站'?'amber':detail==='已发布'?'success':'neutral';
+  const references=shown.length?`<ul class="reference-list">${shown.map(item=>
+   `<li><strong>${esc(item.label)}</strong>${chip(item.detail,referenceTone(item.detail))}</li>`).join('')}${used.length>shown.length?`<li class="reference-more">另有 ${used.length-shown.length} 项</li>`:''}</ul>`:'';
   modal(title,platformForm('catalog',fields+(act==='delete'?
-    confirmationImpact(name,'删除后将从相应的筛选和编辑选项中移除。已被课程、账号或任务引用时，需先解除引用。')
+    confirmationImpact(name,used.length?'删除前需要先处理下面这些引用。':'删除后将从相应的筛选和编辑选项中移除。')+references
     :fieldText('name','名称',name,40)),act==='delete'?'确认删除':'保存',act==='delete'));
+  if(used.length)dlg.querySelector('.platform-form button:not([type])').disabled=true;
  }
 
- function operationsView(section){
-  const pages=[['announcements','公告'],...(canManageUsers()?[['audit','操作日志']]:[])];
-  const tab=pages.some(p=>p[0]===section)?section:pages[0][0];
-  let body,header='';
-  if(tab==='announcements'){
-   header=btn('新建公告','bulletin-new','plus',true);
-   const page=sliceList('announcements',S.announcements||[]);
-   const rows=page.items.map(item=>`<tr><td><strong>${esc(item.title)}</strong></td>
-    <td>${esc(item.audience)}</td><td>${chip(item.published?'已发布':'草稿',item.published?'success':'neutral')} ${item.pinned?chip('置顶'):''}</td>
-    <td>${esc(item.updated)}</td><td>${rowActions(item.title,`
-    ${btn('编辑','bulletin-edit','edit',false,`data-id="${esc(item.id)}"`)}
-    ${btn('删除','bulletin-remove','trash',false,`data-id="${esc(item.id)}" data-danger`)}
-    `)}</td></tr>`).join('');
-   body=panel('公告',rows?table(['标题','受众','状态','更新时间','操作'],rows)+page.footer:empty('暂无公告。'));
+ function operationsView(){
+  const page=sliceList('announcements',S.announcements||[]);
+  const rows=page.items.map(item=>`<tr><td><strong>${esc(item.title)}</strong></td>
+   <td>${esc(item.audience)}</td><td>${chip(item.published?'已发布':'草稿',item.published?'success':'neutral')} ${item.pinned?chip('置顶'):''}</td>
+   <td>${esc(item.updated)}</td><td>${rowActions(item.title,`
+   ${btn('编辑','bulletin-edit','edit',false,`data-id="${esc(item.id)}"`)}
+   ${btn('删除','bulletin-remove','trash',false,`data-id="${esc(item.id)}" data-danger`)}
+   `)}</td></tr>`).join('');
+  return cardHead('运营管理','向学员发布公告。',btn('新建公告','bulletin-new','plus',true))+
+   panel('公告',rows?table(['标题','受众','状态','更新时间','操作'],rows)+page.footer:empty('暂无公告。'));
+ }
+
+ function auditLogView(){
+  return cardHead('操作日志','查看账号、课程和设置的变更记录。')+
+   panel('操作记录','<div data-platform-load="audit" aria-live="polite">正在加载…</div>');
+ }
+
+ function siteSettingsView(){
+  const s=S.siteSettings||{};
+  const map=S.dingtalkDeptMap||[];
+  const reminder=(s.reminderDays||[3,1]).join(',');
+  const fields=hiddenValue('revision',s.revision||1)+
+   `<div class="formgrid">
+     <label class="field">视频完成阈值（%）<input type="number" name="threshold" min="50" max="100" value="${esc(s.threshold??90)}" required></label>
+     <label class="field">课件每页停留（秒）<input type="number" name="dwell" min="1" max="120" value="${esc(s.dwell??2)}" required></label>
+    </div>
+    <label class="field">任务催办提前天数（逗号分隔）<input name="reminderDays" value="${esc(reminder)}" placeholder="3,1" required></label>
+    <label class="field">课程回收站保留天数<select name="courseTrashRetentionDays">${[0,7,30,90].map(d=>opt(d,s.courseTrashRetentionDays||0,d?d+' 天':'关闭自动清理')).join('')}</select></label>`;
+  const mapRows=map.map((item,i)=>`<div class="formgrid dingtalk-map-row" data-map-index="${i}">
+    <label class="field">钉钉部门 ID<input data-ding-id maxlength="64" value="${esc(item.ding_dept_id)}"></label>
+    <label class="field">映射到部门<select data-ding-dept>${depts.map(d=>opt(d,item.dept_name)).join('')}</select></label>
+    ${action('移除','dingtalk-map-remove')}
+   </div>`).join('');
+  return cardHead('全站设置','学习规则对全部课程生效。登录页文案和钉钉部门也在这里配置。')+
+   panel('学习规则',platformForm('site-settings',fields,'保存全站设置'))+
+   (S.loginCopy?loginCopyView():'')+
+   (isSuperAdmin()?panel('钉钉部门映射',
+    `<p class="footnote">未映射的钉钉部门无法登录。可先在部门管理中维护。</p>
+     <div id="dingtalk-map-list">${mapRows||'<p class="footnote">暂无映射。</p>'}</div>
+     <div class="actions">${btn('添加映射','dingtalk-map-add','plus')}${btn('保存映射','dingtalk-map-save','save',true)}</div>`):'');
+ }
+
+ function pathsView(section){
+  const manage=Array.isArray(S.managedPaths);
+  const items=manage?S.managedPaths:(S.paths||[]);
+  if(section&&section!=='list'){
+   const item=items.find(p=>p.id===section);
+   if(!item)return empty('学习路径不存在。',linkBtn('返回路径列表',href('paths')));
+   const courses=(item.courseIds||[]).map(id=>course(id)).filter(Boolean);
+   const done=courses.filter(c=>progress(c)===100).length;
+   return cardHead(item.title,item.intro||'按顺序完成路径中的课程。',linkBtn('返回',href('paths'),'back'))+
+    `<section class="panel pad"><p class="meta">${manage?esc(item.audience)+' · ':''}${done} / ${courses.length} 门已完成</p>
+     ${courses.map((c,i)=>`<a class="row" href="${courseLink(c)}"><span class="tileicon">${ic('book')}</span>
+      <div class="grow"><b>${i+1}. ${esc(c.title)}</b><p>${progress(c)}%</p></div>${chip(progress(c)===100?'已完成':'未完成',progress(c)===100?'success':'neutral')}</a>`).join('')||empty('路径中还没有可用课程。')}
+    </section>`;
   }
-  if(tab==='audit')body=panel('操作日志','<div data-platform-load="audit" aria-live="polite">正在加载…</div>');
-  return cardHead('运营管理','发布公告、查看操作日志。',header)+platformTabs('operations',pages,tab)+body;
+  if(!manage){
+   const cards=items.map(item=>{
+    const courses=(item.courseIds||[]).map(id=>course(id)).filter(Boolean);
+    const done=courses.filter(c=>progress(c)===100).length;
+    const finished=courses.length>0&&done===courses.length;
+    return `<a class="row" href="${href('paths',item.id)}"><span class="tileicon">${ic('layers')}</span>
+     <div class="grow"><b>${esc(item.title)}</b><p>${done} / ${courses.length} 门已完成</p></div>
+     ${chip(finished?'已完成':'去学习',finished?'success':'neutral')}</a>`;
+   }).join('');
+   return cardHead('学习路径','按岗位或主题串联多门课程。')+
+    `<section class="panel pad">${cards||empty('暂无学习路径。')}</section>`;
+  }
+  const header=btn('新建路径','path-edit','plus',true);
+  const page=sliceList('paths',items,10);
+  const rows=page.items.map(item=>{
+   const count=(item.courseIds||[]).length;
+   return `<tr><td><a href="${href('paths',item.id)}"><strong>${esc(item.title)}</strong></a></td>
+    <td>${esc(item.audience)}</td><td>${count} 门</td>
+    <td>${chip(item.published?'已发布':'草稿',item.published?'success':'neutral')}</td>
+    <td>${manage?rowActions(item.title,
+     btn('编辑','path-edit','edit',false,`data-id="${esc(item.id)}"`)+
+     btn(item.published?'取消发布':'发布','path-publish',item.published?'x':'check',false,`data-id="${esc(item.id)}"`)+
+     btn('删除','path-remove','trash',false,`data-id="${esc(item.id)}" data-danger`)):linkBtn('查看',href('paths',item.id))}</td></tr>`;
+  }).join('');
+  return cardHead('学习路径','按岗位或主题串联多门课程。',header)+
+   `<section class="panel pad">${rows?table(['名称','可见范围','课程数','状态','操作'],rows)+page.footer:empty('暂无学习路径。')}</section>`;
+ }
+
+ function pathDialog(item,removing=false){
+  const current=item||{id:uid(),title:'',intro:'',audience:'全公司',published:false,courseIds:[],revision:0};
+  if(removing){
+   modal('删除学习路径',platformForm('path',identity(current)+hiddenValue('remove',true)+
+    confirmationImpact(current.title,'删除后学员将无法再看到该路径。'),'确认删除',true));
+   return;
+  }
+  const selected=new Set(current.courseIds||[]);
+  const options=S.courses.filter(c=>c.status==='已发布').map(c=>
+   `<label class="check"><input type="checkbox" name="courseIds" value="${esc(c.id)}" ${selected.has(c.id)?'checked':''}>${esc(c.title)}</label>`).join('');
+  modal(item?'编辑学习路径':'新建学习路径',platformForm('path',identity(current)+
+   fieldText('title','路径名称',current.title,80)+
+   fieldArea('intro','简介',current.intro||'',500,false)+
+   audienceField(current.audience)+
+   hiddenValue('published',current.published?'1':'')+
+   `<fieldset class="permission-options"><legend>包含课程（按勾选顺序）</legend>${options||'<p class="footnote">暂无已发布课程。</p>'}</fieldset>`,
+   '保存路径'));
  }
 
  function bulletinDialog(item,remove){
@@ -347,6 +461,17 @@
   if(['announcement','live','reward'].includes(op))data.published=Boolean(data.published);
   if(op==='announcement')data.pinned=Boolean(data.pinned);
   if(op==='course-trash-settings')data.days=Number(data.days);
+  if(op==='site-settings'){
+   data.threshold=Number(data.threshold);
+   data.dwell=Number(data.dwell);
+   data.courseTrashRetentionDays=Number(data.courseTrashRetentionDays);
+   data.reminderDays=String(data.reminderDays||'').split(/[,，\s]+/).filter(Boolean).map(Number);
+  }
+  if(op==='path'){
+   data.published=Boolean(data.published);
+   data.remove=Boolean(data.remove);
+   data.courseIds=[...form.querySelectorAll('input[name=courseIds]:checked')].map(input=>input.value);
+  }
   if(op==='moderation')data.id=Number(data.id);
   if(op==='quiz'){
    data.enabled=Boolean(data.enabled);
@@ -375,7 +500,7 @@
     switch(act){
      case 'catalog-add': editCatalog(kind,'','create'); break;
      case 'catalog-rename': editCatalog(kind,name,'rename'); break;
-     case 'catalog-delete': editCatalog(kind,name,'delete'); break;
+     case 'catalog-delete': await editCatalog(kind,name,'delete'); break;
      case 'bulletin-new': bulletinDialog(); break;
      case 'bulletin-edit': case 'bulletin-remove':
       bulletinDialog(S.announcements.find(x=>x.id===id),act==='bulletin-remove'); break;
@@ -432,7 +557,40 @@
        fieldArea('reply','回复',reply,800,false),'保存审核结果'));break;
      case 'reject-course':modal('退回课程',platformForm('reject-course',hiddenValue('id',id)+
       hiddenValue('revision',course(id).revision)+fieldArea('reason','退回原因','',500),'确认退回'));break;
+     case 'quiz-open':await quizDialog(id,false);break;
      case 'quiz-edit':await quizDialog(id,true);break;
+     case 'path-edit':pathDialog((S.managedPaths||[]).find(p=>p.id===id));break;
+     case 'path-publish':{
+      const item=(S.managedPaths||[]).find(p=>p.id===id);
+      if(!item)break;
+      await post('path',{id:item.id,revision:item.revision,title:item.title,intro:item.intro||'',
+       audience:item.audience,courseIds:item.courseIds||[],published:!item.published});
+      await updateServerView();
+      toast(item.published?'已取消发布':'路径已发布');
+      break;
+     }
+     case 'path-remove':pathDialog((S.managedPaths||[]).find(p=>p.id===id),true);break;
+     case 'dingtalk-map-add':{
+      const list=document.getElementById('dingtalk-map-list');
+      if(!list)break;
+      list.insertAdjacentHTML('beforeend',`<div class="formgrid dingtalk-map-row">
+        <label class="field">钉钉部门 ID<input data-ding-id maxlength="64" value=""></label>
+        <label class="field">映射到部门<select data-ding-dept>${depts.map(d=>opt(d,depts[0])).join('')}</select></label>
+        ${action('移除','dingtalk-map-remove')}
+       </div>`);
+      mountDropdowns(list);
+      break;
+     }
+     case 'dingtalk-map-remove':button.closest('.dingtalk-map-row')?.remove();break;
+     case 'dingtalk-map-save':{
+      const items=[...document.querySelectorAll('.dingtalk-map-row')].map(row=>({
+       ding_dept_id:row.querySelector('[data-ding-id]')?.value.trim()||'',
+       dept_name:row.querySelector('[data-ding-dept]')?.value||''
+      })).filter(item=>item.ding_dept_id&&item.dept_name);
+      await post('dingtalk-dept-map',{items});
+      toast('钉钉部门映射已保存');
+      break;
+     }
      case 'quiz-add-question':{
       const list=document.getElementById('quiz-questions');
       if(list.children.length<50)list.insertAdjacentHTML('beforeend',quizQuestion(list.children.length+1));

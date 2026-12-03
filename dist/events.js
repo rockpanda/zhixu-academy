@@ -235,7 +235,22 @@
   if(a==='assign-new'){assignment();return}
   if(a==='track'){track(S.tasks.find(t=>t.id===id));return}
   if(a==='remind'&&canAssign()){const t=scopedTasks().find(t=>t.id===id);if(!t)return;const pending=t.people.filter(p=>!taskDone(t,p));S.deliveries??=[];for(const p of pending){S.deliveries.push({p,task:id,date:day()});if(p==='me')notice('学习任务催办',`${course(t.course).title} 请在 ${t.due} 前完成。`)}t.reminded=day();save();track(t);toast(`已向 ${pending.length} 名未完成人员发出站内催办`);return}
-  if(a==='export'&&canReport()){const d=reportRows(reportData());deliver(workbook(d.heads,d.rows),'知序学堂_'+transient.report+'_'+day()+'.xlsx');toast('报表已导出')}
+  if(a==='export'&&canReport()){
+   if(connected){
+    const q=new URLSearchParams({
+     tab:transient.report||'部门汇总',
+     dept:transient.reportDept||'',
+     course:transient.reportCourse||'',
+     task:transient.reportTask||''
+    });
+    location.assign('/api/report.xlsx?'+q.toString());
+    toast('正在下载报表');
+   }else{
+    const d=reportRows(reportData());
+    deliver(workbook(d.heads,d.rows),'知序学堂_'+transient.report+'_'+day()+'.xlsx');
+    toast('报表已导出');
+   }
+  }
  });
  document.addEventListener('submit',e=>{const f=e.target;e.preventDefault();const fd=new FormData(f);
   if(f.id==='global-form'||f.id==='catalog-form'){
@@ -251,7 +266,7 @@
   }
   if(f.id==='assign-form'&&canAssign()){const c=course(fd.get('course')),due=fd.get('due'),ids=[...new Set(fd.getAll('people'))].filter(id=>people.some(p=>p[0]===id&&scopedPerson(p)));if(!c||c.status!=='已发布'||!ids.length||due<day()){toast('请选择有效课程、截止日期和至少一名学员');return}
    if(ids.some(id=>c.visible!=='全公司'&&c.visible!==people.find(p=>p[0]===id)[2])){toast('所选人员中有人不在该课程的可见范围内');return}
-   const t={id:uid(),course:c.id,due,people:ids,source:S.role==='部门管理员'?myDept:'培训中心',late:fd.has('late')};S.tasks.unshift(t);if(ids.includes('me'))notice('收到新的学习任务',`请在 ${due} 前完成「${c.title}」。`);save();render();toast(`已向 ${ids.length} 名学员指派课程`)}
+   const t={id:uid(),course:c.id,due,people:ids,source:S.role==='部门管理员'?(leadDepts().includes(c.dept)?c.dept:myDept):'培训中心',late:fd.has('late')};S.tasks.unshift(t);if(ids.includes('me'))notice('收到新的学习任务',`请在 ${due} 前完成「${c.title}」。`);save();render();toast(`已向 ${ids.length} 名学员指派课程`)}
  });
  document.addEventListener('input',e=>{
   const chapterId=e.target.dataset.chapterTitle;
@@ -306,7 +321,18 @@
    return;
   }
   if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.isComposing)return;
-  if(e.target.closest('input, textarea, select, [contenteditable="true"]'))return;
+  const target=e.target instanceof Element?e.target:null;
+  if(target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))return;
+  if(e.key===' '){
+   if(target?.closest('button, a[href], summary, [role="button"], [role="combobox"]'))return;
+   const stage=dlg.open?dlg.querySelector('.video-stage'):
+    document.getElementById('video')?.closest('.video-stage');
+   const play=stage?.querySelector('[data-video-control="play"]');
+   if(!play)return;
+   e.preventDefault();
+   if(!e.repeat)play.click();
+   return;
+  }
   const next=e.key==='ArrowRight'||e.key==='PageDown';
   const prev=e.key==='ArrowLeft'||e.key==='PageUp';
   if(!next&&!prev)return;

@@ -1,0 +1,234 @@
+"""Server-side XLSX export for learning reports."""
+import io
+import json
+import zipfile
+from datetime import date
+from xml.sax.saxutils import escape
+
+from model import REPORT, has, require
+
+
+def _xml(text):
+    return escape(str(text).replace("\x00", ""), {"'": "&apos;", '"': "&quot;"})
+
+
+def workbook_bytes(headers, rows, sheet_name="学习报表"):
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    pkg = "http://schemas.openxmlformats.org/package/2006/relationships"
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    sheet_rows = []
+    for i, row in enumerate([headers, *rows], 1):
+        cells = []
+        for j, value in enumerate(row):
+            ref = chr(65 + j) + str(i)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                cells.append(f'<c r="{ref}"><v>{value}</v></c>')
+            else:
+                cells.append(
+                    f'<c r="{ref}" t="inlineStr"><is><t xml:space="preserve">{_xml(value)}</t></is></c>'
+                )
+        sheet_rows.append(f'<row r="{i}">{"".join(cells)}</row>')
+    cols = "".join(
+        f'<col min="{i+1}" max="{i+1}" width="{28 if i == 0 else 22}" customWidth="1"/>'
+        for i in range(len(headers))
+    )
+    sheet = (
+        f'<worksheet xmlns="{main}"><cols>{cols}</cols>'
+        f'<sheetData>{"".join(sheet_rows)}</sheetData></worksheet>'
+    )
+    entries = {
+        "[Content_Types].xml": (
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            "</Types>"
+        ),
+        "_rels/.rels": (
+            f'<Relationships xmlns="{pkg}">'
+            f'<Relationship Id="rId1" Type="{rel}/officeDocument" Target="xl/workbook.xml"/>'
+            "</Relationships>"
+        ),
+        "xl/workbook.xml": (
+            f'<workbook xmlns="{main}" xmlns:r="{rel}"><sheets>'
+            f'<sheet name="{_xml(sheet_name)[:31] or "学习报表"}" sheetId="1" r:id="rId1"/>'
+            "</sheets></workbook>"
+        ),
+        "xl/_rels/workbook.xml.rels": (
+            f'<Relationships xmlns="{pkg}">'
+            f'<Relationship Id="rId1" Type="{rel}/worksheet" Target="worksheets/sheet1.xml"/>'
+            "</Relationships>"
+        ),
+        "xl/worksheets/sheet1.xml": sheet,
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name, body in entries.items():
+            zf.writestr(name, body.encode("utf-8"))
+    return buf.getvalue()
+
+
+def _percent(n, d):
+    return f"{round(100 * n / d)}%" if d else "—"
+
+
+def _report_course(user, course):
+    from model import REPORT, covers_department, grants_of, managed_departments
+    for grant in grants_of(user):
+        if REPORT not in grant["permissions"]:
+            continue
+        if grant["scope"] == "all":
+            return True
+        if grant["scope"] == "department" and (
+                covers_department(user, course.get("dept"))
+                or course.get("visible") in ("全公司", *managed_departments(user))):
+            return True
+        if grant["scope"] == "own" and (
+                course.get("owner") == user["id"] or course.get("visible") in ("全公司", user["dept"])):
+            return True
+    return False
+
+
+def _report_person(user, person):
+    from model import REPORT, covers_department, grants_of
+    scopes = {grant["scope"] for grant in grants_of(user) if REPORT in grant["permissions"]}
+    if "all" in scopes or "own" in scopes:
+        return True
+    return "department" in scopes and covers_department(user, person.get("dept"))
+
+
+def build_report(db, user, tab="部门汇总", dept="", course="", task=""):
+    require(has(user, REPORT), "无权导出学习报表。", 403)
+    courses = []
+    for row in db.execute("SELECT id,body FROM courses WHERE deleted_at IS NULL"):
+        body = json.loads(row["body"])
+        if body.get("status") != "已发布":
+            continue
+        if not _report_course(user, body):
+            continue
+        if course and row["id"] != course:
+            continue
+        courses.append(dict(body, id=row["id"]))
+
+    people = []
+    for row in db.execute("SELECT id,name,dept FROM users WHERE status='active'"):
+        if not _report_person(user, row):
+            continue
+        if dept and row["dept"] != dept:
+            continue
+        people.append((row["id"], row["name"], row["dept"]))
+
+    tasks = []
+    for row in db.execute("SELECT id,body FROM tasks"):
+        body = json.loads(row["body"])
+        if course and body.get("course") != course:
+            continue
+        if task and row["id"] != task:
+            continue
+        if not any(c["id"] == body.get("course") for c in courses):
+            continue
+        tasks.append(dict(body, id=row["id"]))
+
+    from operations import settings as site_settings
+    dwell = site_settings(db)["dwell"] or 1
+    records = {}
+    for row in db.execute("SELECT person,course,chapter,body FROM records"):
+        records[(row["person"], row["course"], row["chapter"])] = json.loads(row["body"] or "{}")
+
+    def progress_for(course_obj, person):
+        chapters = course_obj.get("chapters") or []
+        if not chapters:
+            return 0, 0
+        total = 0
+        seconds = 0
+        for ch in chapters:
+            mark = records.get((person, course_obj["id"], ch["id"]), {})
+            seconds += mark.get("seconds") or 0
+            if mark.get("done"):
+                total += 1
+            elif ch.get("kind") == "video":
+                duration = mark.get("duration") or ch.get("duration") or 1
+                watched = sum(b - a for a, b in mark.get("ranges") or [])
+                total += min(0.99, watched / duration)
+            else:
+                pages = max(1, len(ch.get("slides") or []))
+                total += min(0.99, sum(min(1, (t or 0) / dwell) for t in (mark.get("times") or [])) / pages)
+        return int(100 * total / len(chapters)), seconds
+
+    pairs = []
+    for t in tasks:
+        c = next((x for x in courses if x["id"] == t.get("course")), None)
+        if not c:
+            continue
+        for person_id in t.get("people") or []:
+            person = next((p for p in people if p[0] == person_id), None)
+            if not person:
+                continue
+            pct, _ = progress_for(c, person_id)
+            finished = None
+            for ch in c.get("chapters") or []:
+                mark = records.get((person_id, c["id"], ch["id"]), {})
+                if mark.get("completedAt"):
+                    finished = max(finished or "", mark["completedAt"])
+            done = pct >= 100 and (t.get("late") or not finished or finished <= t.get("due", "9999-99-99"))
+            pairs.append({"p": person, "c": c, "t": t, "done": done, "pct": pct})
+
+    items = []
+    chapters = []
+    for c in courses:
+        counts = [{"course": c["title"], "chapter": ch["title"], "started": 0, "finished": 0} for ch in c.get("chapters") or []]
+        for p in people:
+            assigned = any(x["p"][0] == p[0] and x["c"]["id"] == c["id"] for x in pairs)
+            if task and not assigned:
+                continue
+            marks = [records.get((p[0], c["id"], ch["id"]), {}) for ch in c.get("chapters") or []]
+            started = any(mark for mark in marks)
+            for i, mark in enumerate(marks):
+                if mark:
+                    counts[i]["started"] += 1
+                if mark.get("done"):
+                    counts[i]["finished"] += 1
+            if started or assigned:
+                pct, sec = progress_for(c, p[0])
+                items.append({"c": c, "p": p, "pct": pct, "sec": sec, "started": started})
+        chapters.extend(counts)
+
+    if tab == "章节明细":
+        heads = ["课程", "章节", "开始人数", "完成人数", "未完成人数", "未完成率"]
+        rows = [
+            [c["course"], c["chapter"], c["started"], c["finished"], c["started"] - c["finished"],
+             _percent(c["started"] - c["finished"], c["started"])]
+            for c in chapters
+        ]
+    elif tab == "课程明细":
+        heads = ["课程", "已开始人数", "完成人数", "课程完成率", "学习分钟"]
+        rows = []
+        for c in courses:
+            subset = [i for i in items if i["c"]["id"] == c["id"]]
+            if not subset:
+                continue
+            begun = sum(1 for i in subset if i["started"])
+            done = sum(1 for i in subset if i["pct"] == 100)
+            rows.append([c["title"], begun, done, _percent(done, begun), round(sum(i["sec"] for i in subset) / 6) / 10])
+    elif tab == "人员明细":
+        heads = ["姓名", "部门", "课程", "学习进度", "必修任务完成 / 指派", "学习分钟"]
+        rows = []
+        for i in items:
+            ts = [x for x in pairs if x["c"]["id"] == i["c"]["id"] and x["p"][0] == i["p"][0]]
+            rows.append([
+                i["p"][1], i["p"][2], i["c"]["title"], f'{i["pct"]}%',
+                f'{sum(1 for x in ts if x["done"])} / {len(ts)}' if ts else "选修",
+                round(i["sec"] / 6) / 10,
+            ])
+    else:
+        heads = ["部门", "指派人次", "完成人次", "必修完成率", "逾期未完成人次"]
+        rows = []
+        for department in sorted({p[2] for p in people}):
+            ts = [x for x in pairs if x["p"][2] == department]
+            done = sum(1 for x in ts if x["done"])
+            overdue = sum(1 for x in ts if not x["done"] and x["t"].get("due", "9999") < date.today().isoformat())
+            rows.append([department, len(ts), done, _percent(done, len(ts)), overdue])
+
+    filename = f"知序学堂_{tab}_{date.today().isoformat()}.xlsx"
+    return workbook_bytes(heads, rows, tab), filename

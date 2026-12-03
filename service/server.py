@@ -21,11 +21,14 @@ from wsgiref.simple_server import WSGIServer, make_server
 from model import *
 from accounts import user_command
 from course_admin import organize_courses, publish_reviewed_course, save_trash_retention
-from catalog import catalog_command
+from catalog import catalog_command, catalog_references
 import assessment
 import engagement
+import learning_paths
 import media
 import operations
+import report_export
+import sso_dingtalk
 from pptx_preview import PreviewError, preview_pptx, read_picture
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -58,13 +61,12 @@ def cookie_token(env):
 def user_for(db,env):
     token=hashlib.sha256(cookie_token(env).encode()).hexdigest()
     row = db.execute(
-        """SELECT u.id,u.name,u.dept,u.role FROM sessions s JOIN users u ON s.user=u.id
+        """SELECT u.id,u.name,u.dept,u.role,u.roles,u.managed_depts FROM sessions s JOIN users u ON s.user_id=u.id
         WHERE s.token=? AND s.expires>? AND u.status='active'""",
         (token, time.time()),
     ).fetchone()
     if row:
-        policy = role_policy(db, row["role"])
-        return dict(row, scope=policy["scope"], permissions=policy["permissions"])
+        return access_for(db, row)
 
 def content_length(env, maximum, limit_message="上传内容超出本次试用限制。"):
     try:
@@ -89,6 +91,11 @@ def login_page(db,error="",status=200):
     )
     alert = f'<p class="error" role="alert">{html.escape(error)}</p>' if error else ""
     asset_v = (PUBLIC / "style.css").stat().st_mtime_ns
+    dingtalk = (
+        '<p class="footnote login-sso-divider">或</p>'
+        '<a class="btn login-sso-btn" href="/auth/dingtalk">钉钉登录</a>'
+        if sso_dingtalk.configured() else ""
+    )
     body = f"""<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -112,6 +119,7 @@ def login_page(db,error="",status=200):
     {alert}
     <button type="submit" class="btn primary">登录</button>
    </form>
+   {dingtalk}
   </section>
  </main>
  <script>
@@ -316,6 +324,14 @@ def site_snapshot(db,user):
     state["liveSessions"] = [item for item in live if item["published"] and item["audience"] in ("全公司",user["dept"])]
     if state["operationsManager"]:
         state["managedLive"] = live
+    paths = learning_paths.visible_paths(db, user)
+    state["paths"] = [item for item in paths if item.get("published") and item.get("audience") in ("全公司", user["dept"])]
+    if learning_paths.can_manage_paths(user):
+        state["managedPaths"] = paths
+        state["paths"] = paths
+    state["dingtalkSso"] = sso_dingtalk.configured()
+    if is_super(user):
+        state["dingtalkDeptMap"] = sso_dingtalk.list_dept_map(db)
     state["renditions"] = media.rendition_status(db,state["courses"])
     return current
 
@@ -345,6 +361,9 @@ EXTRA_COMMANDS = {
     "reward":engagement.save_reward,
     "redeem":engagement.redeem,
     "fulfill":engagement.fulfill,
+    "site-settings":operations.save_site_settings,
+    "path":learning_paths.save_path,
+    "dingtalk-dept-map":sso_dingtalk.save_dept_map,
 }
 
 def command(db,u,name,v):
@@ -384,7 +403,7 @@ def command(db,u,name,v):
         audit(db, u, label, course["id"])
     elif name=="task":
         require(has(u, ASSIGN),"无权指派任务。",403);_,c=course_row(db,v.get("course"))
-        require(u["scope"] == "all" or shared(u, c), "课程不在任务指派范围内。", 403)
+        require(can_assign_course(u, c), "课程不在任务指派范围内。", 403)
         require(c["status"]=="已发布","课程尚未发布。");due=dt.date.fromisoformat(v.get("due",""));require(due.isoformat()>=today(),"截止日期已过。")
         require(isinstance(v.get("people"),list) and all(isinstance(p,str) for p in v["people"]),"请选择指派人员。")
         ids=sorted({u["id"] if p=="me" else p for p in v["people"]});require(0<len(ids)<=500,"请选择 1 至 500 名人员。")
@@ -397,7 +416,9 @@ def command(db,u,name,v):
         old=db.execute("SELECT body FROM tasks WHERE id=?",(key,)).fetchone()
         if old:
             require(json.loads(old[0])["creator"]==u["id"],"任务编号冲突。",409);return
-        task=dict(id=key,course=c["id"],due=due.isoformat(),people=ids,source=u["dept"],creator=u["id"],late=v.get("late") is True)
+        led = managed_departments(u)
+        source = c.get("dept") if c.get("dept") in led else (led[0] if led else u["dept"])
+        task=dict(id=key,course=c["id"],due=due.isoformat(),people=ids,source=source,creator=u["id"],late=v.get("late") is True)
         db.execute("INSERT INTO tasks VALUES(?,?)",(key,dumps(task)))
         for p in ids:notify(db,p,"收到新的学习任务",f'请在 {due} 前完成「{c["title"]}」。')
         audit(db,u,"指派",key)
@@ -457,6 +478,21 @@ def routes(db,env):
         db.execute("SELECT 1 FROM users LIMIT 1").fetchone()
         return json_reply({"ready":True})
     if path=="/login":return login(db,env) if method=="POST" else login_page(db)
+    if path=="/auth/dingtalk" and method!="POST":
+        require(sso_dingtalk.configured(), "未启用钉钉登录。", 503)
+        return redirect(sso_dingtalk.authorize_url(PUBLIC_ORIGIN))
+    if path=="/auth/dingtalk/callback" and method!="POST":
+        query = parse_qs(env.get("QUERY_STRING",""), max_num_fields=8)
+        code = query.get("code", [""])[0] or ("mock" if sso_dingtalk.SSO_MOCK and query.get("mock") else "")
+        require(code, "钉钉授权失败，请重试。", 400)
+        try:
+            profile = sso_dingtalk.exchange_user(code)
+            user = sso_dingtalk.upsert_user(db, profile)
+            return redirect("/", sso_dingtalk.create_session(db, user, env, PUBLIC_ORIGIN))
+        except Problem:
+            raise
+        except Exception as err:
+            return login_page(db, str(err) or "钉钉登录失败。", 401)
     if path=="/login-logo" and method!="POST":
         logo=db.execute("SELECT logo,logo_mime FROM login_copy WHERE id=1 AND logo IS NOT NULL").fetchone()
         require(logo,"Logo 不存在。",404)
@@ -484,8 +520,22 @@ def routes(db,env):
         if path=="/api/library":return json_reply(media.library(db,u))
         if path=="/api/resource":return json_reply(media.resource(db,u,param("id")))
         if path=="/api/audit":return json_reply(operations.audit_rows(db,u,param("page")))
+        if path=="/api/catalog-references":
+            require(catalog_manager(u, param("kind")), "无权查看引用关系。", 403)
+            return json_reply(catalog_references(db, param("kind"), param("name")))
         if path=="/api/discussions":return json_reply(operations.course_discussions(db,u,course_row(db,param("course"))[1]))
         if path=="/api/quiz":return json_reply(assessment.quiz_view(db,u,course_row(db,param("course"))[1],param("edit")=="1"))
+        if path=="/api/report.xlsx":
+            from urllib.parse import quote
+            data, name = report_export.build_report(
+                db, u, tab=param("tab") or "部门汇总",
+                dept=param("dept"), course=param("course"), task=param("task"),
+            )
+            return reply(
+                200, data,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                (("Content-Disposition", "attachment; filename*=UTF-8''" + quote(name, safe="")),),
+            )
     if path=="/api/upload" and method=="POST":
         return upload_asset(db, env, u)
     if path.startswith("/api/slide-image/") and method!="POST":
@@ -521,7 +571,7 @@ def routes(db,env):
 
 def app(env,start):
     try:
-        with closing(database(CONFIG/"academy.sqlite3")) as db:
+        with closing(database()) as db:
             with db:status,headers,body=routes(db,env)
     except Problem as ex:status,headers,body=json_reply({"error":str(ex)},ex.status)
     except (ValueError,KeyError,TypeError,OverflowError,UnicodeError):status,headers,body=json_reply({"error":"提交的数据格式无效。"},400)
@@ -536,8 +586,8 @@ def app(env,start):
 class ThreadedServer(ThreadingMixIn,WSGIServer):
     daemon_threads=True
 
-def show_accounts(db_path):
-    with closing(database(db_path)) as db:
+def show_accounts():
+    with closing(database()) as db:
         accounts = db.execute("SELECT id, role FROM users WHERE status='active' ORDER BY id").fetchall()
     print("可登录账号")
     for account in accounts:
@@ -555,16 +605,13 @@ def main():
     command.add_argument("--import-users", type=Path, metavar="CSV")
     args = p.parse_args()
     CONFIG = args.data.resolve()
-    db_path = CONFIG / "academy.sqlite3"
     if args.list_accounts or args.reset_password:
-        if not db_path.is_file():
-            sys.exit("请先启动知序学堂，创建初始账号。")
-        initialize(db_path)
+        initialize(media_root=CONFIG/"media")
     if args.list_accounts:
-        show_accounts(db_path)
+        show_accounts()
         return
     if args.reset_password:
-        with closing(database(db_path)) as db:
+        with closing(database()) as db:
             row = db.execute("SELECT id FROM users WHERE id=? AND status!='removed'", (args.reset_password,)).fetchone()
             if not row:
                 sys.exit("账号不存在。")
@@ -581,20 +628,20 @@ def main():
                                      (salt, pw_hash(pw, salt), row["id"]))
                 if not updated.rowcount:
                     sys.exit("该账号已移除。")
-                db.execute("DELETE FROM sessions WHERE user=?", (row["id"],))
+                db.execute("DELETE FROM sessions WHERE user_id=?", (row["id"],))
         print("密码已更新，请使用新密码登录。")
         return
     CONFIG.mkdir(parents=True, exist_ok=True)
     (CONFIG / "media").mkdir(exist_ok=True)
-    first=initialize(db_path)
+    first=initialize(media_root=CONFIG/"media")
     if first:
         print("首次启动的试点账号，请保存以下初始密码。")
         for key,name,role,pw in first:print(f"{key:10}  {name}  {role}  {pw}")
     if args.import_users:
         try:
-            with closing(database(CONFIG/"academy.sqlite3")) as db:
+            with closing(database()) as db:
                 with db:
-                    db.execute("BEGIN IMMEDIATE")
+                    db.execute("BEGIN")
                     added,updated=import_users(db,args.import_users)
             print(f"新增 {len(added)} 人，更新 {updated} 人。新增账号的初始密码如下。")
             for login,name,role,pw in added:print(f"{login:10}  {name}  {role}  {pw}")
@@ -602,7 +649,7 @@ def main():
         return
     with make_server(args.host,args.port,app,server_class=ThreadedServer) as http:
         if not first:
-            show_accounts(db_path)
+            show_accounts()
             print("忘记密码可双击「重置密码.command」，或另开终端运行")
             print("python3 service/server.py --reset-password admin")
         print(f"知序学堂已启动  http://{args.host}:{args.port}/",flush=True)

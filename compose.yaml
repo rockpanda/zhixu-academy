@@ -12,18 +12,40 @@ x-runtime: &runtime
     - ALL
   volumes:
     - type: bind
-      source: ${ACADEMY_DATA_DIR:-${HOME}/.local/share/zhixu-academy/data}
+      source: ${ACADEMY_DATA_DIR:-./data}
       target: /data
       bind:
         create_host_path: false
 
 x-image-labels: &image-labels
-  org.opencontainers.image.version: "${ACADEMY_VERSION:-v0.3.28}"
+  org.opencontainers.image.version: "${ACADEMY_VERSION:-v0.4.0}"
+
+x-db-env: &db-env
+  DATABASE_URL: "${DATABASE_URL:-postgresql://zhixu:zhixu@postgres:5432/zhixu}"
 
 services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: zhixu
+      POSTGRES_USER: zhixu
+      POSTGRES_PASSWORD: zhixu
+    volumes:
+      - type: bind
+        source: ${ACADEMY_DATA_DIR:-./data}/postgres
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zhixu -d zhixu"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
   academy:
     <<: *runtime
-    image: "zhixu-academy-academy:${ACADEMY_VERSION:-v0.3.28}"
+    image: "zhixu-academy-academy:${ACADEMY_VERSION:-v0.4.0}"
     build:
       context: .
       target: academy
@@ -31,24 +53,37 @@ services:
     ports:
       - "${ACADEMY_HOST:-127.0.0.1}:${ACADEMY_PORT:-8765}:8765"
     environment:
+      <<: *db-env
       ACADEMY_DEMO: "${ACADEMY_DEMO:-0}"
       ACADEMY_MEDIA_WORKER: "1"
       ACADEMY_PUBLIC_ORIGIN: "${ACADEMY_PUBLIC_ORIGIN:-}"
       ACADEMY_COURSE_UPLOAD_MAX_GIB: "${ACADEMY_COURSE_UPLOAD_MAX_GIB:-5}"
+      ACADEMY_SSO_MOCK: "${ACADEMY_SSO_MOCK:-0}"
+      DINGTALK_APP_KEY: "${DINGTALK_APP_KEY:-}"
+      DINGTALK_APP_SECRET: "${DINGTALK_APP_SECRET:-}"
+      DINGTALK_CORP_ID: "${DINGTALK_CORP_ID:-}"
+      DINGTALK_AGENT_ID: "${DINGTALK_AGENT_ID:-}"
+      DINGTALK_REDIRECT_URI: "${DINGTALK_REDIRECT_URI:-}"
+    depends_on:
+      postgres:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8765/healthz', timeout=3).read()"]
       interval: 20s
       timeout: 5s
       retries: 3
-      start_period: 30s
+      start_period: 40s
   media-worker:
     <<: *runtime
-    image: "zhixu-academy-media-worker:${ACADEMY_VERSION:-v0.3.28}"
+    image: "zhixu-academy-media-worker:${ACADEMY_VERSION:-v0.4.0}"
     build:
       context: .
       target: media-worker
       labels: *image-labels
-    network_mode: none
+    environment:
+      <<: *db-env
     depends_on:
       academy:
+        condition: service_healthy
+      postgres:
         condition: service_healthy

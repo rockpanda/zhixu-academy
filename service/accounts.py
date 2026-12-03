@@ -1,12 +1,13 @@
 """User lifecycle and editable policies for the platform's built-in roles."""
 import secrets
 
-from model import ID, EDIT, PUBLISH, PERMISSIONS, ROLE_DEFAULTS, SUPER
-from model import PASSWORD_REQUIREMENTS, audit, catalog_names, dumps, password_error, pw_hash, require, role_policy
+from model import ID, EDIT, LEARNER, PUBLISH, PERMISSIONS, ROLE_DEFAULTS, SUPER
+from model import (PASSWORD_REQUIREMENTS, audit, catalog_names, dumps, is_super, load_managed_depts,
+                   load_roles, normalize_roles, password_error, primary_role, pw_hash, require, role_policy)
 
 
 def user_command(db, actor, operation, data):
-    require(actor["role"] == SUPER, "仅超级管理员可以管理用户和角色权限。", 403)
+    require(is_super(actor), "仅超级管理员可以管理用户和角色权限。", 403)
     if operation == "role-policy":
         return update_policy(db, actor, data)
     if operation == "account-password":
@@ -47,15 +48,44 @@ def save_account(db, actor, data):
     elif old["status"] == "removed":
         require(status in ("removed", "active"), "请先恢复账号。")
 
-    name, department, role = (
-        data.get(key, old[key] if old else "").strip() for key in ("name", "dept", "role")
-    )
+    name = data.get("name", old["name"] if old else "").strip()
+    department = data.get("dept", old["dept"] if old else "").strip()
+    if isinstance(data.get("roles"), list) or (isinstance(data.get("role"), str) and data.get("role")):
+        roles = normalize_roles(data.get("roles", data.get("role")))
+    elif old:
+        roles = load_roles(old)
+    else:
+        roles = normalize_roles(LEARNER)
+    role = primary_role(roles)
+    needs_departments = any(role_policy(db, item)["scope"] == "department" for item in roles)
+    if "managedDepts" in data:
+        raw = data.get("managedDepts")
+        if isinstance(raw, str):
+            raw = [raw] if raw else []
+        require(isinstance(raw, list), "管辖部门格式无效。")
+        managed = []
+        known = set(catalog_names(db, "department"))
+        for item in raw:
+            require(isinstance(item, str) and item in known, "请选择已维护的管辖部门。")
+            if item not in managed:
+                managed.append(item)
+        if needs_departments:
+            require(managed, "请至少选择一个管辖部门。")
+    elif old:
+        managed = load_managed_depts(old)
+    else:
+        managed = []
+    if needs_departments and not managed:
+        managed = [department]
+    if needs_departments:
+        require(managed, "请选择管辖部门。")
+    else:
+        managed = []
     require(0 < len(name) <= 30 and 0 < len(department) <= 40 and department != "全公司",
             "请填写姓名和所属部门。")
-    require(role in ROLE_DEFAULTS, "请选择有效角色。")
     require(department in catalog_names(db, "department"), "请选择已维护的部门。")
     if actor["id"] == account:
-        require(role == SUPER and status == "active", "当前登录的超级管理员必须保持启用及原角色。", 409)
+        require(SUPER in roles and status == "active", "当前登录的超级管理员必须保持启用及原角色。", 409)
 
     password = data.get("password", "")
     require(isinstance(password, str), "密码格式无效。")
@@ -69,21 +99,22 @@ def save_account(db, actor, data):
 
     if old is None:
         db.execute(
-            "INSERT INTO users(id,name,dept,role,salt,pw) VALUES(?,?,?,?,?,?)",
-            (account, name, department, role, salt, digest),
+            "INSERT INTO users(id,name,dept,role,roles,managed_depts,salt,pw) VALUES(?,?,?,?,?,?,?,?)",
+            (account, name, department, role, dumps(roles), dumps(managed), salt, digest),
         )
         audit(db, actor, "新增账号", account)
     else:
         db.execute(
-            """UPDATE users SET name=?,dept=?,role=?,status=?,salt=?,pw=?,revision=revision+1
+            """UPDATE users SET name=?,dept=?,role=?,roles=?,managed_depts=?,status=?,salt=?,pw=?,revision=revision+1
             WHERE id=?""",
-            (name, department, role, status, salt, digest, account),
+            (name, department, role, dumps(roles), dumps(managed), status, salt, digest, account),
         )
-        if password or (department, role, status) != (old["dept"], old["role"], old["status"]):
-            db.execute("DELETE FROM sessions WHERE user=?", (account,))
+        previous = load_roles(old)
+        if password or (department, roles, managed, status) != (old["dept"], previous, load_managed_depts(old), old["status"]):
+            db.execute("DELETE FROM sessions WHERE user_id=?", (account,))
         if status != old["status"]:
             audit(db, actor, {"active": "启用账号", "disabled": "停用账号", "removed": "移除账号"}[status], account)
-        if (name, department, role) != (old["name"], old["dept"], old["role"]):
+        if (name, department, roles, managed) != (old["name"], old["dept"], previous, load_managed_depts(old)):
             audit(db, actor, "修改账号", account)
         if password:
             audit(db, actor, "重置密码", account)

@@ -7,14 +7,21 @@
  ];
  const accountScopeOptions = [
   ['all', '全公司'],
-  ['department', '本部门'],
+  ['department', '管辖部门'],
   ['own', '本人范围']
  ];
+ const roleNotes = {
+  '超级管理员': '管理全校区的账号、部门、课程、任务和系统设置。',
+  '培训管理员': '面向全公司安排培训，可以维护课程、指派任务、查看报表和发布公告。',
+  '部门管理员': '管理所辖部门的课程、任务和报表。管辖哪些部门，在用户管理里勾选，可以跨部门。',
+  '普通用户': '所有账号都有的学习身份。没有其他角色时，账号显示为普通用户。',
+  '审计只读': '查看和导出学习报表。默认不能修改课程、任务或账号。'
+ };
  let accountFilters = {};
  function usersView() {
   const {query='', role='', dept='', status='current'} = accountFilters;
   const users = S.accounts.filter(u =>
-   (!role || u.role===role) && (!dept || u.dept===dept) &&
+   (!role || (role==='普通用户'?(u.roles||[u.role]).every(item=>item==='普通用户'):(u.roles||[u.role]).includes(role))) && (!dept || u.dept===dept) &&
    (!status || (status==='current' ? u.status!=='removed' : u.status===status)) &&
    (!query || [u.name,u.id].some(value=>value.toLowerCase().includes(query.toLowerCase())))
   );
@@ -24,16 +31,17 @@
    const removed = u.status === 'removed';
    const id = `data-id="${esc(u.id)}"`;
    const toggle = u.status === 'active' ? '停用' : removed ? '恢复' : '启用';
-   const items = removed ? (self?'':btn(toggle,'account-toggle','',false,id)) : [
+   const toggleIcon = u.status === 'active' ? 'ban' : 'check';
+   const items = removed ? (self?'':btn(toggle,'account-toggle',toggleIcon,false,id)) : [
     btn('编辑','account-edit','edit',false,id),
     S.accountPassword ? btn('重置密码','account-password','shield',false,id) : '',
-    self ? '' : btn(toggle,'account-toggle','',false,id),
+    self ? '' : btn(toggle,'account-toggle',toggleIcon,false,id),
     self ? '' : btn('删除','account-remove','trash',false,`${id} data-danger`)
    ].join('');
    return `<tr>
     <td><strong>${esc(u.name)}</strong>${self?' <small class="meta">当前账号</small>':''}
     <small class="account-id">${esc(u.id)}</small></td>
-    <td>${esc(u.dept)}</td><td>${esc(u.role)}</td>
+    <td>${esc(u.dept)}${(u.roles||[]).some(departmentScopedRole)?`<small class="account-id">管辖 ${esc((u.managedDepts||[u.dept]).join('、'))}</small>`:''}</td><td>${esc(shownRoles(u.roles||[u.role]).join('、'))}</td>
     <td>${chip(accountStates[u.status], u.status==='active'?'success':u.status==='disabled'?'amber':'neutral')}</td>
     <td>${rowActions(u.name,items)}</td>
    </tr>`;
@@ -69,8 +77,32 @@
     <label class="field">登录账号<input name="id" maxlength="80" pattern="[a-zA-Z0-9_\\-]{1,80}" value="${esc(user?.id)}" autocomplete="off" ${user?'readonly':'required autofocus'}></label>
     <label class="field">姓名<input name="name" maxlength="30" required value="${esc(user?.name)}" ${user?'autofocus':''}></label>
     <label class="field">所属部门<select name="dept" required>${departmentOptions}</select></label>
-    <label class="field">角色<select name="role" ${self?'disabled':''}>${S.rolePolicies.map(p=>opt(p.role,user?.role??'学员')).join('')}</select></label>
    </div>
+   <fieldset class="permission-options choice-grid">
+    <legend>角色</legend>
+    <p class="footnote">可以同时担任多个角色。无论担任什么角色，都可以学习。</p>
+    <input type="hidden" name="roles" value="普通用户">
+    <div class="choice-grid-options">
+    ${S.rolePolicies.filter(policy=>policy.role!=='普通用户').map(policy=>{
+     const locked=self&&policy.role==='超级管理员';
+     const selected=new Set(user?.roles||[user?.role||'普通用户']);
+     const on=selected.has(policy.role);
+     return locked
+      ? `<label class="permission-option"><input type="checkbox" checked disabled><input type="hidden" name="roles" value="${esc(policy.role)}"><span><strong>${esc(policy.role)}</strong></span></label>`
+      : `<label class="permission-option"><input type="checkbox" name="roles" value="${esc(policy.role)}" ${on?'checked':''}><span><strong>${esc(policy.role)}</strong></span></label>`;
+    }).join('')}
+    </div>
+   </fieldset>
+   <fieldset class="permission-options choice-grid" id="managed-depts">
+    <legend>管辖部门</legend>
+    <p class="footnote">可以同时管理多个部门，不限于所属部门。</p>
+    <div class="choice-grid-options">
+    ${depts.map(dept=>{
+     const chosen=new Set((user?.managedDepts?.length?user.managedDepts:[user?.dept||myDept]).filter(Boolean));
+     return `<label class="permission-option"><input type="checkbox" name="managedDepts" value="${esc(dept)}" ${chosen.has(dept)?'checked':''}><span><strong>${esc(dept)}</strong></span></label>`;
+    }).join('')}
+    </div>
+   </fieldset>
    ${user?'':`<div class="field">
     <label for="initial-password">初始密码</label>
     <div class="account-password-input">
@@ -84,6 +116,18 @@
    <p class="error" role="alert" hidden></p>
    <div class="actions account-form-actions">${btn('取消','close')}<button type="submit" class="btn primary">${user?'保存修改':'创建账号'}</button></div>
   </form>`);
+  syncManagedDepts(dlg.querySelector('#account-form'));
+ }
+
+ function departmentScopedRole(role){
+  const policy=(S.rolePolicies||[]).find(item=>item.role===role);
+  return policy?policy.scope==='department':role==='部门管理员';
+ }
+ function syncManagedDepts(form){
+  const box=form?.querySelector('#managed-depts');
+  if(!box)return;
+  const lead=[...form.querySelectorAll('input[name=roles]')].some(input=>(input.checked||input.type==='hidden')&&departmentScopedRole(input.value));
+  box.hidden=!lead;
  }
 
  function changeAccountPassword(user) {
@@ -121,7 +165,7 @@
  function rolesView(role) {
   const policy = S.rolePolicies.find(p=>p.role===role) ?? S.rolePolicies[0];
   const fixed = policy.role === '超级管理员';
-  return cardHead('角色权限','配置各角色可操作的功能与数据范围。') +
+  return cardHead('角色权限','配置各角色可操作的功能与数据范围。普通用户是所有人的学习身份。') +
    `<div class="role-settings">
     <nav class="panel role-list" aria-label="选择角色">
      ${S.rolePolicies.map(p=>`<a href="${href('roles',p.role)}" class="role-link" ${p===policy?'aria-current="page"':''}>
@@ -132,10 +176,11 @@
      <form id="role-form">
       <input type="hidden" name="role" value="${esc(policy.role)}">
       <input type="hidden" name="revision" value="${policy.revision}">
+      <p class="footnote">${esc(roleNotes[policy.role]||'')}</p>
       <label class="field">数据范围<select name="scope" ${fixed?'disabled':''}>
        ${accountScopeOptions.map(([value,label])=>opt(value,policy.scope,label)).join('')}
       </select></label>
-      <p class="footnote">${fixed?'拥有全部权限，不可修改。':'本部门可查看本部门学员在共享课程中的记录。本人范围可管理自己创建的课程、查看这些课程的报表，及向自己指派任务。'}</p>
+      ${fixed?'':`<p class="footnote">数据范围只作用于这个角色，不会放大同一账号上的其他角色。管辖部门按用户管理里勾选的部门计算。</p>`}
       <fieldset class="permission-options" ${fixed?'disabled':''}>
        <legend>功能权限</legend>
        ${permissionOptions.map(([value,label,detail])=>`<label class="permission-option">
@@ -166,19 +211,15 @@
     <p class="footnote">支持 PNG、JPG、WebP，最大 1 MB。</p>
     ${copy.hasLogo?'<label class="check"><input name="resetLogo" type="checkbox">恢复语景橙默认标识</label>':''}
    </fieldset>`:'';
-  return cardHead('平台设置', '可以填写账号提示，也可以换成一句寄语。',
-   '<a class="btn" href="/login" target="_blank" rel="noopener">查看登录页</a>') +
-   `<section class="panel pad">
-    <form id="login-copy-form">
+  return panel('登录页', `<form id="login-copy-form">
      <input type="hidden" name="revision" value="${copy.revision}">
      ${fields.map(([key,label,limit])=>`<label class="field">${label}
       <input name="${key}" value="${esc(copy[key])}" maxlength="${limit}" required>
      </label>`).join('')}
 ${logoControls}
      <p class="error" role="alert" hidden></p>
-     <div class="actions account-form-actions"><button type="submit" class="btn primary">保存设置</button></div>
-    </form>
-   </section>`;
+     <div class="actions account-form-actions"><a class="btn" href="/login" target="_blank" rel="noopener">查看登录页</a><button type="submit" class="btn primary">保存设置</button></div>
+    </form>`);
  }
 
  if (connected) {
@@ -212,6 +253,10 @@ ${logoControls}
    if (act==='account-remove') changeAccountStatus(user,'removed');
    if (act==='account-toggle') changeAccountStatus(user,user.status==='active'?'disabled':'active');
   });
+  document.addEventListener('change', e => {
+   const form=e.target.closest('#account-form');
+   if(form&&e.target.name==='roles')syncManagedDepts(form);
+  });
   document.addEventListener('input', e => {
    const form = e.target.closest('#role-form, #login-copy-form');
    if (form) form.dataset.dirty = '';
@@ -237,6 +282,10 @@ ${logoControls}
    const loginCopy = formId==='login-copy-form';
    const password = formId==='account-password-form';
    if (policy) values.permissions = fields.getAll('permissions');
+   if (formId==='account-form') {
+    values.roles = fields.getAll('roles');
+    if (!dlg.querySelector('#managed-depts')?.hidden) values.managedDepts = fields.getAll('managedDepts');
+   }
    const submit = form.querySelector('button[type=submit]');
    if (!submit || submit.disabled) return;
    const error = form.querySelector('.error');
@@ -276,7 +325,7 @@ ${logoControls}
      location.assign('/login');
      return;
     }
-    const success = password?'密码已修改':loginCopy?'平台设置已保存':policy?'角色权限已保存':
+    const success = password?'密码已修改':loginCopy?'登录页已保存':policy?'角色权限已保存':
      formId==='account-status-form'?{active:'账号已启用',disabled:'账号已停用',removed:'账号已删除'}[values.status]:
      values.revision?'账号已更新':'账号已创建';
     try {

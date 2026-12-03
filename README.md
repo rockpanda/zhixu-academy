@@ -18,7 +18,7 @@ curl -fsS http://127.0.0.1:8765/healthz
 
 浏览器访问 `http://127.0.0.1:8765`。首次启动时，使用 `docker compose logs academy` 查看初始化管理员凭据，登录后修改初始密码。
 
-默认数据目录为部署账号下的 `~/.local/share/zhixu-academy/data`，包含 SQLite 数据库、上传文件和预览产物。部署、备份恢复和升级迁移见 [试点说明](试点说明.md)。
+课件和数据库都在产品目录的 `data/` 里：`data/media`、`data/rendered` 是文件，`data/postgres` 是 PostgreSQL 数据。部署、备份和旧库导入见 [试点说明](试点说明.md)。
 
 容器版单个视频或课件默认最大 5 GiB。部署时可通过 `ACADEMY_COURSE_UPLOAD_MAX_GIB` 调整，详见[大文件上传](试点说明.md#大文件上传)。
 
@@ -27,9 +27,10 @@ curl -fsS http://127.0.0.1:8765/healthz
 | 路径 | 用途 |
 | --- | --- |
 | `dist/` | HTML、CSS、JavaScript 前端和配套资源 |
-| `service/` | Python 应用、SQLite 数据层、媒体处理和转码进程 |
+| `service/` | Python 应用、PostgreSQL 数据层、媒体处理和转码进程 |
 | `tests/` | 接口、安装和持久化回归测试 |
 | `Dockerfile`、`compose.yaml` | 应用和转码服务的镜像与运行配置 |
+| `data/` | 运行数据。`media/`、`rendered/` 为课件文件，`postgres/` 为数据库 |
 | `启动容器.command` | 构建镜像、启动服务和迁移旧数据 |
 
 ## Git 维护

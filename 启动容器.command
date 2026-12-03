@@ -9,9 +9,14 @@ fail() {
 
 physical_dir() { (cd "$1" && pwd -P); }
 
-has_database() {
+has_sqlite_database() {
     [ -f "$1/academy.sqlite3" ] && [ -s "$1/academy.sqlite3" ] &&
         [ "$(head -c 15 "$1/academy.sqlite3")" = 'SQLite format 3' ]
+}
+
+# PostgreSQL 时代：数据卷以 .academy-volume 标记；仍识别旧 SQLite 以便迁移复制。
+has_database() {
+    [ -f "$1/.academy-volume" ] || has_sqlite_database "$1"
 }
 
 source_dir=
@@ -37,10 +42,11 @@ configured_gid=$(config_value ACADEMY_GID)
 configured_host=$(config_value ACADEMY_HOST)
 configured_port=$(config_value ACADEMY_PORT)
 unset compose_env
-data_dir=${configured_dir:-${HOME:?需要 HOME 或 ACADEMY_DATA_DIR}/.local/share/zhixu-academy/data}
+product_dir=$(physical_dir .)
+data_dir=${configured_dir:-$product_dir/data}
 case "$data_dir" in
     /*) ;;
-    *) fail '请将 ACADEMY_DATA_DIR 改为发布目录之外的绝对路径。可用 --from 指定以前的数据位置。' ;;
+    *) fail '请将 ACADEMY_DATA_DIR 设为绝对路径。默认使用产品目录下的 data。' ;;
 esac
 
 umask 077
@@ -98,12 +104,11 @@ if has_database "$data_dir"; then
     [ -z "$source_dir" ] || [ "$source_dir" = "$data_dir" ] ||
         fail "目标目录已有数据库，保留两套数据。当前配置指向：$data_dir"
     if [ -n "$old_dir" ] && [ "$old_dir" != "$data_dir" ]; then
-        [ -n "$configured_dir" ] || fail "发现两处数据目录，请通过 ACADEMY_DATA_DIR 明确选择：$old_dir 或 $data_dir"
-        printf '将使用已指定的数据目录：%s。原容器数据位于：%s\n' "$data_dir" "$old_dir"
+        printf '将使用产品目录中的数据：%s。原容器数据位于：%s\n' "$data_dir" "$old_dir"
     fi
 else
     [ ! -e "$data_dir" ] || { [ -d "$data_dir" ] && [ -z "$(ls -A "$data_dir")" ]; } ||
-        fail "目标数据目录非空，且没有有效的 SQLite 数据库：$data_dir"
+        fail "目标数据目录非空，且没有有效数据库：$data_dir"
     if [ -n "$old_dir" ]; then
         if [ -z "$source_dir" ]; then
             has_database "$old_dir" || fail "旧容器的数据目录里找不到有效数据库：${old_dir}。请用 --from 指定找回的原 runtime 或备份。"
@@ -149,6 +154,7 @@ if [ -n "$source_dir" ] && [ "$source_dir" != "$data_dir" ]; then
     fi
     cp -pR "$source_dir/." "$staging_dir/"
     has_database "$staging_dir" || fail '迁移副本缺少有效数据库。'
+    : >"$staging_dir/.academy-volume"
     if [ -d "$data_dir" ]; then rmdir "$data_dir"; fi
     mv "$staging_dir" "$data_dir"
     staging_dir=
@@ -156,10 +162,13 @@ if [ -n "$source_dir" ] && [ "$source_dir" != "$data_dir" ]; then
 else
     ensure_images
     mkdir -p "$data_dir"
+    : >"$data_dir/.academy-volume"
 fi
 
+mkdir -p "$data_dir/postgres"
 docker compose up -d --no-build --pull never --wait
 
 docker compose ps
 printf '知序学堂 %s 已启动 http://%s:%s/\n' "$ACADEMY_VERSION" "${configured_host:-127.0.0.1}" "${configured_port:-8765}"
-printf '首次启动密码可运行 docker compose logs academy 查看。\n'
+printf '首次启动会自动建库。数据目录里的 academy.sqlite3 会在库为空时导入。\n'
+printf '初始密码可运行 docker compose logs academy 查看。\n'

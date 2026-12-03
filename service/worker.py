@@ -110,7 +110,7 @@ def process_one(db, root):
     with db:
         db.execute("BEGIN IMMEDIATE")
         job = next((r for r in db.execute(
-            "SELECT a.id,a.type,d.body FROM assets a JOIN asset_details d ON d.asset=a.id ORDER BY a.rowid"
+            "SELECT a.id,a.type,d.body FROM assets a JOIN asset_details d ON d.asset=a.id ORDER BY a.id"
         ) if json.loads(r["body"]).get("status") == "queued"),None)
         if not job:
             return False
@@ -160,8 +160,9 @@ def process_one(db, root):
 
 def main(root):
     root = root.resolve()
-    (root/"rendered").mkdir(parents=True,exist_ok=True)
-    with closing(database(root/"academy.sqlite3")) as db:
+    from bootstrap import bootstrap
+    bootstrap(root)
+    with closing(database()) as db:
         recover(db)
         next_cleanup = 0
         while True:

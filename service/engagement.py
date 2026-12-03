@@ -62,11 +62,11 @@ def save_reward(db,user,data):
 def reward_view(db,user):
     manage = operations_manager(user)
     rows = stored_rows(db,"rewards")
-    history = db.execute("SELECT reason,amount,title,created FROM points WHERE person=? ORDER BY rowid DESC LIMIT 200",
+    history = db.execute("SELECT reason,amount,title,created FROM points WHERE person=? ORDER BY created DESC LIMIT 200",
                          (user["id"],))
     orders = [dict(r) for r in db.execute(
         """SELECT o.*,u.name FROM redemptions o JOIN users u ON u.id=o.person
-           WHERE ? OR o.person=? ORDER BY o.rowid DESC LIMIT 300""",(int(manage),user["id"]))]
+           WHERE ? OR o.person=? ORDER BY o.date DESC LIMIT 300""",(manage,user["id"]))]
     return dict(balance=balance(db,user["id"]),items=(rows if manage else [x for x in rows if x["published"]]),
                 history=[dict(r) for r in history], orders=orders)
 

@@ -118,28 +118,69 @@
    ['assign','逾期未完成任务',due.length,canAssign()],
    ['users','启用账号',S.accounts?.filter(u=>u.status==='active').length,canManageUsers()]
   ].filter(([, , , allowed])=>allowed);
-  const links=[
-   ['editor','课程管理','ppt',canEdit()],
-   ['assign','任务指派','assign',canAssign()],
-   ['reports','学习报表','chart',canReport()],
-   ['resources','资源库','folder',platformEnabled()&&canEdit()],
-   ['users','用户管理','people',canManageUsers()],
-   ['operations','运营管理','notice',canOperate()],
-   ['catalog-settings','基础设置','settings',canSetCatalog()]
-  ].filter(([, , , allowed])=>allowed);
-  return `<section class="management-banner">
-   <div><p>${esc(S.role)} · ${esc(myDept)}</p><h1>管理概览</h1></div>
-   <div class="actions">${canAssign()?btn('指派任务','assign-new','plus',true):''}${linkBtn('进入学习空间',href('home'),'book')}</div>
-  </section>${counts.length?`<div class="management-stats">${counts.map(([route,label,value])=>
-   `<a class="panel" href="${href(route)}"><span>${label}</span><strong>${value}</strong></a>`).join('')}</div>`:''}
-  <div class="management-grid">
-   ${canPublish()?`<section class="panel pad management-review">${sectionHead('待审核课程',linkBtn('课程管理',href('editor')))}
-    ${pending.length?pending.slice(0,5).map(c=>`<a class="row" href="${href('editor',c.id,'detail')}"><span class="grow"><b>${esc((S.edits[c.id]||c).title)}</b><small>${esc(c.dept)}</small></span>${ic('chevr')}</a>`).join(''):
-     '<p class="footnote">当前没有待审核课程。</p>'}</section>`:''}
-   ${links.length?`<section class="panel pad management-shortcuts">${sectionHead('常用入口')}<div class="management-links">
-    ${links.map(([route,label,icon])=>`<a href="${href(route)}"><span class="management-link-icon">${ic(icon)}</span><span>${label}</span></a>`).join('')}
-   </div></section>`:''}
-  </div>`;
+  const groups=[
+   ['教学',[
+    ['editor','课程管理','ppt',canEdit()],
+    ['assign','任务指派','assign',canAssign()],
+    ['reports','学习报表','chart',canReport()],
+    ['resources','资源库','folder',platformEnabled()&&canEdit()]
+   ]],
+   ['组织',[
+    ['departments','部门管理','people',canManageDepartments()],
+    ['users','用户管理','user',canManageUsers()],
+    ['roles','角色权限','shield',canManageUsers()]
+   ]],
+   ['系统',[
+    ['operations','运营管理','notice',canOperate()],
+    ['site-settings','全站设置','settings',canManageUsers()&&isSuperAdmin()],
+    ['audit','操作日志','clock',isSuperAdmin()]
+   ]]
+  ].map(([title,items])=>[title,items.filter(([, , , allowed])=>allowed)]).filter(([,items])=>items.length);
+  const report=canReport()?unfilteredReport():null;
+  const learning=report?[
+   ['学习人数',new Set(report.items.filter(i=>i.started).map(i=>i.p[0])).size],
+   ['必修完成率',percent(report.pairs.filter(t=>t.done).length,report.pairs.length)],
+   ['已完成课程人次',report.items.filter(i=>i.pct===100).length],
+   ['累计学习分钟',Math.round(report.items.reduce((n,i)=>n+i.sec,0)/6)/10]
+  ]:null;
+  const departments=report?[...new Set(report.ps.map(p=>p[2]))].map(dept=>{
+   const assigned=report.pairs.filter(t=>t.p[2]===dept),completed=assigned.filter(t=>t.done).length;
+   return {dept,assigned:assigned.length,completed,rate:assigned.length?Math.round(100*completed/assigned.length):null};
+  }).filter(row=>row.assigned).sort((a,b)=>a.rate-b.rate||b.assigned-a.assigned):[];
+  const metricRow=(items,extra='')=>items.length?`<div class="management-metric-row${extra}" style="--metric-cols:${items.length}">${items.map(([route,label,value,attention])=>
+   `<a class="${attention?'attention':''}" href="${href(route)}"><span>${label}</span><strong>${value}</strong></a>`).join('')}</div>`:'';
+  const metrics=(counts.length||learning)?`<section class="panel management-metrics">${metricRow(counts.map(([route,label,value])=>[route,label,value,value>0&&label!=='已发布课程'&&label!=='启用账号']))}${learning?metricRow(learning.map(([label,value])=>['reports',label,value,false]),' is-learning'):''}</section>`:'';
+  const shownDepts=departments.slice(0,6);
+  const learningPanel=shownDepts.length?`<section class="panel pad management-learning">${sectionHead('部门完成率',`<a class="linkbtn" href="${href('reports')}">查看报表${ic('chevr')}</a>`)}
+   <div class="management-bars">${shownDepts.map(row=>`<div class="barrow"><span>${esc(row.dept)}</span><span class="track"><i style="width:${row.rate}%"></i></span><b>${row.rate}%</b></div>`).join('')}</div>
+   ${departments.length>shownDepts.length?`<a class="linkbtn" href="${href('reports')}">还有 ${departments.length-shownDepts.length} 个部门</a>`:''}
+   <p class="footnote">按指派人次统计。一个人有多项任务会分别计数。</p></section>`:'';
+  const pendingRows=pending.slice(0,4).map(c=>`<a class="row" href="${href('editor',c.id,'detail')}"><span class="grow"><b>${esc((S.edits[c.id]||c).title)}</b><small>${esc(c.dept)} · 待审核</small></span>${ic('chevr')}</a>`).join('');
+  const overdueRows=due.slice(0,4).map(t=>{
+   const title=course(t.course)?.title||'课程';
+   const left=t.people.filter(id=>!taskDone(t,id)).length;
+   return `<a class="row" href="${href('assign')}"><span class="grow"><b>${esc(title)}</b><small>${left} 人未完成 · ${esc(t.due)} 截止</small></span>${ic('chevr')}</a>`;
+  }).join('');
+  const attention=(pendingRows||overdueRows)?`<section class="panel pad management-attention">${sectionHead('待处理',pendingRows&&!overdueRows?`<a class="linkbtn" href="${href('editor')}">课程管理${ic('chevr')}</a>`:!pendingRows&&overdueRows?`<a class="linkbtn" href="${href('assign')}">任务指派${ic('chevr')}</a>`:'')}
+   ${pendingRows&&overdueRows?'<p class="management-kicker">待审核课程</p>':''}${pendingRows}
+   ${pendingRows&&overdueRows?'<p class="management-kicker">逾期任务</p>':''}${overdueRows}
+   </section>`:'';
+  const shortcuts=groups.length?`<section class="panel pad management-shortcuts"><div class="management-groups">
+   ${groups.map(([title,items])=>`<div class="management-group"><h2>${title}</h2><div class="management-links">
+    ${items.map(([route,label,icon])=>`<a href="${href(route)}"><span class="management-link-mark">${ic(icon)}</span><span>${label}</span></a>`).join('')}
+   </div></div>`).join('')}
+  </div></section>`:'';
+  const main=(learningPanel||attention)?`<div class="management-main">${learningPanel}${attention}</div>`:'';
+  const actions=`<div class="actions">${canAssign()?btn('指派任务','assign-new','plus',true):''}${linkBtn('进入学习空间',href('home'),'book')}</div>`;
+  return cardHead('管理概览',`${S.role} · ${myDept}`,actions)+metrics+
+   (main||shortcuts?`<div class="management-body">${main}${shortcuts}</div>`:'');
+ }
+ function unfilteredReport(){
+  const keys=['reportCourse','reportDept','reportTask','reportFrom','reportTo'];
+  const saved=keys.map(key=>transient[key]);
+  keys.forEach(key=>{transient[key]=''});
+  try{return reportData()}
+  finally{keys.forEach((key,index)=>{transient[key]=saved[index]})}
  }
 
  function homeView(){
@@ -223,6 +264,10 @@
    <div class="course-progress-task">${t?`<p class="footnote">${esc(t.source)} 指派 · ${esc(t.due)} 截止</p>
     <p class="footnote">${taskDone(t)?'任务已完成':remaining(t)}</p>`:'<p class="footnote">自主选修 · 无截止日期</p>'}</div>
    ${linkBtn(pc===100?'复习课程':learnt(c)?'继续学习':'开始学习',learnLink(c),'play',true)}
+   ${platformEnabled()?`<div class="actions course-social-actions">
+    ${btn('课程问答','discussion-open','notice',false,`data-id="${esc(id)}"`)}
+    ${btn(pc===100?'课程测验':'课程测验','quiz-open','task',false,`data-id="${esc(id)}"`)}
+   </div>`:''}
   </aside></div>`}
  const watermarkTime=new Intl.DateTimeFormat('zh-CN',{
   timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',
@@ -252,7 +297,7 @@
     <input class="video-seek" data-video-control="seek" type="range" min="0" max="0" value="0" step="any" aria-label="播放进度" disabled>
     <div class="video-toolbar-row">
      <div class="video-transport">
-      <button class="video-icon-button" type="button" data-video-control="play" aria-label="播放" title="播放">${ic('play')}</button>
+      <button class="video-icon-button" type="button" data-video-control="play" aria-label="播放" aria-keyshortcuts="Space" title="播放（空格）">${ic('play')}</button>
       <span class="video-time" data-video-control="time">0:00 / —</span>
       ${chapterProgress===null?'':`<span class="video-learning-progress">本节学习进度 <strong id="lesson-video-progress">${chapterProgress}%</strong></span>`}
      </div>
@@ -286,7 +331,7 @@
   const changeIcon=(button, label, icon)=>{
    if(button.getAttribute('aria-label')===label)return;
    button.setAttribute('aria-label',label);
-   button.title=label;
+   button.title=button===play?label+'（空格）':label;
    button.innerHTML=ic(icon);
   };
   const syncPlay=()=>{
@@ -494,10 +539,10 @@
  }
 
  function learningView(id,chid){const c=course(id),ch=c?.chapters.find(v=>v.id===chid);if(!visible(c)||!ch)return empty('当前章节不可访问。',linkBtn('返回课程中心',href('courses')));
- const ix=c.chapters.indexOf(ch),m=mark(id,chid);return cardHead(c.title,`第 ${ix+1} 节 / 共 ${c.chapters.length} 节 · ${ch.title}`,linkBtn('课程详情',courseLink(c),'back'))+`<div class="learnlayout"><aside class="panel pad learnlist" id="learnlist"><h2>章节目录</h2><span class="footnote learn-course-progress-label">课程总进度</span><div id="learn-progress">${bar(progress(c))}</div><hr class="rule">${c.chapters.map((v,i)=>`<a class="row ${v.id===chid?'active':''}" href="${href('learn',id,v.id)}">${ic(mark(id,v.id).done?'check':v.kind==='video'?'video':'ppt')}<span>${i+1}. ${esc(v.title)}</span></a>`).join('')}</aside><div class="panel pad media"><div class="labelrow subheading"><h2>${esc(ch.title)}</h2><span id="learn-status">${chip(m.done?'已完成':'学习中',m.done?'success':'')}</span></div>${ch.kind==='video'?lessonVideo(c,ch,Math.floor(100*fraction(c,ch,m))):`<div class="slide-stage" id="slide-stage" data-media-stage><div class="watermarked-media"><div class="deck" id="deck"></div>${learningWatermark()}</div><div class="media-bar"><div class="pages"><button class="iconbtn" data-act="slide-prev" aria-label="上一页">${ic('left')}</button><span id="page-num"></span><button class="iconbtn" data-act="slide-next" aria-label="下一页">${ic('chevr')}</button></div>${slideFullscreenButton()}</div></div><p class="footnote" id="slide-rule">每页阅读 ${c.dwell} 秒后计入完成。可用 ← → 或 PageUp / PageDown 翻页。</p>`}${c.chapters.length>1?`<nav class="lesson-navigation" aria-label="章节切换">
+ const ix=c.chapters.indexOf(ch),m=mark(id,chid);return cardHead(c.title,`第 ${ix+1} 节 / 共 ${c.chapters.length} 节 · ${ch.title}`,linkBtn('课程详情',courseLink(c),'back'))+`<div class="learnlayout"><aside class="panel pad learnlist" id="learnlist"><h2>章节目录</h2><span class="footnote learn-course-progress-label">课程总进度</span><div id="learn-progress">${bar(progress(c))}</div><hr class="rule">${c.chapters.map((v,i)=>`<a class="row ${v.id===chid?'active':''}" href="${href('learn',id,v.id)}">${ic(mark(id,v.id).done?'check':v.kind==='video'?'video':'ppt')}<span>${i+1}. ${esc(v.title)}</span></a>`).join('')}</aside><div class="panel pad media"><div class="labelrow subheading"><h2>${esc(ch.title)}</h2><span id="learn-status">${chip(m.done?'已完成':'学习中',m.done?'success':'')}</span></div>${ch.kind==='video'?lessonVideo(c,ch,Math.floor(100*fraction(c,ch,m))):`<div class="slide-stage" id="slide-stage" data-media-stage><div class="watermarked-media"><div class="deck" id="deck"></div>${learningWatermark()}</div><div class="media-bar"><div class="pages"><button class="iconbtn" data-act="slide-prev" aria-label="上一页">${ic('left')}</button><span id="page-num"></span><button class="iconbtn" data-act="slide-next" aria-label="下一页">${ic('chevr')}</button></div>${slideFullscreenButton()}</div></div><p class="footnote" id="slide-rule">每页阅读 ${c.dwell} 秒后计入完成。可用 ← → 或 PageUp / PageDown 翻页。</p>`} ${c.chapters.length>1?`<nav class="lesson-navigation" aria-label="章节切换">
      <button type="button" class="btn mobile-catalog" data-act="catalog-toggle">${ic('menu')}目录</button>
      ${ix<c.chapters.length-1?linkBtn('下一节',href('learn',id,c.chapters[ix+1].id),'chevr',true):''}
-    </nav>`:''}</div></div>${learningTools(c,ch)}`
+    </nav>`:''}${platformEnabled()&&progress(c)===100?`<div class="actions course-social-actions">${btn('去测验','quiz-open','task',true,`data-id="${esc(id)}"`)}${btn('课程问答','discussion-open','notice',false,`data-id="${esc(id)}"`)}</div>`:''}</div></div>${learningTools(c,ch)}`
  }
  let mediaSession=null;
  function mergeRanges(r,a,b){if(!(b>a))return r;const s=[...r,[a,b]].sort((x,y)=>x[0]-y[0]),o=[];for(const x of s){const tail=o[o.length-1];if(tail&&x[0]<=tail[1]+.05)tail[1]=Math.max(tail[1],x[1]);else o.push([...x])}return o}

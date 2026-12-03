@@ -62,7 +62,7 @@ def quiz_view(db,user,course,editor=False):
     questions = [{k:q[k] for k in ("type","prompt","options")} for q in quiz["questions"]]
     history = [dict(attempt) for attempt in db.execute(
         """SELECT score,passed,created FROM quiz_attempts
-           WHERE person=? AND course=? AND quiz_revision=? ORDER BY rowid DESC""",
+           WHERE person=? AND course=? AND quiz_revision=? ORDER BY created DESC""",
         (user["id"],course["id"],row["revision"]))]
     return dict(enabled=True,questions=questions,revision=row["revision"],passing=quiz["passing"],
                 maxAttempts=quiz["maxAttempts"],history=history,

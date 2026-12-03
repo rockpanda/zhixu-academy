@@ -1,8 +1,8 @@
 """Announcements, moderation, course review and settings."""
 import json
 
-from model import (ID, PUBLISH, SUPER, audit, catalog_names, course_row, dumps, has, notify,
-                   owns_scope, require, shared, today)
+from model import (ID, PUBLISH, SUPER, audit, catalog_names, course_row, dumps, grants_of, has,
+                   is_super, notify, owns_scope, require, shared, today)
 
 DEFAULT_SETTINGS = {
     "discussion": True,
@@ -16,7 +16,8 @@ DEFAULT_SETTINGS = {
 
 
 def operations_manager(user):
-    return user["role"] == SUPER or (user["scope"] == "all" and has(user, PUBLISH))
+    return is_super(user) or any(
+        PUBLISH in grant["permissions"] and grant["scope"] == "all" for grant in grants_of(user))
 
 
 def text(value, maximum, label, optional=False):
@@ -33,7 +34,7 @@ def audience(db, value):
 
 def stored_rows(db, table):
     return [dict(json.loads(row["body"]), id=row["id"], revision=row["revision"])
-            for row in db.execute(f"SELECT * FROM {table} ORDER BY rowid DESC")]
+            for row in db.execute(f"SELECT * FROM {table} ORDER BY id DESC")]
 
 
 def save_item(db, table, data, body):
@@ -56,6 +57,39 @@ def save_item(db, table, data, body):
 def settings(db):
     row = db.execute("SELECT body,revision FROM site_settings WHERE id=1").fetchone()
     return {**DEFAULT_SETTINGS,**json.loads(row["body"]),"revision":row["revision"]} if row else dict(DEFAULT_SETTINGS, revision=1)
+
+
+def save_site_settings(db, actor, data):
+    require(is_super(actor), "仅超级管理员可以修改全站设置。", 403)
+    current = settings(db)
+    revision = current.pop("revision")
+    require(type(data.get("revision")) is int and data["revision"] == revision,
+            "设置已更新，请刷新后重试。", 409)
+    body = dict(DEFAULT_SETTINGS)
+    body["discussion"] = current.get("discussion", True)
+    body["ratings"] = current.get("ratings", True)
+    body["videoDownload"] = current.get("videoDownload", True)
+    threshold = data.get("threshold", body["threshold"])
+    dwell = data.get("dwell", body["dwell"])
+    require(type(threshold) is int and 50 <= threshold <= 100, "完成阈值需为 50–100。")
+    require(type(dwell) is int and 1 <= dwell <= 120, "课件停留秒数需为 1–120。")
+    body["threshold"] = threshold
+    body["dwell"] = dwell
+    days = data.get("courseTrashRetentionDays", body["courseTrashRetentionDays"])
+    require(type(days) is int and days in (0, 7, 30, 90), "请选择回收站保留天数。")
+    body["courseTrashRetentionDays"] = days
+    reminders = data.get("reminderDays", body["reminderDays"])
+    require(isinstance(reminders, list) and 1 <= len(reminders) <= 5, "催办提前提醒天数无效。")
+    cleaned = []
+    for day in reminders:
+        require(type(day) is int and 0 <= day <= 30, "催办天数需为 0–30。")
+        cleaned.append(day)
+    body["reminderDays"] = cleaned
+    db.execute("""INSERT INTO site_settings(id,body,revision) VALUES(1,?,?)
+                  ON CONFLICT(id) DO UPDATE SET body=excluded.body,revision=excluded.revision""",
+               (dumps(body), revision + 1))
+    audit(db, actor, "更新全站设置", "site_settings")
+    return {"ok": True}
 
 
 def announcements(db, user):
@@ -177,7 +211,7 @@ def reject_course(db,user,data):
 
 
 def audit_rows(db, user, requested_page=""):
-    require(user["role"] == SUPER, "仅超级管理员可以查看操作日志。", 403)
+    require(is_super(user), "仅超级管理员可以查看操作日志。", 403)
     if not requested_page:
         return [dict(row) for row in db.execute("SELECT * FROM events ORDER BY id DESC LIMIT 300")]
 

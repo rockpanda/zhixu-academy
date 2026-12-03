@@ -2,7 +2,7 @@
 import datetime as dt
 import json
 
-from model import ID, PUBLISH, SUPER, audit, course_row, dumps, has, owns_scope, require, save_course
+from model import ID, PUBLISH, audit, course_row, dumps, has, is_super, owns_scope, require, save_course
 from operations import settings
 
 
@@ -23,7 +23,7 @@ def organize_courses(db, actor, data):
     operation = data.get("operation")
     require(operation in ("pin", "unpin", "delete", "restore", "purge"), "课程操作无效。")
     if operation == "purge":
-        require(actor["role"] == SUPER, "仅超级管理员可以永久删除课程。", 403)
+        require(is_super(actor), "仅超级管理员可以永久删除课程。", 403)
         require(data.get("confirm") is True, "请确认永久删除。")
     items = data.get("items")
     require(isinstance(items, list) and len(items) == 1, "每次只能操作一门课程。")
@@ -67,7 +67,7 @@ def purge_course(db, actor, key, action):
 
 
 def save_trash_retention(db, actor, data):
-    require(actor["role"] == SUPER, "仅超级管理员可以设置自动清理。", 403)
+    require(is_super(actor), "仅超级管理员可以设置自动清理。", 403)
     days = data.get("days")
     require(type(days) is int and days in (0, 7, 30, 90), "请选择保留天数。")
     config = settings(db)

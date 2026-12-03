@@ -1,9 +1,9 @@
 
  let editDraft=null,editorKey='',editorRoute='',editorStep=0,uploading=false;
- const editorSteps=['基本信息','章节与资源','学习规则','预览发布'];
+ const editorSteps=['基本信息','章节与资源','可见范围','预览发布'];
  const courseUploadMaxBytes=connected?.courseUploadMaxBytes??1024**3;
  const courseUploadLimit=`${courseUploadMaxBytes/1024**3} GiB`;
- const scopedTasks=()=>S.tasks.filter(t=>S.managedTasks?S.managedTasks.includes(t.id):S.role!=='部门管理员'||(t.source===myDept&&t.people.every(id=>people.find(p=>p[0]===id)?.[2]===myDept)));
+ const scopedTasks=()=>S.tasks.filter(t=>S.managedTasks?S.managedTasks.includes(t.id):S.role!=='部门管理员'||(leadDepts().includes(t.source)&&t.people.every(id=>leadDepts().includes(people.find(p=>p[0]===id)?.[2]))));
  function table(head,body){return `<div class="tablewrap"><table><thead><tr>${head.map(v=>`<th>${esc(v)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`}
  function newDraft(){return {id:uid(),art:'cloud',title:'',category:subjects.includes('技术研发')?'技术研发':subjects[0],author:displayName,owner:'me',dept:myDept,intro:'',chapters:[],tags:[],visible:'全公司',threshold:S.siteSettings?.threshold||90,dwell:S.siteSettings?.dwell||2,download:false,status:'草稿',date:day(),version:0}}
  function courseStatus(course,includeRevision=true) {
@@ -49,11 +49,11 @@
   const hasVideo = selected.chapters.some(chapter => chapter.kind === 'video');
   const hasSlides = selected.chapters.some(chapter => chapter.kind === 'slides');
   if (hasVideo) {
-   rules.push(['视频', `有效观看达到 ${selected.threshold}%`]);
+   rules.push(['视频', `有效观看达到 ${selected.threshold}%（全站规则）`]);
    rules.push(['视频下载', selected.download ? '允许学员下载视频' : '仅在线播放']);
   }
   if (hasSlides) {
-   rules.push(['课件', `逐页阅读，每页至少停留 ${selected.dwell} 秒，仅在线预览`]);
+   rules.push(['课件', `逐页阅读，每页至少停留 ${selected.dwell} 秒（全站规则），仅在线预览`]);
   }
   const factsHTML = rows => `<dl class="admin-course-facts">${rows.map(([label, value]) =>
    `<div><dt>${esc(label)}</dt><dd>${esc(value || '未填写')}</dd></div>`).join('')}</dl>`;
@@ -76,7 +76,8 @@
   const controls = canReview&&(S.edits[id]||selected).status==='待审核'?
    btn('退回审核','reject-course','back',false,`data-id="${esc(id)}"`):'';
   const learn = canLearn?linkBtn('开始学习', learnLink(selected), 'play', true):'';
-  const actions = `<div class="actions">${back}${learn}${linkBtn('编辑课程', href('editor', id), 'edit', !republish&&!publish)}${republish}${controls}${publish}</div>`;
+  const social = platformEnabled()?`${btn('问答','discussion-open','notice',false,`data-id="${esc(id)}"`)}${canPublish()?btn('配置测验','quiz-edit','edit',false,`data-id="${esc(id)}"`):''}`:'';
+  const actions = `<div class="actions">${back}${learn}${social}${linkBtn('编辑课程', href('editor', id), 'edit', !republish&&!publish)}${republish}${controls}${publish}</div>`;
 
   return `<div class="admin-course-detail">
    ${cardHead(selected.title, '', actions)}
@@ -112,7 +113,7 @@
  };
  let adminCourseSort='newest', courseTrash=false;
  const courseToolsAvailable=()=>!!connected&&canPublish()&&Array.isArray(S.deletedCourses);
- const canPurgeCourses=()=>courseToolsAvailable()&&S.role==='超级管理员';
+ const canPurgeCourses=()=>courseToolsAvailable()&&isSuperAdmin();
  const recycledCourses=()=>courseToolsAvailable()?S.deletedCourses.filter(scope).sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt)):[];
 
  function courseManagementSort() {
@@ -285,7 +286,7 @@
     : empty('暂无可管理课程。');
    return `<div class="admin-course-page">
     ${cardHead(courseTrash?'课程回收站':'课程管理',`共 ${courses.length} 门课程${courseTrash?(S.siteSettings?.courseTrashRetentionDays?` · 保留 ${S.siteSettings.courseTrashRetentionDays} 天`:' · 自动清理已关闭'):''}`,headerActions)}
-    ${courseTrash?'':draftConversionNotice()}${list}
+    ${courseTrash?'':courseModuleTabs('courses')}${courseTrash?'':draftConversionNotice()}${list}
    </div>`;
   }
   const existing=course(id);if(id!=='new'&&(!existing||!scope(existing)))return empty('无权编辑此课程。');
@@ -314,21 +315,10 @@
     : `<span class="${classes}"${state}>${text}</span>`;
   }).join('');
   let fields='';
-  if(editorStep===0)fields=`<div class="formgrid"><label class="field">课程名称<input id="ed-title" value="${esc(d.title)}" maxlength="60" required placeholder="输入课程名称"></label><label class="field">主讲人<input id="ed-author" value="${esc(d.author)}" required maxlength="30"></label><label class="field">课程分类<select id="ed-category">${subjects.map(v=>opt(v,d.category)).join('')}</select></label><label class="field">发布部门<select id="ed-dept" ${allAdmin()?'':'disabled'}>${depts.map(v=>opt(v,d.dept)).join('')}</select></label></div><label class="field">课程简介<textarea id="ed-intro" required maxlength="600" placeholder="说明适用对象，以及学完后能做什么。">${esc(d.intro)}</textarea></label>`;
+  if(editorStep===0)fields=`<div class="formgrid"><label class="field">课程名称<input id="ed-title" value="${esc(d.title)}" maxlength="60" required placeholder="输入课程名称"></label><label class="field">主讲人<input id="ed-author" value="${esc(d.author)}" required maxlength="30"></label><label class="field">课程分类<select id="ed-category">${subjects.map(v=>opt(v,d.category)).join('')}</select></label><label class="field">发布部门<select id="ed-dept" ${allAdmin()||leadDepts().length>1?'':'disabled'}>${(allAdmin()?depts:leadDepts()).map(v=>opt(v,d.dept)).join('')}</select></label></div><label class="field">课程简介<textarea id="ed-intro" required maxlength="600" placeholder="说明适用对象，以及学完后能做什么。">${esc(d.intro)}</textarea></label>`;
   if(editorStep===0&&tags.length)fields+=`<fieldset class="permission-options"><legend>课程标签</legend><div class="formgrid">${tags.map(tag=>`<label class="check"><input type="checkbox" name="course-tags" value="${esc(tag)}" ${d.tags?.includes(tag)?'checked':''}>${esc(tag)}</label>`).join('')}</div></fieldset>`;
   if(editorStep===1)fields=chapterResourcesView(d);
   if(editorStep===2)fields=`<div class="editor-rule-grid">
-   <fieldset class="editor-rule-group">
-    <legend>完成条件</legend>
-    <div class="editor-rule-thresholds">
-     <label class="field">视频有效观看比例（%）
-      <input id="ed-threshold" type="number" min="1" max="100" step="1" value="${d.threshold}" required>
-     </label>
-     <label class="field">课件每页最短停留（秒）
-      <input id="ed-dwell" type="number" min="1" max="3600" step="1" value="${d.dwell}" required>
-     </label>
-    </div>
-   </fieldset>
    <fieldset class="editor-rule-group">
     <legend>可见范围与权限</legend>
     <label class="field">课程可见范围
@@ -340,7 +330,7 @@
     </div>
    </fieldset>
   </div>`;
-  if(editorStep===3)fields=`<div class="detailhead"><div class="detailart">${courseArt(d)}</div><div><span class="chip">${esc(d.category)}</span><h2>${esc(d.title)}</h2><p>${esc(d.intro)}</p><small>${esc(d.author)} · ${esc(d.dept)} · ${esc(d.visible)}可见</small></div></div><hr class="rule"><h3>章节预览</h3>${d.chapters.map((c,i)=>`<div class="row"><span class="tileicon">${ic(c.kind==='video'?'video':'ppt')}</span><span class="grow">${i+1}. ${esc(c.title)} ${chapterConversionStatus(c)}</span>${action('预览','preview-resource',`data-index="${i}"`)}</div>`).join('')}<p class="prompt">视频有效观看比例 ${d.threshold}% · 课件每页停留 ${d.dwell} 秒 · ${d.download?'视频允许下载':'视频在线播放'} · PPT 仅在线预览</p>`;
+  if(editorStep===3)fields=`<div class="detailhead"><div class="detailart">${courseArt(d)}</div><div><span class="chip">${esc(d.category)}</span><h2>${esc(d.title)}</h2><p>${esc(d.intro)}</p><small>${esc(d.author)} · ${esc(d.dept)} · ${esc(d.visible)}可见</small></div></div><hr class="rule"><h3>章节预览</h3>${d.chapters.map((c,i)=>`<div class="row"><span class="tileicon">${ic(c.kind==='video'?'video':'ppt')}</span><span class="grow">${i+1}. ${esc(c.title)} ${chapterConversionStatus(c)}</span>${action('预览','preview-resource',`data-index="${i}"`)}</div>`).join('')}<p class="prompt">全站规则：视频有效观看比例 ${S.siteSettings?.threshold??d.threshold}% · 课件每页停留 ${S.siteSettings?.dwell??d.dwell} 秒 · ${d.download?'视频允许下载':'视频在线播放'} · PPT 仅在线预览</p>`;
   return cardHead(id==='new'?'新建课程':'编辑课程',id==='new'?'设置课程内容和发布范围。':`${existing.title} · ${existing.status}`,linkBtn('课程列表',href('editor'),'back'))+`<div class="panel pad"><nav class="steps" aria-label="课程编辑步骤">${steps}</nav><h2>${editorSteps[editorStep]}</h2>${d.reviewNote?`<p class="prompt">审核退回　${esc(d.reviewNote)}</p>`:''}<form id="editor-form">${fields}${conversionSummary(d.chapters,'editor')}<hr class="rule"><div class="editor-actions">
       ${btn('保存草稿','save-draft','save')}
       <div class="editor-step-actions">
@@ -352,13 +342,13 @@
  function captureDraft(validate){const d=editDraft;if(!d)return false;const f=document.getElementById('editor-form');if(!f)return false;if(validate&&!f.reportValidity())return false;const val=id=>document.getElementById(id)?.value.trim();
   if(editorStep===0){d.title=val('ed-title');d.author=val('ed-author');d.category=val('ed-category');d.dept=val('ed-dept');d.intro=val('ed-intro');d.tags=[...f.querySelectorAll('[name=course-tags]:checked')].map(input=>input.value);if(validate&&(!d.title||!d.author||!d.intro)){toast('请填写课程名称、主讲人和简介');return false}}
   if(editorStep===1&&validate&&!d.chapters.length){toast('请先添加至少一个章节');return false}
-  if(editorStep===2){d.threshold=Number(val('ed-threshold'));d.dwell=Number(val('ed-dwell'));d.visible=val('ed-visible');d.download=document.getElementById('ed-download').checked;const featured=document.getElementById('ed-featured');if(featured)d.featured=featured.checked}
+  if(editorStep===2){d.visible=val('ed-visible');d.download=document.getElementById('ed-download').checked;const featured=document.getElementById('ed-featured');if(featured)d.featured=featured.checked}
   return true
  }
  function persistDraft(publish){if(uploading||!editDraft||!canEdit()||!captureDraft(publish))return;const d=structuredClone(editDraft),old=course(d.id);if(old&&!scope(old))return;if(!d.title){toast('请先填写课程名称');return}
   d.chapters.forEach(chapter=>{chapter.title=chapter.title.trim();});
   if(d.chapters.some(chapter=>!chapter.title)){toast('请填写章节名称');return}
-  if(publish&&(!d.intro||!d.author||!d.chapters.length||d.threshold<1||d.threshold>100||d.dwell<1||d.dwell>3600)){toast('请补齐课程信息、章节和学习规则');return}
+  if(publish&&(!d.intro||!d.author||!d.chapters.length)){toast('请补齐课程信息和章节');return}
   const approval=publish&&!canPublish();d.status=publish?(approval?'待审核':'已发布'):'草稿';d.date=day();
   if(['已发布','已下架'].includes(old?.status)&&(!publish||approval)){S.edits[d.id]=d}
   else{if(publish&&!approval)d.version=(old?.version||0)+1;if(old)S.courses[S.courses.indexOf(old)]=d;else S.courses.unshift(d);delete S.edits[d.id]}
@@ -538,11 +528,11 @@
  }
  function assignment(){
   if(!canAssign())return;
-  const courses=S.courses.filter(c=>c.status==='已发布'&&(allAdmin()||c.visible==='全公司'||c.visible===myDept));
+  const courses=S.courses.filter(c=>c.status==='已发布'&&(allAdmin()||c.visible==='全公司'||leadDepts().includes(c.visible)||leadDepts().includes(c.dept)));
   if(!courses.length){toast('请先发布一门课程');return}
   const assignable=S.assignable?new Set(S.assignable):null;
   const options=people.filter(person=>assignable?assignable.has(person[0]):scopedPerson(person));
-  const departments=depts.filter(d=>allAdmin()||d===myDept);
+  const departments=depts.filter(d=>allAdmin()||leadDepts().includes(d));
   modal('指派学习任务',`<form id="assign-form">
    <label class="field">必修课程<select name="course">${courses.map(c=>opt(c.id,'',c.title)).join('')}</select></label>
    <div class="formgrid">
@@ -650,7 +640,7 @@
  }
  function reportFilters(people) {
   const courses=reportable(), courseIds=new Set(courses.map(c=>c.id)), personIds=new Set(people.map(p=>p[0]));
-  const departments=depts.filter(dept=>dataScope()!=='department'||dept===myDept);
+  const departments=depts.filter(dept=>dataScope()!=='department'||leadDepts().includes(dept));
   const tasks=S.tasks.filter(task=>courseIds.has(task.course)&&
    (!transient.reportCourse||task.course===transient.reportCourse)&&task.people.some(id=>personIds.has(id)));
   const filters=[

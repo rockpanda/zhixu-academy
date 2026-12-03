@@ -5,7 +5,7 @@ from pathlib import Path
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 
-from model import (ASSET, COVER_TYPES, EDIT, audit, course_row, dumps, has, owns_scope, require)
+from model import (ASSET, COVER_TYPES, EDIT, audit, course_row, dumps, grants_of, has, owns_scope, require)
 from pptx_preview import NO_PREVIEW_MESSAGE, PreviewError, legacy_slide_count
 
 PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -17,9 +17,13 @@ def shareable(row):
     return mime in (PDF, PPTX) or mime.startswith("video/")
 
 
+def manages_all_media(user):
+    return any(EDIT in grant["permissions"] and grant["scope"] == "all" for grant in grants_of(user))
+
+
 def library_accessible(user, row):
     """Editors may open shared course media from the library before attaching."""
-    return has(user, EDIT) and (user["scope"] == "all" or row["owner"] == user["id"] or shareable(row))
+    return has(user, EDIT) and (manages_all_media(user) or row["owner"] == user["id"] or shareable(row))
 
 
 def details(db, key):
@@ -113,7 +117,7 @@ def asset_index(db, user):
 
 def reusable(user, row, indexed):
     return has(user, EDIT) and (
-        user["scope"] == "all" or row["owner"] == user["id"] or row["id"] in indexed or shareable(row))
+        manages_all_media(user) or row["owner"] == user["id"] or row["id"] in indexed or shareable(row))
 
 
 def all_references(db, key):
@@ -158,7 +162,7 @@ def library(db,user):
     for row in db.execute("SELECT body,draft FROM courses"):
         for raw in filter(None, (row["body"], row["draft"])):
             referenced |= referenced_assets(json.loads(raw)) - {None}
-    rows = db.execute("SELECT a.*, d.body FROM assets a LEFT JOIN asset_details d ON a.id=d.asset ORDER BY a.rowid DESC")
+    rows = db.execute("SELECT a.*, d.body FROM assets a LEFT JOIN asset_details d ON a.id=d.asset ORDER BY a.id DESC")
     items = []
     for row in rows:
         if not reusable(user,row,indexed):
@@ -171,7 +175,7 @@ def library(db,user):
                           quickPreview=row["type"] == PPTX and has_pptx_preview(meta),
                           courses=courses,
                           attachable=shareable(row),
-                          deletable=(user["scope"] == "all" or row["owner"] == user["id"]) and row["id"] not in referenced))
+                          deletable=(manages_all_media(user) or row["owner"] == user["id"]) and row["id"] not in referenced))
     return items
 
 
@@ -193,7 +197,7 @@ def delete_asset(db, user, data, media_dir):
     require(isinstance(key, str) and ASSET.fullmatch(key), "资源编号无效。")
     row = db.execute("SELECT * FROM assets WHERE id=?", (key,)).fetchone()
     require(row and reusable(user, row, asset_index(db, user)), "无权管理该资源。", 403)
-    require(user["scope"] == "all" or row["owner"] == user["id"], "仅上传者或全公司管理员可删除资源。", 403)
+    require(manages_all_media(user) or row["owner"] == user["id"], "仅上传者或全公司管理员可删除资源。", 403)
     refs = all_references(db, key)
     require(not refs, "仍有课程引用该资源，请先从课程中移除后再删除。", 409)
     status = details(db, key).get("status")

@@ -12,7 +12,7 @@ const depts=globalThis.academyServer?.depts||['解决方案部','研发中心','
 const connected=globalThis.academyServer||null;
 const tags=connected?.tags||[];
 const people=connected?.people||[['me','林悦','解决方案部'],['p2','赵一凡','解决方案部'],['p3','周舟','研发中心'],['p4','程远','研发中心'],['p5','方圆','运营中心'],['p6','谢宁','培训中心']];
-const roles=['学员','培训管理员','部门管理员','讲师/内容作者','审计/领导只读','超级管理员'];
+const roles=['普通用户','培训管理员','部门管理员','审计只读','超级管理员'];
 const day=(d=0)=>{const t=new Date();t.setTime(Date.now()+d*86400000);return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(t)};
 const mkCourse=(a,i)=>({id:a[0],art:a[0],title:a[1],category:a[2],author:a[3],dept:a[4],intro:a[5],status:'已发布',visible:'全公司',owner:'staff',date:day(-i-1),version:1,download:false,threshold:90,dwell:2,chapters:[
  {id:'v',kind:'video',title:a[6],src:'assets/'+a[0]+'.webm',duration:30},

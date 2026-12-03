@@ -63,7 +63,7 @@ class DeploymentPersistence(unittest.TestCase):
         executable.write_text(DOCKER_FIXTURE)
         executable.chmod(0o755)
         self.release = self.release_directory("new release")
-        self.data = self.home / ".local/share/zhixu-academy/data"
+        self.data = self.release / "data"
 
     def release_directory(self, name):
         release = self.root / name
@@ -92,6 +92,8 @@ class DeploymentPersistence(unittest.TestCase):
         (path / "media" / "lesson.pptx").write_bytes(b"test-original-pptx")
         (path / "media" / "intro.mp4").write_bytes(b"test-original-video")
         (path / "rendered" / "page-1.jpg").write_bytes(b"test-preview")
+        (path / ".academy-volume").write_text("pg\n")
+        # Retain a legacy SQLite snapshot so upgrades can still copy historical backups.
         with sqlite3.connect(path / "academy.sqlite3") as db:
             db.executescript("""
                 CREATE TABLE users(id TEXT PRIMARY KEY);
@@ -103,6 +105,7 @@ class DeploymentPersistence(unittest.TestCase):
             """)
 
     def verify_data(self, path):
+        self.assertTrue((path / ".academy-volume").is_file())
         with sqlite3.connect((path / "academy.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
             self.assertEqual(db.execute("SELECT id FROM users").fetchall(), [("learner",)])
             self.assertEqual(db.execute("SELECT id FROM courses").fetchall(), [("introduction",)])

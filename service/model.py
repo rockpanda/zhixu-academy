@@ -1,16 +1,18 @@
-"""SQLite storage and access rules for a pilot learning workspace."""
+"""PostgreSQL storage and access rules for a pilot learning workspace."""
 import base64
 import datetime as dt
 import hashlib
 import hmac
 import json
 import math
+import os
 import re
 import secrets
-import sqlite3
 import time
 import unicodedata
 from pathlib import Path
+
+import db as dbapi
 
 SUPER = "超级管理员"
 
@@ -21,10 +23,12 @@ LOGIN_COPY_DEFAULTS = {
 }
 TRAINER = "培训管理员"
 GLOBAL = {SUPER, TRAINER}
-AUDIT = "审计/领导只读"
+AUDIT = "审计只读"
 DEPT = "部门管理员"
-AUTHOR = "讲师/内容作者"
-LEARNER = "学员"
+LEARNER = "普通用户"
+ROLE_ORDER = (SUPER, TRAINER, DEPT, AUDIT, LEARNER)
+LEGACY_ROLES = {"讲师/内容作者"}
+SCOPE_RANK = {"own": 0, "department": 1, "all": 2}
 EDIT = "course.edit"
 PUBLISH = "course.publish"
 ASSIGN = "task.assign"
@@ -34,7 +38,6 @@ ROLE_DEFAULTS = {
     SUPER: ("all", PERMISSIONS),
     TRAINER: ("all", PERMISSIONS),
     DEPT: ("department", PERMISSIONS),
-    AUTHOR: ("own", (EDIT, REPORT)),
     LEARNER: ("own", ()),
     AUDIT: ("all", (REPORT,)),
 }
@@ -45,9 +48,9 @@ ACCOUNTS = [
     ("admin", "林悦", "解决方案部", "超级管理员"),
     ("trainer", "陈思", "培训中心", "培训管理员"),
     ("manager", "顾言", "解决方案部", DEPT),
-    ("author", "周明", "研发中心", AUTHOR),
-    ("student", "赵一凡", "解决方案部", "学员"),
-    ("engineer", "程远", "研发中心", "学员"),
+    ("author", "周明", "研发中心", DEPT),
+    ("student", "赵一凡", "解决方案部", LEARNER),
+    ("engineer", "程远", "研发中心", LEARNER),
     ("auditor", "沈远", "运营中心", AUDIT),
 ]
 BASE = Path(__file__).resolve().parent
@@ -97,63 +100,78 @@ def generate_password():
 def pw_hash(password, salt):
     return hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 310000).hex()
 
-def database(path):
-    db = sqlite3.connect(path, timeout=15)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA foreign_keys=ON")
-    return db
+def database(url=None):
+    """Open the PostgreSQL database. A Path selects an isolated test schema."""
+    if isinstance(url, Path):
+        return dbapi.connect(schema=dbapi.schema_for_path(url))
+    return dbapi.connect(url)
 
-def initialize(path, demo=True, admin_password=None):
-    db = database(path)
+
+def initialize(url=None, demo=True, admin_password=None, media_root=None, *, reset=False, seed=True):
+    if isinstance(url, Path):
+        media_root = media_root or (url.parent / "media")
+        schema = dbapi.schema_for_path(url)
+        if reset:
+            dbapi.reset_schema(schema=schema)
+        dbapi.ACTIVE_SCHEMA = schema
+        db = dbapi.connect(schema=schema)
+    else:
+        db = database(url)
     credentials = []
     try:
-        db.execute("PRAGMA journal_mode=WAL")
         db.executescript("""
-        CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY,name TEXT,dept TEXT,role TEXT,salt TEXT,pw TEXT);
+        CREATE TABLE IF NOT EXISTS users (
+            id TEXT PRIMARY KEY, name TEXT, dept TEXT, role TEXT, salt TEXT, pw TEXT,
+            status TEXT NOT NULL DEFAULT 'active', revision INTEGER NOT NULL DEFAULT 1
+        );
         CREATE TABLE IF NOT EXISTS role_policies (
-            role TEXT PRIMARY KEY, scope TEXT NOT NULL, permissions TEXT NOT NULL,
-            revision INTEGER NOT NULL
+            role TEXT PRIMARY KEY, scope TEXT NOT NULL, permissions TEXT NOT NULL, revision INTEGER NOT NULL
         );
         CREATE TABLE IF NOT EXISTS login_copy (
             id INTEGER PRIMARY KEY CHECK (id=1),
-            site_title TEXT NOT NULL,
-            form_title TEXT NOT NULL,
-            message TEXT NOT NULL,
-            revision INTEGER NOT NULL,
-            logo BLOB,
-            logo_mime TEXT
+            site_title TEXT NOT NULL, form_title TEXT NOT NULL, message TEXT NOT NULL,
+            revision INTEGER NOT NULL, logo BYTEA, logo_mime TEXT
         );
-        CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY,user TEXT REFERENCES users(id),expires REAL);
-        CREATE TABLE IF NOT EXISTS throttle (key TEXT PRIMARY KEY,count INTEGER,expires REAL);
-        CREATE TABLE IF NOT EXISTS courses (id TEXT PRIMARY KEY,body TEXT NOT NULL,draft TEXT,rev INTEGER NOT NULL DEFAULT 1);
-        CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY,body TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS records (person TEXT,course TEXT,chapter TEXT,body TEXT,PRIMARY KEY(person,course,chapter));
-        CREATE TABLE IF NOT EXISTS personal (person TEXT,kind TEXT,key TEXT,value TEXT,PRIMARY KEY(person,kind,key));
+        CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT REFERENCES users(id), expires DOUBLE PRECISION);
+        CREATE TABLE IF NOT EXISTS throttle (key TEXT PRIMARY KEY, count INTEGER, expires DOUBLE PRECISION);
+        CREATE TABLE IF NOT EXISTS courses (
+            id TEXT PRIMARY KEY, body TEXT NOT NULL, draft TEXT, rev INTEGER NOT NULL DEFAULT 1,
+            admin_pinned INTEGER NOT NULL DEFAULT 0, deleted_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, body TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS records (
+            person TEXT, course TEXT, chapter TEXT, body TEXT, PRIMARY KEY(person,course,chapter)
+        );
+        CREATE TABLE IF NOT EXISTS personal (
+            person TEXT, kind TEXT, key TEXT, value TEXT, PRIMARY KEY(person,kind,key)
+        );
         CREATE TABLE IF NOT EXISTS lesson_notes (
-            id INTEGER PRIMARY KEY,
+            id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
             person TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             course TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
-            chapter TEXT NOT NULL,
-            request_id TEXT NOT NULL,
-            value TEXT NOT NULL,
-            saved_at TEXT NOT NULL,
+            chapter TEXT NOT NULL, request_id TEXT NOT NULL, value TEXT NOT NULL, saved_at TEXT NOT NULL,
             UNIQUE(course,chapter,person,request_id)
         );
         CREATE INDEX IF NOT EXISTS lesson_notes_person ON lesson_notes(person,id DESC);
-        CREATE TABLE IF NOT EXISTS notices (id INTEGER PRIMARY KEY,person TEXT,title TEXT,body TEXT,date TEXT,seen INTEGER DEFAULT 0,tag TEXT,UNIQUE(person,tag));
-        CREATE TABLE IF NOT EXISTS assets (id TEXT PRIMARY KEY,owner TEXT,filename TEXT,type TEXT,size INTEGER);
-        CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY,actor TEXT,action TEXT,object TEXT,created TEXT);
-        CREATE TABLE IF NOT EXISTS catalog (
-            kind TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(kind,name)
+        CREATE TABLE IF NOT EXISTS notices (
+            id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+            person TEXT, title TEXT, body TEXT, date TEXT, seen INTEGER DEFAULT 0, tag TEXT,
+            UNIQUE(person,tag)
         );
+        CREATE TABLE IF NOT EXISTS assets (id TEXT PRIMARY KEY, owner TEXT, filename TEXT, type TEXT, size INTEGER);
+        CREATE TABLE IF NOT EXISTS events (
+            id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+            actor TEXT, action TEXT, object TEXT, created TEXT
+        );
+        CREATE TABLE IF NOT EXISTS catalog (kind TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(kind,name));
         CREATE TABLE IF NOT EXISTS announcements (
             id TEXT PRIMARY KEY, body TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1
         );
         CREATE TABLE IF NOT EXISTS discussions (
-            id INTEGER PRIMARY KEY, course TEXT NOT NULL, person TEXT NOT NULL,
+            id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+            course TEXT NOT NULL REFERENCES courses(id), person TEXT NOT NULL REFERENCES users(id),
             text TEXT NOT NULL, rating INTEGER, state TEXT NOT NULL DEFAULT 'pending',
-            created TEXT NOT NULL, reply TEXT NOT NULL DEFAULT '',
-            FOREIGN KEY(course) REFERENCES courses(id), FOREIGN KEY(person) REFERENCES users(id)
+            created TEXT NOT NULL, reply TEXT NOT NULL DEFAULT ''
         );
         CREATE UNIQUE INDEX IF NOT EXISTS review_once ON discussions(course,person) WHERE rating IS NOT NULL;
         CREATE INDEX IF NOT EXISTS course_discussions ON discussions(course,state);
@@ -193,22 +211,23 @@ def initialize(path, demo=True, admin_password=None):
             cost INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'pending', date TEXT NOT NULL
         );
         """)
-        db.execute("BEGIN IMMEDIATE")
-        course_columns = {row["name"] for row in db.execute("PRAGMA table_info(courses)")}
+        import sso_dingtalk
+        sso_dingtalk.ensure_sso_tables(db)
+        course_columns = dbapi.schema_columns(db, "courses")
         if "admin_pinned" not in course_columns:
             db.execute("ALTER TABLE courses ADD COLUMN admin_pinned INTEGER NOT NULL DEFAULT 0")
         if "deleted_at" not in course_columns:
             db.execute("ALTER TABLE courses ADD COLUMN deleted_at TEXT")
-        logo_columns = {row["name"] for row in db.execute("PRAGMA table_info(login_copy)")}
-        for column, kind in (("logo", "BLOB"), ("logo_mime", "TEXT")):
-            if column not in logo_columns:
-                db.execute(f"ALTER TABLE login_copy ADD COLUMN {column} {kind}")
-        columns = {row["name"] for row in db.execute("PRAGMA table_info(users)")}
-        if "status" not in columns:
+        user_columns = dbapi.schema_columns(db, "users")
+        if "status" not in user_columns:
             db.execute("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
-        if "revision" not in columns:
+        if "revision" not in user_columns:
             db.execute("ALTER TABLE users ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
-        if not db.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+        if "roles" not in user_columns:
+            db.execute("ALTER TABLE users ADD COLUMN roles TEXT")
+        if "managed_depts" not in user_columns:
+            db.execute("ALTER TABLE users ADD COLUMN managed_depts TEXT")
+        if seed and not db.execute("SELECT 1 FROM users LIMIT 1").fetchone():
             for login, name, dept, role in ACCOUNTS if demo else ACCOUNTS[:1]:
                 pw = (admin_password if login=="admin" else None) or generate_password()
                 salt = secrets.token_hex(16)
@@ -223,13 +242,16 @@ def initialize(path, demo=True, admin_password=None):
                 db.execute("INSERT INTO tasks VALUES(?,?)",(task["id"],dumps(task)))
                 for person in task["people"]:
                     notify(db, person, "收到新的学习任务", "请在 "+task["due"]+" 前完成「云平台产品与方案入门」。")
-        if db.execute("PRAGMA user_version").fetchone()[0] < 1:
+        version = dbapi.schema_version(db)
+        if version < 1:
             categories = set(CATEGORIES)
             departments = set() if catalog_names(db,"department") else set(DEPARTMENTS)
             departments.update(r[0] for r in db.execute("SELECT DISTINCT dept FROM users"))
             tags = set()
             for row in db.execute("SELECT body,draft FROM courses"):
-                for body in filter(None,row):
+                for body in (row["body"], row["draft"]):
+                    if not body:
+                        continue
                     course = json.loads(body)
                     categories.add(course["category"])
                     departments.update((course["dept"],course["visible"]))
@@ -238,12 +260,43 @@ def initialize(path, demo=True, admin_password=None):
             departments.discard("")
             categories.discard("")
             for kind, values in zip(CATALOG_KINDS,(categories,departments,tags)):
-                db.executemany("INSERT OR IGNORE INTO catalog VALUES(?,?)", ((kind,v) for v in sorted(values)))
-            db.execute("PRAGMA user_version=1")
-        if db.execute("PRAGMA user_version").fetchone()[0] < 2:
+                db.executemany("INSERT INTO catalog VALUES(?,?)", ((kind,v) for v in sorted(values)))
+            dbapi.set_schema_version(db, 1)
+            version = 1
+        if version < 2:
             from media import repair_pptx_page_counts
-            repair_pptx_page_counts(db, Path(path).parent / "media")
-            db.execute("PRAGMA user_version=2")
+            root = media_root or Path(os.environ.get("ACADEMY_DATA", "/data")) / "media"
+            repair_pptx_page_counts(db, root)
+            dbapi.set_schema_version(db, 2)
+            version = 2
+        if version < 3:
+            db.execute("UPDATE users SET role=?,revision=revision+1 WHERE role=?", (LEARNER, "学员"))
+            if db.execute("SELECT 1 FROM role_policies WHERE role=?", (LEARNER,)).fetchone():
+                db.execute("DELETE FROM role_policies WHERE role=?", ("学员",))
+            else:
+                db.execute("UPDATE role_policies SET role=? WHERE role=?", (LEARNER, "学员"))
+            dbapi.set_schema_version(db, 3)
+            version = 3
+        if version < 4:
+            if db.execute("SELECT 1 FROM role_policies WHERE role=?", (AUDIT,)).fetchone():
+                db.execute("DELETE FROM role_policies WHERE role=?", ("审计/领导只读",))
+            else:
+                db.execute("UPDATE role_policies SET role=? WHERE role=?", (AUDIT, "审计/领导只读"))
+            db.execute("UPDATE users SET role=? WHERE role=?", (AUDIT, "审计/领导只读"))
+            for row in db.execute("SELECT id,role,roles FROM users"):
+                roles = normalize_roles(row["role"] if not row["roles"] else json.loads(row["roles"]))
+                db.execute("UPDATE users SET role=?,roles=? WHERE id=?",
+                           (primary_role(roles), dumps(roles), row["id"]))
+            dbapi.set_schema_version(db, 4)
+            version = 4
+        if version < 5:
+            db.execute("DELETE FROM role_policies WHERE role=?", ("讲师/内容作者",))
+            for row in db.execute("SELECT id,role,roles FROM users"):
+                raw = json.loads(row["roles"]) if row["roles"] else [row["role"] or LEARNER]
+                roles = normalize_roles([item for item in raw if item not in LEGACY_ROLES] or [LEARNER])
+                db.execute("UPDATE users SET role=?,roles=? WHERE id=?",
+                           (primary_role(roles), dumps(roles), row["id"]))
+            dbapi.set_schema_version(db, 5)
         initialize_featured(db)
         db.commit()
     finally:
@@ -294,8 +347,112 @@ def notify(db, person, title, body, tag=None):
 def catalog_names(db, kind):
     return [row[0] for row in db.execute("SELECT name FROM catalog WHERE kind=? ORDER BY name",(kind,))]
 
+def normalize_roles(values):
+    if isinstance(values, str):
+        values = [part.strip() for part in values.replace("|", "、").split("、") if part.strip()]
+    require(isinstance(values, list) and values, "请选择角色。")
+    cleaned = []
+    for role in values:
+        require(isinstance(role, str), "角色格式无效。")
+        role = AUDIT if role.strip() == "审计/领导只读" else role.strip()
+        if role in LEGACY_ROLES:
+            continue
+        require(role in ROLE_DEFAULTS, "请选择有效角色。")
+        if role not in cleaned:
+            cleaned.append(role)
+    if LEARNER not in cleaned:
+        cleaned.append(LEARNER)
+    return sorted(cleaned, key=lambda role: ROLE_ORDER.index(role))
+
+
+def primary_role(roles):
+    return min(roles, key=lambda role: ROLE_ORDER.index(role))
+
+
+def load_roles(row):
+    raw = row.get("roles") if isinstance(row, dict) else None
+    if raw:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+        if isinstance(parsed, list) and parsed:
+            return normalize_roles(parsed)
+    role = row.get("role") if isinstance(row, dict) else None
+    return normalize_roles(role or LEARNER)
+
+
+def user_roles(user):
+    roles = user.get("roles")
+    if isinstance(roles, list) and roles:
+        return roles
+    return [user["role"]] if user.get("role") else [LEARNER]
+
+
+def is_super(user):
+    return SUPER in user_roles(user)
+
+
+def grants_of(user):
+    grants = user.get("grants")
+    if grants:
+        return grants
+    return [dict(role=user.get("role") or LEARNER, scope=user.get("scope") or "own",
+                 permissions=list(user.get("permissions") or []))]
+
+
+def load_managed_depts(row):
+    raw = None
+    if isinstance(row, dict):
+        raw = row.get("managedDepts")
+        if raw is None:
+            raw = row.get("managed_depts")
+    if isinstance(raw, str) and raw.strip():
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            raw = None
+    if isinstance(raw, list):
+        return [item for item in raw if isinstance(item, str) and item]
+    return []
+
+
+def managed_departments(user):
+    chosen = load_managed_depts(user)
+    if chosen:
+        return chosen
+    return [user["dept"]] if user.get("dept") else []
+
+
+def covers_department(user, dept):
+    return dept in managed_departments(user)
+
+
+def access_for(db, row):
+    roles = load_roles(row)
+    grants = []
+    for role in roles:
+        policy = role_policy(db, role)
+        grants.append(dict(role=role, scope=policy["scope"], permissions=list(policy["permissions"])))
+    permissions = []
+    for grant in grants:
+        for permission in grant["permissions"]:
+            if permission not in permissions:
+                permissions.append(permission)
+    meaningful = [grant for grant in grants if grant["permissions"]] or grants
+    scope = max(meaningful, key=lambda grant: SCOPE_RANK[grant["scope"]])["scope"]
+    return dict(row, roles=roles, role=primary_role(roles), grants=grants,
+                permissions=permissions, scope=scope, managedDepts=managed_departments(row))
+
+
+def public_account(row):
+    roles = load_roles(row)
+    return dict(id=row["id"], name=row["name"], dept=row["dept"], role=primary_role(roles),
+                roles=roles, managedDepts=managed_departments(row), status=row["status"], revision=row["revision"])
+
+
 def catalog_manager(u, kind):
-    return u["role"] == SUPER or (kind != "department" and u["scope"] == "all" and has(u, PUBLISH))
+    if is_super(u):
+        return True
+    return kind != "department" and any(
+        PUBLISH in grant["permissions"] and grant["scope"] == "all" for grant in grants_of(u))
 
 def audit(db,user,action,target):
     db.execute("INSERT INTO events(actor,action,object,created) VALUES(?,?,?,?)",(user["id"],action,target,dt.datetime.now(dt.timezone.utc).isoformat()))
@@ -309,13 +466,13 @@ def cover_matches(content, mime):
 
 def login_copy(db):
     row = db.execute(
-        "SELECT site_title AS siteTitle,form_title AS formTitle,message,revision,logo IS NOT NULL AS hasLogo FROM login_copy WHERE id=1"
+        'SELECT site_title AS "siteTitle",form_title AS "formTitle",message,revision,logo IS NOT NULL AS "hasLogo" FROM login_copy WHERE id=1'
     ).fetchone()
     return dict(row, hasLogo=bool(row["hasLogo"])) if row else dict(LOGIN_COPY_DEFAULTS, revision=0, hasLogo=False)
 
 
 def save_login_copy(db, actor, data):
-    require(actor["role"] == SUPER, "仅超级管理员可以修改登录页。", 403)
+    require(is_super(actor), "仅超级管理员可以修改登录页。", 403)
     current = login_copy(db)
     revision = data.get("revision")
     require(type(revision) is int and revision == current["revision"], "登录页文案已更新，请刷新后重试。", 409)
@@ -365,21 +522,59 @@ def role_policy(db, role):
     return dict(role=role, scope=scope, permissions=list(permissions), revision=1)
 
 def has(u, permission):
-    return permission in u["permissions"]
+    return any(permission in grant["permissions"] for grant in grants_of(u))
+
+def permission_covers_course(u, permission, c):
+    for grant in grants_of(u):
+        if permission not in grant["permissions"]:
+            continue
+        if grant["scope"] == "all" or (grant["scope"] == "department" and covers_department(u, c.get("dept"))):
+            return True
+        if grant["scope"] == "own" and u["id"] == c.get("owner"):
+            return True
+    return False
 
 def course_scope(u, c):
-    return (u["scope"] == "all"
-            or (u["scope"] == "department" and u["dept"] == c["dept"])
-            or (u["scope"] == "own" and u["id"] == c["owner"]))
+    return any(permission_covers_course(u, permission, c) for permission in PERMISSIONS)
 
 def owns_scope(u, c):
-    return allowed_editor(u) and course_scope(u, c)
+    return permission_covers_course(u, EDIT, c)
 
 def can_report(u,c):
-    return has(u, REPORT) and (course_scope(u,c) or (u["scope"] == "department" and shared(u,c)))
+    for grant in grants_of(u):
+        if REPORT not in grant["permissions"]:
+            continue
+        if grant["scope"] == "all":
+            return True
+        if grant["scope"] == "department" and (
+                covers_department(u, c.get("dept")) or c.get("visible") in ("全公司", *managed_departments(u)) or shared(u, c)):
+            return True
+        if grant["scope"] == "own" and u["id"] == c.get("owner"):
+            return True
+    return False
 
 def allowed_editor(u):
     return has(u, EDIT)
+
+def permission_covers_person(u, permission, person):
+    for grant in grants_of(u):
+        if permission not in grant["permissions"]:
+            continue
+        if grant["scope"] == "all" or (grant["scope"] == "department" and covers_department(u, person.get("dept"))):
+            return True
+        if grant["scope"] == "own" and u["id"] == person["id"]:
+            return True
+    return False
+
+def can_use_department(u, dept, existing=None):
+    for grant in grants_of(u):
+        if EDIT not in grant["permissions"] and PUBLISH not in grant["permissions"]:
+            continue
+        if grant["scope"] == "all" or (grant["scope"] == "department" and covers_department(u, dept)):
+            return True
+        if grant["scope"] == "own" and (dept == u["dept"] or (existing and dept == existing)):
+            return True
+    return False
 
 def course_row(db,key):
     r=db.execute("SELECT * FROM courses WHERE id=?",(key,)).fetchone()
@@ -387,21 +582,39 @@ def course_row(db,key):
     return r,json.loads(r["body"])
 
 def people_scope(u,p):
-    return u["scope"] != "department" or u["dept"] == p["dept"]
+    return permission_covers_person(u, REPORT, p) or permission_covers_person(u, ASSIGN, p)
 
 def can_assign_to(u, person):
-    return people_scope(u, person) and (u["scope"] != "own" or u["id"] == person["id"])
+    return permission_covers_person(u, ASSIGN, person)
+
+def can_assign_course(u, course):
+    for grant in grants_of(u):
+        if ASSIGN not in grant["permissions"]:
+            continue
+        if grant["scope"] == "all":
+            return True
+        if grant["scope"] == "department" and (
+                covers_department(u, course.get("dept"))
+                or course.get("visible") in ("全公司", *managed_departments(u)) or shared(u, course)):
+            return True
+        if shared(u, course):
+            return True
+    return False
 
 def can_manage_task(u, task, roster):
-    if not has(u, ASSIGN):
-        return False
-    if u["scope"] == "all":
-        return True
-    if u["scope"] == "department" and task["source"] != u["dept"]:
-        return False
-    if u["scope"] == "own" and task["creator"] != u["id"]:
-        return False
-    return all(p in roster and can_assign_to(u, roster[p]) for p in task["people"])
+    people = task.get("people") or []
+    for grant in grants_of(u):
+        if ASSIGN not in grant["permissions"]:
+            continue
+        if grant["scope"] == "all":
+            return True
+        led = set(managed_departments(u))
+        if grant["scope"] == "department" and task.get("source") in led and all(
+                p in roster and roster[p]["dept"] in led for p in people):
+            return True
+        if grant["scope"] == "own" and task.get("creator") == u["id"] and all(p == u["id"] for p in people):
+            return True
+    return False
 
 def local_id(u,p):
     return "me" if u["id"]==p else p
@@ -411,15 +624,15 @@ def completion(db,person,c,late,due):
     return bool(c["chapters"]) and all(marks.get(ch["id"],{}).get("done") and (late or marks[ch["id"]].get("completedAt",today())<=due) for ch in c["chapters"])
 
 def snapshot(db,u,reminder_days=(1,3)):
-    roster={r["id"]:dict(r) for r in db.execute(
-        "SELECT id,name,dept,role,status,revision FROM users ORDER BY id"
+    roster={r["id"]:public_account(r) for r in db.execute(
+        "SELECT id,name,dept,role,roles,managed_depts,status,revision FROM users ORDER BY id"
     )}
-    result=dict(role=u["role"],dataScope=u["scope"],permissions=u["permissions"],courses=[],edits={},
+    result=dict(role=u["role"],roles=u["roles"],grants=u["grants"],managedDepts=managed_departments(u),dataScope=u["scope"],permissions=u["permissions"],courses=[],edits={},
                 records={},tasks=[],fav=[],notes={},notices=[],touch={},managedTasks=[],assignable=[],courseStats={})
     result["featuredConfigured"] = True
     if has(u,PUBLISH):
         result["deletedCourses"] = []
-    if u["role"] == SUPER:
+    if is_super(u):
         result["accounts"] = list(roster.values())
         result["rolePolicies"] = [role_policy(db, role) for role in ROLE_DEFAULTS]
         result["loginCopy"] = login_copy(db)
@@ -427,8 +640,10 @@ def snapshot(db,u,reminder_days=(1,3)):
     if has(u, ASSIGN):
         result["assignable"] = [local_id(u, i) for i, p in roster.items()
                                 if p["status"] == "active" and can_assign_to(u, p)]
+    from operations import settings as site_settings
+    rules = site_settings(db)
     visible_courses={}
-    for r in db.execute("SELECT * FROM courses ORDER BY rowid DESC"):
+    for r in db.execute("SELECT * FROM courses ORDER BY id DESC"):
         c=json.loads(r["body"])
         manageable = has(u, PUBLISH) and owns_scope(u,c)
         if r["deleted_at"] is not None:
@@ -439,10 +654,12 @@ def snapshot(db,u,reminder_days=(1,3)):
             continue
         learnable = shared(u,c)
         if not (learnable or owns_scope(u,c) or can_report(u,c)
-                or (has(u, ASSIGN) and u["scope"] == "all" and c["status"] in ("已发布", "已下架"))):
+                or (any(ASSIGN in grant["permissions"] and grant["scope"] == "all" for grant in grants_of(u))
+                    and c["status"] in ("已发布", "已下架"))):
             continue
         visible_courses[c["id"]]=c
-        item=dict(c,owner=local_id(u,c["owner"]),revision=r["rev"])
+        item=dict(c,owner=local_id(u,c["owner"]),revision=r["rev"],
+                  threshold=rules["threshold"],dwell=rules["dwell"])
         if learnable:
             item["recommendationPinned"] = bool(r["admin_pinned"])
         if manageable:
@@ -450,12 +667,13 @@ def snapshot(db,u,reminder_days=(1,3)):
         result["courses"].append(item)
         if r["draft"] and owns_scope(u,c):
             draft=json.loads(r["draft"])
-            result["edits"][c["id"]]=dict(draft,owner=local_id(u,draft["owner"]),revision=r["rev"])
+            result["edits"][c["id"]]=dict(draft,owner=local_id(u,draft["owner"]),revision=r["rev"],
+                                           threshold=rules["threshold"],dwell=rules["dwell"])
     included = {u["id"] if i == "me" else i for i in result["assignable"]}
     included.add(u["id"])
     managed_pairs = set()
     due=dt.date.fromisoformat(today())
-    for r in db.execute("SELECT body FROM tasks ORDER BY rowid DESC"):
+    for r in db.execute("SELECT body FROM tasks ORDER BY id DESC"):
         t=json.loads(r["body"]); c=visible_courses.get(t["course"])
         if not c: continue
         managed = can_manage_task(u, t, roster)
@@ -506,7 +724,7 @@ def snapshot(db,u,reminder_days=(1,3)):
              if i in included or (has(u, REPORT) and u["scope"] != "own" and people_scope(u,p))]
     lists = {kind:catalog_names(db,kind) for kind in CATALOG_KINDS}
     result["catalogKinds"] = [kind for kind in CATALOG_KINDS if catalog_manager(u,kind)]
-    return dict(user={k:u[k] for k in ("id","name","role","dept")},state=result,people=members,
+    return dict(user={k:u[k] for k in ("id","name","role","roles","dept","managedDepts")},state=result,people=members,
                 depts=lists["department"],subjects=lists["category"],tags=lists["tag"])
 
 def validate_cover(db, user, asset, carried):
@@ -586,11 +804,13 @@ def save_course(db,u,v):
     require(isinstance(tags,list) and len(tags)<=10 and all(isinstance(t,str) for t in tags),
             "请最多选择 10 个课程标签。")
     require(set(tags) <= set(catalog_names(db,"tag")), "课程标签不存在，请刷新后重选。")
-    own_existing_dept = r and u["scope"] == "own" and d["dept"] == prior[0]["dept"]
-    require(d["dept"] in departments and (u["scope"] == "all" or d["dept"]==u["dept"] or own_existing_dept),"发布部门不在权限范围内。",403)
+    require(d["dept"] in departments and can_use_department(u, d["dept"], prior[0]["dept"] if r else None),
+            "发布部门不在权限范围内。",403)
     require(d["visible"] in departments|{"全公司"},"课程可见范围无效。")
-    d["threshold"]=int(raw.get("threshold",90));d["dwell"]=int(raw.get("dwell",2))
-    require(1<=d["threshold"]<=100 and 1<=d["dwell"]<=3600,"完成条件无效。")
+    from operations import settings as site_settings
+    rules = site_settings(db)
+    d["threshold"] = rules["threshold"]
+    d["dwell"] = rules["dwell"]
     carried_covers = {c.get("cover") for c in prior}
     carried_covers.update(ch.get("poster") for c in prior for ch in c["chapters"])
     chapters=list_chapters(db,u,raw.get("chapters",[]),prior,carried_covers)
@@ -639,6 +859,8 @@ def progress(db,u,v):
         n=float(value);require(math.isfinite(n),"学习进度值无效。");return min(upper,max(0,n))
     out=dict(old);out["updated"]=time.time()
     out["seconds"]=max(old.get("seconds",0),number(sent.get("seconds",0),8640000))
+    from operations import settings as site_settings
+    rules = site_settings(db)
     if ch["kind"]=="video":
         length=ch["duration"];intervals=sent.get("ranges",[]);require(isinstance(intervals,list) and len(intervals)<=4096,"学习片段过多。")
         merged=[]
@@ -650,13 +872,13 @@ def progress(db,u,v):
             if merged and a<=merged[-1][1]+0.05:merged[-1][1]=max(b,merged[-1][1])
             else:merged.append([a,b])
         out.update(position=number(sent.get("position",0),length),duration=length,ranges=merged)
-        done=sum(b-a for a,b in merged)>=length*c["threshold"]/100
+        done=sum(b-a for a,b in merged)>=length*rules["threshold"]/100
     else:
         count=len(ch["slides"]);times=sent.get("times",[]);require(isinstance(times,list) and len(times)<=count,"页码无效。")
         oldtimes=old.get("times",[])
         out["times"]=[max(oldtimes[i] if i<len(oldtimes) else 0,number(times[i] or 0,8640000) if i<len(times) else 0) for i in range(count)]
         out["page"]=int(number(sent.get("page",0),count-1))
-        done=all(t>=c["dwell"] for t in out["times"])
+        done=all(t>=rules["dwell"] for t in out["times"])
     out["done"]=bool(old.get("done") or done)
     if out["done"]:out.setdefault("completedAt",today())
     db.execute("INSERT OR REPLACE INTO records VALUES(?,?,?,?)",key+(dumps(out),))
@@ -674,17 +896,24 @@ def import_users(db, source):
     for lineno,row in enumerate(rows,2):
         account,name,dept,role=[(row.get(k) or "").strip() for k in ("账号","姓名","部门","角色")]
         require(ID.fullmatch(account) and account!="me" and account not in seen,f"第 {lineno} 行账号无效或重复。")
-        require(0<len(name)<=30 and 0<len(dept)<=40 and dept!="全公司" and role in ROLE_DEFAULTS,f"第 {lineno} 行姓名、部门或角色无效。")
+        try:
+            roles = normalize_roles(role)
+        except Problem as ex:
+            raise Problem(ex.status, f"第 {lineno} 行{ex}") from ex
+        require(0<len(name)<=30 and 0<len(dept)<=40 and dept!="全公司",f"第 {lineno} 行姓名或部门无效。")
         seen.add(account)
+        chosen = primary_role(roles)
         db.execute("INSERT OR IGNORE INTO catalog VALUES('department',?)",(dept,))
         old=db.execute("SELECT * FROM users WHERE id=?",(account,)).fetchone()
         if old:
-            if (old["name"],old["dept"],old["role"])!=(name,dept,role):
-                db.execute("UPDATE users SET name=?,dept=?,role=?,revision=revision+1 WHERE id=?",(name,dept,role,account))
-                db.execute("DELETE FROM sessions WHERE user=?",(account,));updated+=1
+            if (old["name"],old["dept"],load_roles(old))!=(name,dept,roles):
+                db.execute("UPDATE users SET name=?,dept=?,role=?,roles=?,revision=revision+1 WHERE id=?",
+                           (name,dept,chosen,dumps(roles),account))
+                db.execute("DELETE FROM sessions WHERE user_id=?",(account,));updated+=1
         else:
             pw,salt=generate_password(),secrets.token_hex(16)
-            db.execute("INSERT INTO users(id,name,dept,role,salt,pw) VALUES(?,?,?,?,?,?)",(account,name,dept,role,salt,pw_hash(pw,salt)))
-            creds.append((account,name,role,pw))
+            db.execute("INSERT INTO users(id,name,dept,role,roles,salt,pw) VALUES(?,?,?,?,?,?,?)",
+                       (account,name,dept,chosen,dumps(roles),salt,pw_hash(pw,salt)))
+            creds.append((account,name,chosen,pw))
     require(db.execute("SELECT 1 FROM users WHERE role=? AND status='active' LIMIT 1",(SUPER,)).fetchone(),"至少需要保留一名启用的超级管理员。")
     return creds,updated
