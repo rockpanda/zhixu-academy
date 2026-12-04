@@ -140,17 +140,56 @@
    panel('学习规则',platformForm('site-settings',fields,'保存全站设置'))+
    (S.loginCopy?loginCopyView():'');
  }
+ let dingtalkRemote=null;
+ let dingtalkSecretDraft='';
+ function rememberDingtalkForm(){
+  const form=document.querySelector('[data-operation="dingtalk-config"]');
+  if(!form||!S.dingtalkStatus)return;
+  const data=new FormData(form);
+  dingtalkSecretDraft=String(data.get('appSecret')||'');
+  S.dingtalkStatus=Object.assign({},S.dingtalkStatus,{
+   enabled:data.has('enabled'),
+   appKey:String(data.get('appKey')||''),
+   corpId:String(data.get('corpId')||'')
+  });
+ }
  function dingtalkSettingsView(){
   const map=S.dingtalkDeptMap||[];
-  const mapRows=map.map(item=>`<div class="formgrid dingtalk-map-row">
-    <label class="field">钉钉部门 ID<input data-ding-id maxlength="64" value="${esc(item.ding_dept_id)}"></label>
-    <label class="field">映射到部门<select data-ding-dept>${depts.map(d=>opt(d,item.dept_name)).join('')}</select></label>
+  const status=S.dingtalkStatus||{};
+  const saved=new Map(map.map(item=>[String(item.ding_dept_id), item.dept_name]));
+  const secretHint=status.hasSecret?'已保存，不修改请留空':'从钉钉应用里复制';
+  const ready=status.enabled&&status.hasSecret&&!status.mock?'<p class="footnote">登录页已经会出现「钉钉登录」。</p>':'';
+  const demo=status.mock?'<p class="footnote">当前是演示，不会连接真正的钉钉。</p>':'';
+  const form=`<form class="platform-form" data-operation="dingtalk-config">
+    <label class="check"><input name="enabled" type="checkbox" ${status.enabled?'checked':''}>允许用钉钉登录</label>
+    <label class="field">应用 Key<input name="appKey" maxlength="128" autocomplete="off" value="${esc(status.appKey||'')}"><small>打开钉钉应用，复制 AppKey。</small></label>
+    <label class="field">应用密钥<input name="appSecret" type="password" maxlength="256" autocomplete="new-password" value="${esc(dingtalkSecretDraft)}" placeholder="${esc(secretHint)}"><small>复制 AppSecret。保存后不再显示。</small></label>
+    <label class="field">企业 ID<input name="corpId" maxlength="128" autocomplete="off" value="${esc(status.corpId||'')}" placeholder="选填"><small>复制 CorpId。填上以后，只有本公司员工能登录。</small></label>
+    <p class="error" role="alert" hidden></p>
+    ${ready}${demo}
+    <div class="actions"><a class="btn" href="https://open-dev.dingtalk.com/" target="_blank" rel="noopener noreferrer">打开钉钉开放平台</a><button class="btn primary">保存</button></div>
+   </form>`;
+  const callback=status.redirectUri?`<div class="dingtalk-copy"><label class="field">回调地址<input id="dingtalk-callback" readonly value="${esc(status.redirectUri)}"></label>${btn('复制地址','dingtalk-copy')}</div>`:'<p class="footnote">请用员工实际打开的网址进入本页，地址会显示在这里。</p>';
+  const remoteRows=(dingtalkRemote||[]).map(item=>{
+   const chosen=saved.get(String(item.id))||(depts.includes(item.name)?item.name:'');
+   return `<div class="dingtalk-dept-row" data-ding-id="${esc(item.id)}"><span>${esc(item.name)}</span><select data-ding-dept aria-label="${esc(item.name)} 对应的部门">${opt('',chosen,'先不对应')}${depts.map(d=>opt(d,chosen)).join('')}</select></div>`;
+  }).join('');
+  const current=map.length?`<ul class="dingtalk-current">${map.map(item=>`<li>${esc(item.dept_name)}<span>钉钉部门 ${esc(item.ding_dept_id)}</span></li>`).join('')}</ul>`:'<p class="footnote">还没有对应。读取部门后，在下拉里选择。</p>';
+  const picker=dingtalkRemote?`${dingtalkRemote.length?`<div class="dingtalk-dept-head"><span>钉钉里的部门</span><span>本平台的部门</span></div>${remoteRows}<div class="actions">${btn('保存对应','dingtalk-map-save','save',true)}</div>`:'<p class="footnote">没有读到部门。</p>'}`:current;
+  const manualRows=map.map(item=>`<div class="formgrid dingtalk-map-row">
+    <label class="field">钉钉部门编号<input data-ding-id maxlength="64" value="${esc(item.ding_dept_id)}"></label>
+    <label class="field">对应到<select data-ding-dept>${depts.map(d=>opt(d,item.dept_name)).join('')}</select></label>
     ${action('移除','dingtalk-map-remove')}
    </div>`).join('');
-  return cardHead('钉钉设置','把钉钉里的部门对应到本平台的部门。没有对应关系的部门不能登录。')+
-   panel('部门映射',`<p class="footnote">部门名称来自部门管理。保存后立即用于钉钉登录。</p>
-    <div id="dingtalk-map-list">${mapRows||'<p class="footnote">暂无映射。</p>'}</div>
-    <div class="actions">${btn('添加映射','dingtalk-map-add','plus')}${btn('保存映射','dingtalk-map-save','save',true)}</div>`);
+  const departments=depts.length?`<div class="actions">${btn('读取钉钉部门','dingtalk-departments','',!dingtalkRemote)}${btn('手动填写编号','dingtalk-manual')}</div>${picker}
+    <div id="dingtalk-manual" hidden>
+     <div id="dingtalk-map-list">${manualRows}</div>
+     <div class="actions">${btn('添加一行','dingtalk-map-add','plus')}${btn('保存对应','dingtalk-map-save','save',true)}</div>
+    </div>`:`<p class="footnote">先把本平台的部门建好，再回来选择。</p><div class="actions">${linkBtn('去部门管理',href('departments'))}</div>`;
+  return cardHead('钉钉设置','员工可以用钉钉扫码登录。按顺序做完三步即可。')+
+   panel('1. 填写钉钉应用',form)+
+   panel('2. 把地址交给钉钉',`${callback}<ol class="dingtalk-guide"><li>打开刚才那个钉钉应用。</li><li>找到回调地址，粘贴上面的地址并保存。</li><li>打开通讯录的读取权限。</li></ol><div class="actions">${btn('检查是否连上','dingtalk-test')}</div>`)+
+   panel('3. 对应部门',`<p class="footnote">读取钉钉里的部门，再选择它对应到本平台的哪个部门。没选上的员工暂时不能登录。</p>${departments}`);
  }
 
  function pathsView(section,manage=false){
@@ -496,7 +535,13 @@
   const item=libraryFile(id);
   if(!item)return;
   if(String(item.mime||'').startsWith('video/')){
-   modal(item.filename,`<video class="library-preview-video" src="/api/media/${encodeURIComponent(item.id)}" controls></video>
+   if(!item.direct&&item.storage!=='ready'){
+    modal(item.filename,`<p class="footnote">${esc(resourceProgressLabel(item))}。完成后再预览。</p>`);
+    return;
+   }
+   const id=encodeURIComponent(item.id);
+   const src=item.direct?`/api/media/${id}`:`/api/stream/${id}/standard.mp4`;
+   modal(item.filename,`<video class="library-preview-video" src="${src}" controls playsinline preload="metadata"></video>
     <p class="footnote">${esc(resourceProgressLabel(item))}</p>`);
    return;
   }
@@ -677,6 +722,7 @@
   if(['announcement','live','reward'].includes(op))data.published=Boolean(data.published);
   if(op==='announcement')data.pinned=Boolean(data.pinned);
   if(op==='course-trash-settings')data.days=Number(data.days);
+  if(op==='dingtalk-config')data.enabled=Boolean(data.enabled);
   if(op==='site-settings'){
    data.threshold=Number(data.threshold);
    data.dwell=Number(data.dwell);
@@ -845,12 +891,42 @@
       break;
      }
      case 'path-remove':pathDialog((S.managedPaths||[]).find(p=>p.id===id),true);break;
+     case 'dingtalk-copy':{
+      const input=document.getElementById('dingtalk-callback');
+      const value=input?.value||'';
+      if(!value)break;
+      try{await navigator.clipboard.writeText(value);}
+      catch{input.focus();input.select();document.execCommand('copy');}
+      toast('地址已复制');
+      break;
+     }
+     case 'dingtalk-test':{
+      const result=await post('dingtalk-test',{});
+      toast(result.message||'已连上钉钉');
+      break;
+     }
+     case 'dingtalk-departments':{
+      rememberDingtalkForm();
+      const result=await post('dingtalk-departments',{});
+      dingtalkRemote=result.departments||[];
+      render();
+      toast(dingtalkRemote.length?`读到 ${dingtalkRemote.length} 个部门`:'没有读到部门');
+      break;
+     }
+     case 'dingtalk-manual':{
+      const box=document.getElementById('dingtalk-manual');
+      if(!box)break;
+      box.hidden=!box.hidden;
+      button.textContent=box.hidden?'手动填写编号':'收起手动填写';
+      if(!box.hidden)mountDropdowns(box);
+      break;
+     }
      case 'dingtalk-map-add':{
       const list=document.getElementById('dingtalk-map-list');
       if(!list)break;
       list.insertAdjacentHTML('beforeend',`<div class="formgrid dingtalk-map-row">
-        <label class="field">钉钉部门 ID<input data-ding-id maxlength="64" value=""></label>
-        <label class="field">映射到部门<select data-ding-dept>${depts.map(d=>opt(d,depts[0])).join('')}</select></label>
+        <label class="field">钉钉部门编号<input data-ding-id maxlength="64" value=""></label>
+        <label class="field">对应到<select data-ding-dept>${depts.map(d=>opt(d,depts[0])).join('')}</select></label>
         ${action('移除','dingtalk-map-remove')}
        </div>`);
       mountDropdowns(list);
@@ -858,12 +934,18 @@
      }
      case 'dingtalk-map-remove':button.closest('.dingtalk-map-row')?.remove();break;
      case 'dingtalk-map-save':{
-      const items=[...document.querySelectorAll('.dingtalk-map-row')].map(row=>({
-       ding_dept_id:row.querySelector('[data-ding-id]')?.value.trim()||'',
-       dept_name:row.querySelector('[data-ding-dept]')?.value||''
-      })).filter(item=>item.ding_dept_id&&item.dept_name);
+      const seen=new Set();
+      const items=[];
+      for(const row of document.querySelectorAll('.dingtalk-dept-row, .dingtalk-map-row')){
+       if(row.closest('#dingtalk-manual')?.hidden)continue;
+       const ding_dept_id=row.dataset.dingId||row.querySelector('[data-ding-id]')?.value.trim()||'';
+       const dept_name=row.querySelector('[data-ding-dept]')?.value||'';
+       if(!ding_dept_id||!dept_name||seen.has(ding_dept_id))continue;
+       seen.add(ding_dept_id);
+       items.push({ding_dept_id,dept_name});
+      }
       await post('dingtalk-dept-map',{items});
-      toast('钉钉部门映射已保存');
+      toast('部门对应已保存');
       break;
      }
      case 'quiz-add-question':{
@@ -924,6 +1006,7 @@
    error.hidden=true;button.disabled=true;
    try{
     const data=parsePlatformForm(form),result=await post(op,data);
+    if(op==='dingtalk-config')dingtalkSecretDraft='';
     await updateServerView();
     if(op==='take-quiz'){
      toast('测验得分 '+result.score+' 分 · '+(result.passed?'已通过':'未通过'));
@@ -934,7 +1017,7 @@
     else if(op==='library-category'||op==='library-rename'||op==='library-categorize'){
      closeModal();toast('已保存');
     }
-    else toast(op==='discussion'?'已提交审核':'已保存');
+    else toast(op==='dingtalk-config'?'已保存。接下来把地址贴到钉钉。':op==='discussion'?'已提交审核':'已保存');
     if(op==='reject-course'){editDraft=null;editorKey='';render();}
    }catch(err){error.textContent=err.message;error.hidden=false;}
    finally{button.disabled=false;}

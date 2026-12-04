@@ -12,6 +12,7 @@ import secrets
 import sys
 import tempfile
 import time
+import traceback
 import uuid
 from contextlib import closing
 from http.cookies import SimpleCookie
@@ -48,7 +49,7 @@ PART_ID=re.compile(r"[0-9a-f]{32}")
 MEDIA_WORKER=os.environ.get("ACADEMY_MEDIA_WORKER")=="1"
 PUBLIC_ORIGIN=os.environ.get("ACADEMY_PUBLIC_ORIGIN","").rstrip("/")
 SAMPLE_POSTERS={str(Path(name).with_suffix(".jpg")): name for name in SAMPLE_MEDIA}
-STATUSES={200:"OK",201:"Created",202:"Accepted",206:"Partial Content",303:"See Other",400:"Bad Request",401:"Unauthorized",403:"Forbidden",404:"Not Found",405:"Method Not Allowed",409:"Conflict",413:"Payload Too Large",416:"Range Not Satisfiable",429:"Too Many Requests",500:"Internal Server Error"}
+STATUSES={200:"OK",201:"Created",202:"Accepted",206:"Partial Content",303:"See Other",400:"Bad Request",401:"Unauthorized",403:"Forbidden",404:"Not Found",405:"Method Not Allowed",409:"Conflict",413:"Payload Too Large",416:"Range Not Satisfiable",429:"Too Many Requests",500:"Internal Server Error",503:"Service Unavailable"}
 def reply(status,body=b"",kind="application/json; charset=utf-8",headers=()):
     if not isinstance(body,bytes):body=body.encode("utf-8")
     return status,[("Content-Type",kind),("Content-Length",str(len(body))),*headers],[body]
@@ -107,7 +108,7 @@ def login_page(db,error="",status=200):
     dingtalk = (
         '<p class="footnote login-sso-divider">或</p>'
         '<a class="btn login-sso-btn" href="/auth/dingtalk">钉钉登录</a>'
-        if sso_dingtalk.configured() else ""
+        if sso_dingtalk.configured(db) else ""
     )
     body = f"""<!doctype html>
 <html lang="zh-CN">
@@ -418,7 +419,15 @@ def slide_image(db, env, user, path):
 def get_task(db,key):
     row=db.execute("SELECT body FROM tasks WHERE id=?",(key,)).fetchone();require(row,"任务不存在。",404);return json.loads(row[0])
 
-def site_snapshot(db,user):
+def request_origin(env):
+    if PUBLIC_ORIGIN:
+        return PUBLIC_ORIGIN
+    host = env.get("HTTP_HOST", "").strip()
+    if not host:
+        return ""
+    return env.get("wsgi.url_scheme", "http") + "://" + host
+
+def site_snapshot(db,user,public_origin=""):
     conf = operations.settings(db)
     announcements = operations.announcements(db,user)
     operations.sync_announcement_notices(db,user,announcements)
@@ -436,9 +445,10 @@ def site_snapshot(db,user):
     state["paths"] = [item for item in paths if item.get("published") and item.get("audience") in ("全公司", user["dept"])]
     if learning_paths.can_manage_paths(user):
         state["managedPaths"] = paths
-    state["dingtalkSso"] = sso_dingtalk.configured()
+    state["dingtalkSso"] = sso_dingtalk.configured(db)
     if is_super(user):
         state["dingtalkDeptMap"] = sso_dingtalk.list_dept_map(db)
+        state["dingtalkStatus"] = sso_dingtalk.public_status(db, public_origin or PUBLIC_ORIGIN)
     state["renditions"] = media.rendition_status(db,state["courses"])
     return current
 
@@ -472,6 +482,9 @@ EXTRA_COMMANDS = {
     "site-settings":operations.save_site_settings,
     "path":learning_paths.save_path,
     "dingtalk-dept-map":sso_dingtalk.save_dept_map,
+    "dingtalk-config":sso_dingtalk.save_config,
+    "dingtalk-test":sso_dingtalk.test_connection,
+    "dingtalk-departments":sso_dingtalk.list_remote_departments,
 }
 
 def command(db,u,name,v):
@@ -581,6 +594,11 @@ def command(db,u,name,v):
     else:raise Problem(404,"接口不存在。")
     return {"ok":True}
 
+def dingtalk_fail(db, message, status):
+    status, headers, body = login_page(db, message, status)
+    headers.append(sso_dingtalk.clear_state_cookie())
+    return status, headers, body
+
 def routes(db,env):
     path=env.get("PATH_INFO","/");method=env["REQUEST_METHOD"]
     if method=="POST":
@@ -594,20 +612,33 @@ def routes(db,env):
         return json_reply({"ready":True})
     if path=="/login":return login(db,env) if method=="POST" else login_page(db)
     if path=="/auth/dingtalk" and method!="POST":
-        require(sso_dingtalk.configured(), "未启用钉钉登录。", 503)
-        return redirect(sso_dingtalk.authorize_url(PUBLIC_ORIGIN))
+        require(sso_dingtalk.configured(db), "未启用钉钉登录。", 503)
+        origin = request_origin(env)
+        state = sso_dingtalk.new_state()
+        sso_dingtalk.remember_state(db, state)
+        return redirect(
+            sso_dingtalk.authorize_url(origin, state, sso_dingtalk.active_config(db)),
+            [sso_dingtalk.state_cookie(state, env, origin)],
+        )
     if path=="/auth/dingtalk/callback" and method!="POST":
         query = parse_qs(env.get("QUERY_STRING",""), max_num_fields=8)
+        presented = query.get("state", [""])[0]
+        if not sso_dingtalk.state_matches(env, presented) or not sso_dingtalk.consume_state(db, presented):
+            return dingtalk_fail(db, "钉钉登录已失效，请从登录页重新进入。", 401)
         code = query.get("code", [""])[0] or ("mock" if sso_dingtalk.SSO_MOCK and query.get("mock") else "")
-        require(code, "钉钉授权失败，请重试。", 400)
+        if not code:
+            return dingtalk_fail(db, "钉钉授权失败，请重试。", 400)
         try:
-            profile = sso_dingtalk.exchange_user(code)
+            profile = sso_dingtalk.exchange_user(code, sso_dingtalk.active_config(db))
             user = sso_dingtalk.upsert_user(db, profile)
-            return redirect("/", sso_dingtalk.create_session(db, user, env, PUBLIC_ORIGIN))
-        except Problem:
-            raise
-        except Exception as err:
-            return login_page(db, str(err) or "钉钉登录失败。", 401)
+            status, headers, body = redirect("/", sso_dingtalk.create_session(db, user, env, PUBLIC_ORIGIN))
+            headers.append(sso_dingtalk.clear_state_cookie())
+            return status, headers, body
+        except Problem as err:
+            return dingtalk_fail(db, str(err), err.status if err.status in STATUSES else 400)
+        except Exception:
+            traceback.print_exc()
+            return dingtalk_fail(db, "钉钉登录失败，请稍后重试。", 401)
     if path=="/login-logo" and method!="POST":
         logo=db.execute("SELECT logo,logo_mime FROM login_copy WHERE id=1 AND logo IS NOT NULL").fetchone()
         require(logo,"Logo 不存在。",404)
@@ -628,13 +659,13 @@ def routes(db,env):
     if path=="/logout" and method=="POST":
         db.execute("DELETE FROM sessions WHERE token=?",(hashlib.sha256(cookie_token(env).encode()).hexdigest(),));return redirect("/login",[("Set-Cookie","academy_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict")])
     if path in ("/","/index.html") and method!="POST":
-        cfg=dumps(dict(site_snapshot(db,u), supportsCovers=True, supportsRepublish=True, supportsLargePptx=True,
+        cfg=dumps(dict(site_snapshot(db,u,request_origin(env)), supportsCovers=True, supportsRepublish=True, supportsLargePptx=True,
                        supportsOperations=True, supportsConversion=MEDIA_WORKER,
                        courseUploadMaxBytes=COURSE_UPLOAD_MAX_BYTES)).replace("<","\\u003c")
         asset_v = (PUBLIC / "style.css").stat().st_mtime_ns
         content=(PUBLIC/"index.html").read_text().replace('href="style.css"',f'href="style.css?v={asset_v}"').replace('<script src="art.js">','<script>window.academyServer='+cfg+';</script><script src="art.js">')
         return reply(200,content,"text/html; charset=utf-8")
-    if path=="/api/state" and method=="GET":return json_reply(site_snapshot(db,u))
+    if path=="/api/state" and method=="GET":return json_reply(site_snapshot(db,u,request_origin(env)))
     if method=="GET":
         query = parse_qs(env.get("QUERY_STRING",""),max_num_fields=5)
         param = lambda k: query.get(k,[""])[0]

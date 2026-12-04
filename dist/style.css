@@ -4093,3 +4093,62 @@ dialog:has(.library-pick-list) .dialogbody {
   object-fit: contain;
   object-position: center;
 }
+.dingtalk-copy {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+.dingtalk-copy .field { flex: 1; min-width: 0; }
+.dingtalk-copy input { font-variant-numeric: tabular-nums; }
+.dingtalk-guide {
+  margin: 12px 0 0;
+  padding-left: 1.2em;
+  color: #6e6e73;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.dingtalk-setup .field small,
+.platform-section .field small {
+  display: block;
+  margin-top: 6px;
+  color: #6e6e73;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.dingtalk-dept-head,
+.dingtalk-dept-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 240px);
+  gap: 12px;
+  align-items: center;
+}
+.dingtalk-dept-head {
+  margin-top: 12px;
+  color: #6e6e73;
+  font-size: 12px;
+}
+.dingtalk-dept-row {
+  min-height: 44px;
+  border-bottom: 1px solid rgba(0, 0, 0, .06);
+}
+.dingtalk-dept-row select { width: 100%; height: 36px; }
+.dingtalk-current {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.dingtalk-current li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  align-items: center;
+  border-bottom: 1px solid rgba(0, 0, 0, .06);
+  font-size: 13px;
+}
+.dingtalk-current span { color: #6e6e73; }
+@media (max-width: 700px) {
+  .dingtalk-copy { align-items: stretch; flex-direction: column; }
+  .dingtalk-dept-head { display: none; }
+  .dingtalk-dept-row { grid-template-columns: 1fr; min-height: 0; padding: 8px 0; }
+}

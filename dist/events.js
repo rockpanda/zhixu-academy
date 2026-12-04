@@ -35,7 +35,13 @@
   modal(ch.title,`<div class="media">${videoStage('preview-video',false)}</div>`);
   const v=document.getElementById('preview-video');
   mountVideoControls(v);
-  if(ch.asset&&connected)v.src='/api/media/'+encodeURIComponent(ch.asset);
+  if(ch.asset&&connected){
+   const rendition=S.renditions?.[ch.asset];
+   const id=encodeURIComponent(ch.asset);
+   v.src=rendition?.kind==='video'&&rendition.quality&&!rendition.direct
+    ?'/api/stream/'+id+'/standard.mp4'
+    :'/api/media/'+id;
+  }
   else if(ch.asset)getBlob(ch.asset).then(blob=>{
    if(!v.isConnected||!dlg.open)return;
    if(!blob){toast('缺少视频文件');return;}
