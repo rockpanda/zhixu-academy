@@ -744,6 +744,61 @@ class PilotWorkflow(unittest.TestCase):
         listed = next(item for item in json.loads(self.req("/api/library", "author")[2]) if item["id"] == asset)
         self.assertRegex(listed["created"], r"^\d{4}-\d{2}-\d{2}T")
 
+    def test_finished_upload_survives_a_replayed_last_chunk(self):
+        self.login("author")
+        video = (ROOT/"dist/assets/cloud.webm").read_bytes()
+        upload_id = "b" * 32
+        headers = {
+            "HTTP_X_FILE_NAME": "lesson.webm",
+            "HTTP_X_UPLOAD_ID": upload_id,
+            "HTTP_X_UPLOAD_TOTAL": str(len(video)),
+        }
+        status, _, body = self.req("/api/upload", "author", "POST", raw=video[:20],
+                                   headers={**headers, "HTTP_X_UPLOAD_OFFSET": "0"})
+        self.assertEqual(status, 202, body)
+        part = server.CONFIG/"media"/f".part-{upload_id}"
+        part.write_bytes(video)
+        status, _, body = self.req("/api/upload", "author", "POST", raw=video[20:],
+                                   headers={**headers, "HTTP_X_UPLOAD_OFFSET": "20"})
+        self.assertEqual(status, 201, body)
+        asset = json.loads(body)["id"]
+        self.assertEqual((server.CONFIG/"media"/asset).read_bytes(), video)
+        status, _, again = self.req("/api/upload", "author", "POST", raw=video[20:],
+                                    headers={**headers, "HTTP_X_UPLOAD_OFFSET": "20"})
+        self.assertEqual(status, 201, again)
+        self.assertEqual(json.loads(again)["id"], asset)
+
+    def test_chunked_upload_above_two_gibibytes(self):
+        self.login("author")
+        size = 2 * 1024 ** 3 + 1
+        chunk = 256 * 1024 * 1024
+        upload_id = "c" * 32
+        headers = {
+            "HTTP_X_FILE_NAME": "over-2gib.webm",
+            "HTTP_X_UPLOAD_ID": upload_id,
+            "HTTP_X_UPLOAD_TOTAL": str(size),
+        }
+        with tempfile.TemporaryFile() as source:
+            source.truncate(size)
+            offset = 0
+            asset = None
+            while offset < size:
+                piece = min(chunk, size - offset)
+                source.seek(offset)
+                status, _, body = self.req(
+                    "/api/upload", "author", "POST", source=source,
+                    headers={**headers, "HTTP_X_UPLOAD_OFFSET": str(offset), "CONTENT_LENGTH": str(piece)},
+                )
+                offset += piece
+                if offset < size:
+                    self.assertEqual((status, json.loads(body)["received"]), (202, offset), body)
+                else:
+                    self.assertEqual(status, 201, body)
+                    asset = json.loads(body)["id"]
+        stored = server.CONFIG/"media"/asset
+        self.assertEqual(stored.stat().st_size, size)
+        stored.unlink()
+
     def test_video_upload_above_the_previous_pilot_limit(self):
         self.login("trainer")
         size = 100 * 1024 ** 2 + 1
@@ -1253,6 +1308,25 @@ class PilotWorkflow(unittest.TestCase):
         self.assertTrue(any(it["id"]==asset and it["storage"]=="ready" and it["courses"] for it in
                             json.loads(self.req("/api/library","admin")[2])))
         self.assertEqual(json.loads(self.req("/api/resource?id="+asset,"admin")[2])["slides"],data["slides"])
+
+        def interrupted(source, mime, out, progress):
+            progress("page-images")
+            queued = self.post("admin", "queue-asset", {"id": asset})
+            self.assertTrue(queued["deferred"])
+            (out/"page-1.jpg").write_bytes(b"stale")
+            return dict(kind="slides", pages=1)
+
+        with closing(database(server.CONFIG/"academy.sqlite3")) as db, db:
+            current = details(db, asset)
+            current.update(status="queued")
+            current.pop("stage", None)
+            save_details(db, asset, current)
+        with closing(database(server.CONFIG/"academy.sqlite3")) as db, \
+                patch("worker.render_slides", interrupted), patch.object(server, "MEDIA_WORKER", True):
+            self.assertTrue(process_one(db, server.CONFIG))
+            kept = details(db, asset)
+            self.assertEqual(kept["status"], "queued")
+            self.assertEqual(kept["generation"], 1)
 
     def test_library_share_attach_and_delete_unused(self):
         from unittest.mock import patch

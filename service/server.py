@@ -48,7 +48,7 @@ PART_ID=re.compile(r"[0-9a-f]{32}")
 MEDIA_WORKER=os.environ.get("ACADEMY_MEDIA_WORKER")=="1"
 PUBLIC_ORIGIN=os.environ.get("ACADEMY_PUBLIC_ORIGIN","").rstrip("/")
 SAMPLE_POSTERS={str(Path(name).with_suffix(".jpg")): name for name in SAMPLE_MEDIA}
-STATUSES={200:"OK",201:"Created",206:"Partial Content",303:"See Other",400:"Bad Request",401:"Unauthorized",403:"Forbidden",404:"Not Found",405:"Method Not Allowed",409:"Conflict",413:"Payload Too Large",416:"Range Not Satisfiable",429:"Too Many Requests",500:"Internal Server Error"}
+STATUSES={200:"OK",201:"Created",202:"Accepted",206:"Partial Content",303:"See Other",400:"Bad Request",401:"Unauthorized",403:"Forbidden",404:"Not Found",405:"Method Not Allowed",409:"Conflict",413:"Payload Too Large",416:"Range Not Satisfiable",429:"Too Many Requests",500:"Internal Server Error"}
 def reply(status,body=b"",kind="application/json; charset=utf-8",headers=()):
     if not isinstance(body,bytes):body=body.encode("utf-8")
     return status,[("Content-Type",kind),("Content-Length",str(len(body))),*headers],[body]
@@ -328,8 +328,11 @@ def upload_chunk(db, env, user, filename, mime, limit, label):
     try:
         read_body(env, size, incoming)
         require(incoming.stat().st_size == size, "上传中断，文件未接收完整，请重试。")
+        done = files / f".part-{upload_id}.done"
         with lock_path.open("a") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            if done.is_file():
+                return json_reply(json.loads(done.read_text(encoding="utf-8")), 201)
             if offset == 0:
                 part.unlink(missing_ok=True)
                 meta.write_text(json.dumps({"owner": user["id"], "filename": filename, "total": total}), encoding="utf-8")
@@ -339,26 +342,30 @@ def upload_chunk(db, env, user, filename, mime, limit, label):
                 require(saved.get("owner") == user["id"], "无权继续该上传。", 403)
                 require(saved.get("filename") == filename and saved.get("total") == total, "上传信息不一致。")
             current = part.stat().st_size if part.is_file() else 0
-            if current != offset:
+            if current == offset:
+                with part.open("ab") as target, incoming.open("rb") as source:
+                    while True:
+                        block = source.read(1024 * 1024)
+                        if not block:
+                            break
+                        target.write(block)
+                received = part.stat().st_size
+            elif current == total:
+                received = current
+            else:
                 return json_reply({"error": "上传位置不一致，请从已接收的位置继续。", "received": current}, 409)
-            with part.open("ab") as target, incoming.open("rb") as source:
-                while True:
-                    block = source.read(1024 * 1024)
-                    if not block:
-                        break
-                    target.write(block)
-            received = part.stat().st_size
-        if received < total:
-            return json_reply({"received": received, "total": total}, 202)
-        try:
-            result = store_pending(db, env, user, part, filename, mime, total)
-        except Exception:
-            meta.unlink(missing_ok=True)
-            lock_path.unlink(missing_ok=True)
-            raise
-        meta.unlink(missing_ok=True)
-        lock_path.unlink(missing_ok=True)
-        return result
+            if received < total:
+                return json_reply({"received": received, "total": total}, 202)
+            try:
+                result = store_pending(db, env, user, part, filename, mime, total)
+            except Exception:
+                meta.unlink(missing_ok=True)
+                raise
+            status, _headers, chunks = result
+            if status == 201:
+                done.write_text(chunks[0].decode(), encoding="utf-8")
+                meta.unlink(missing_ok=True)
+            return result
     finally:
         incoming.unlink(missing_ok=True)
 
@@ -483,8 +490,7 @@ def command(db,u,name,v):
         return EXTRA_COMMANDS[name](db,u,v) or {"ok":True}
     if name == "queue-asset":
         require(MEDIA_WORKER,"需要启用容器版转换服务。")
-        media.queue_asset(db,u,v)
-        return {"ok":True}
+        return media.queue_asset(db,u,v)
     if name == "delete-asset":
         return media.delete_asset(db, u, v, CONFIG / "media")
     if name == "delete-assets":

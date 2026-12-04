@@ -4035,3 +4035,61 @@ dialog:has(.library-preview) { width: min(760px, calc(100% - 28px)); }
   white-space: nowrap;
 }
 .library-time { font-variant-numeric: tabular-nums; }
+.library-upload-tools { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.library-upload-close { width: 28px; height: 28px; color: #9b3600; }
+.library-conversion-note {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fff4ec;
+}
+.library-conversion-note p { margin: 0; color: #685a4f; font-size: 13px; line-height: 1.5; }
+dialog:has(.library-pick-list) {
+  display: flex;
+  flex-direction: column;
+  max-height: min(720px, 86dvh);
+}
+dialog:has(.library-pick-list) .dialogbody {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.library-pick-list { overflow: auto; min-height: 0; max-height: min(52vh, 420px); }
+.library-pick {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px 2px;
+  border-bottom: 1px solid #efe0d3;
+  cursor: pointer;
+}
+.library-pick input { width: 16px; height: 16px; margin-top: 4px; flex: none; }
+.library-pick p { margin: 2px 0 0; color: #685a4f; font-size: 13px; }
+.library-pick-actions { justify-content: flex-end; margin-top: 16px; }
+.library-table .tablewrap table { table-layout: auto; width: 100%; }
+.library-table :is(th, td) { width: auto; overflow-wrap: normal; }
+.library-table :is(th, td):is(:nth-child(1), :nth-child(3), :nth-child(4), :nth-child(6), :nth-child(7), :nth-child(8), :last-child) {
+  width: 1%;
+  white-space: nowrap;
+}
+.library-table :is(th, td):nth-child(2),
+.library-table :is(th, td):nth-child(5) { width: auto; min-width: 8em; }
+.library-table td:nth-child(5) { overflow-wrap: anywhere; }
+.loginmast {
+  height: 100px;
+  min-height: 100px;
+  max-height: 100px;
+}
+.loginmast .login-brand-image {
+  align-self: center;
+  width: auto;
+  height: auto;
+  max-width: min(100%, 240px);
+  max-height: 92px;
+  object-fit: contain;
+  object-position: center;
+}

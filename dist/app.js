@@ -165,8 +165,17 @@
  let cleanup=()=>{},timer;
  function toast(s){const el=document.getElementById('toast');el.textContent=s;el.classList.add('show');clearTimeout(timer);timer=setTimeout(()=>el.classList.remove('show'),2600)}
  const dlg=document.getElementById('dialog');
- function modal(t,html){dlg.innerHTML=`<div class="dialogtitle"><h2>${esc(t)}</h2><button type="button" class="iconbtn" aria-label="关闭" data-act="close">${ic('x')}</button></div><div class="dialogbody">${html}</div>`;mountDropdowns(dlg);if(!dlg.open)dlg.showModal();refreshArt()}
+ function stopDialogMedia(){
+  dlg.querySelectorAll('video, audio').forEach(media=>{
+   media.pause();
+   media.removeAttribute('src');
+   media.querySelectorAll('source').forEach(node=>node.remove());
+   media.load();
+  });
+ }
+ function modal(t,html){stopDialogMedia();dlg.innerHTML=`<div class="dialogtitle"><h2>${esc(t)}</h2><button type="button" class="iconbtn" aria-label="关闭" data-act="close">${ic('x')}</button></div><div class="dialogbody">${html}</div>`;mountDropdowns(dlg);if(!dlg.open)dlg.showModal();refreshArt()}
  const closeModal=()=>{if(dlg.open)dlg.close()};
+ dlg.addEventListener('close',stopDialogMedia);
  const confirmationImpact=(name,detail)=>`<div class="confirmation-impact"><strong>${esc(name)}</strong><p>${esc(detail)}</p></div>`;
  const reportable=()=>{
   const list=grants().filter(grant=>grant.permissions.includes('report.view'));

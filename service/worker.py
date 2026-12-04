@@ -1,4 +1,5 @@
 """Process pending media conversions in a single isolated worker container."""
+import datetime as dt
 import json
 import os
 import re
@@ -10,7 +11,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from media import PDF, PPTX, save_details
+from media import PDF, PPTX, details, save_details
 from course_admin import purge_expired_courses
 from model import ASSET, database
 
@@ -96,6 +97,14 @@ def encode_video(root, output, progress):
     return {"kind":"video","quality":["standard","high"]}
 
 
+class Superseded(Exception):
+    """The user queued this resource again while a conversion step was still running."""
+
+
+def stamp():
+    return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
 def recover(db):
     with db:
         for row in db.execute("SELECT asset,body FROM asset_details").fetchall():
@@ -116,12 +125,20 @@ def process_one(db, root):
             return False
         key, mime = job["id"],job["type"]
         body = json.loads(job["body"])
-        body.update(status="working",stage="prepare")
+        generation = int(body.get("generation") or 0)
+        body.update(status="working",stage="prepare",updated=stamp())
         save_details(db,key,body)
 
     def progress(stage):
+        current = details(db, key)
+        if int(current.get("generation") or 0) != generation:
+            raise Superseded
         body["stage"] = stage
+        body["updated"] = stamp()
         with db:
+            fresh = details(db, key)
+            if int(fresh.get("generation") or 0) != generation:
+                raise Superseded
             save_details(db,key,body)
 
     if not ASSET.fullmatch(key):
@@ -150,10 +167,15 @@ def process_one(db, root):
                 pending.rename(output)
                 body.update(result,status="ready")
         body.pop("stage",None)
+        body["updated"] = stamp()
+    except Superseded:
+        return True
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         print(f"Conversion failed for {key}: {type(exc).__name__}", file=sys.stderr, flush=True)
-        body.update(status="failed")
+        body.update(status="failed", updated=stamp())
     with db:
+        if int(details(db, key).get("generation") or 0) != generation:
+            return True
         save_details(db,key,body)
     return True
 

@@ -55,8 +55,8 @@
     () => { if (end === file.size && updateStatus) updateStatus('上传完成，正在检测文件…'); });
    if (status === 201 && result.id) return result;
    const received = Number(result.received);
-   if (Number.isFinite(received) && received > offset && received <= file.size) return step(received);
-   throw Error(result.error || '上传连接中断，请重试。');
+   if (Number.isFinite(received) && received > offset && received < file.size) return step(received);
+   throw Error(result.error || (received >= file.size ? '文件已传到服务器，但没有完成保存，请重试。' : '上传连接中断，请重试。'));
   };
   return step(0);
  }

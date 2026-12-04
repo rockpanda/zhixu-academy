@@ -57,7 +57,7 @@
  document.addEventListener('contextmenu', e=>{
   if(e.target.closest?.('.watermarked-media'))e.preventDefault();
  });
- dlg.addEventListener('close',()=>{const v=document.getElementById('preview-video');if(v)v.pause();if(previewObject){URL.revokeObjectURL(previewObject);previewObject=''}});
+ dlg.addEventListener('close',()=>{if(previewObject){URL.revokeObjectURL(previewObject);previewObject=''}});
  dlg.addEventListener('click',e=>{if(e.target!==dlg)return;const b=dlg.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)closeModal()});
  function reminders(){S.reminders??={};for(const t of mine()){if(taskDone(t)||![1,3].includes(days(t)))continue;const k=t.id+':'+t.due+':'+days(t);if(!S.reminders[k]){notice('学习任务即将截止',`${course(t.course).title} 将于 ${t.due} 截止。`);S.reminders[k]=true}}save()}
  const openCatalogFilters=()=>document.querySelector('.catalog-filter-menu[open]');

@@ -226,6 +226,7 @@
  const libraryQuery={q:'',type:'',status:'',category:''};
  let libraryUploadReport=null;
  function libraryNameKey(name){return String(name||'').trim().toLowerCase();}
+ let libraryUploadTimer;
  function libraryUploadMarkup(){
   const report=libraryUploadReport;
   if(!report)return '<div id="library-upload-status" class="library-upload-result" role="status" hidden></div>';
@@ -234,15 +235,20 @@
   const ratio=percent===null?'':`<strong>${percent}%</strong>`;
   const file=report.file?`<p class="library-upload-file">${esc(report.file)}</p>`:'';
   const list=report.items.length?`<ul>${report.items.map(item=>`<li><span>${esc(item.name)}</span><em>${esc(item.reason)}</em></li>`).join('')}</ul>`:'';
-  return `<div id="library-upload-status" class="library-upload-result${report.tone?` is-${report.tone}`:''}" role="status"><div class="library-upload-head"><b>${esc(report.title)}</b>${ratio}</div>${file}${bar}${list}</div>`;
+  const close=`<button type="button" class="iconbtn library-upload-close" data-act="library-upload-dismiss" aria-label="关闭">${ic('x')}</button>`;
+  return `<div id="library-upload-status" class="library-upload-result${report.tone?` is-${report.tone}`:''}" role="status"><div class="library-upload-head"><b>${esc(report.title)}</b><span class="library-upload-tools">${ratio}${close}</span></div>${file}${bar}${list}</div>`;
  }
  function showLibraryUpload(report){
+  clearTimeout(libraryUploadTimer);
   libraryUploadReport=report;
   const node=document.getElementById('library-upload-status');
   if(!node)return;
   const next=document.createElement('template');
   next.innerHTML=libraryUploadMarkup();
   node.replaceWith(next.content.firstChild);
+  if(report&&report.percent==null&&report.tone!=='error'){
+   libraryUploadTimer=setTimeout(()=>{if(libraryUploadReport===report)showLibraryUpload(null);},8000);
+  }
  }
  function resourcesView(){
   const accept=`.mp4,.webm,.pptx${connected?.supportsConversion?',.pdf':''}`;
@@ -275,6 +281,31 @@
    return true;
   });
  }
+ function libraryElapsed(value){
+  const time=Date.parse(value);
+  if(!value||Number.isNaN(time))return '';
+  const minutes=Math.max(0,Math.floor((Date.now()-time)/60000));
+  if(minutes<1)return '不到 1 分钟';
+  if(minutes<60)return `${minutes} 分钟`;
+  return `${Math.floor(minutes/60)} 小时 ${minutes%60} 分钟`;
+ }
+ function libraryConversionNote(rows){
+  const active=rows.filter(item=>item.attachable&&['queued','working','failed'].includes(item.storage));
+  if(!active.length)return '';
+  const working=active.find(item=>item.storage==='working');
+  const queued=active.filter(item=>item.storage==='queued').length;
+  const failed=active.filter(item=>item.storage==='failed').length;
+  const parts=[];
+  if(working){
+   const stage=conversionStages[working.stage]||'处理中';
+   const waited=libraryElapsed(working.updated);
+   parts.push(`正在转换「${working.filename}」（${stage}${waited?`，已进行 ${waited}`:''}）。一次只处理一个文件，大视频会比较久。`);
+   if(queued)parts.push(`还有 ${queued} 个在排队。`);
+  }else if(queued)parts.push(`${queued} 个课件在排队，会按顺序处理。一次只转换一个文件。`);
+  if(failed)parts.push(`${failed} 个转换失败，可点该行的「重试」。`);
+  const action=working?btn('重新排队','queue-resource','',false,`data-id="${esc(working.id)}" data-name="${esc(working.filename)}" data-requeue="1"`):'';
+  return `<div class="library-conversion-note"><p>${esc(parts.join(''))}</p>${action}</div>`;
+ }
  function libraryTime(value){
   const date=new Date(value);
   if(!value||Number.isNaN(date.getTime()))return '—';
@@ -290,6 +321,7 @@
   const body=items.length?items.map((it,index)=>{
    const convert=connected?.supportsConversion&&it.attachable&&Object.hasOwn(conversionActions,it.storage)?
     btn(it.direct&&it.storage==='failed'?'重试生成清晰度':conversionActions[it.storage],'queue-resource','file',false,`data-id="${esc(it.id)}"`):'';
+   const retry=it.storage==='failed'&&connected?.supportsConversion&&it.attachable?btn('重试','queue-resource','',false,`data-id="${esc(it.id)}"`):'';
    const remove=it.deletable?btn('删除','delete-resource','trash',false,`data-id="${esc(it.id)}" data-name="${esc(it.filename)}" data-danger`):'';
    const rename=it.canRename?btn('改名','library-rename','edit',false,`data-id="${esc(it.id)}"`):'';
    const categorize=btn('分类','library-categorize','folder',false,`data-id="${esc(it.id)}"`);
@@ -303,7 +335,7 @@
    <td>${esc(it.ownerName||'—')}</td>
    <td class="library-time">${libraryTime(it.created)}</td>
    <td>${(it.size/1024/1024).toFixed(1)} MB</td>
-   <td class="library-actions">${btn('预览','library-preview','play',false,`data-id="${esc(it.id)}"`)}${rowActions(it.filename,download+rename+categorize+convert+remove)}</td></tr>`;
+   <td class="library-actions">${btn('预览','library-preview','play',false,`data-id="${esc(it.id)}"`)}${retry}${rowActions(it.filename,download+rename+categorize+convert+remove)}</td></tr>`;
   }).join(''):'<tr><td class="library-none" colspan="9">没有符合筛选条件的资源。</td></tr>';
   const typeShown=libraryQuery.type?shown(typeChoices,libraryQuery.type,'文件'):'文件';
   return table(['序号','文件','分类','状态','引用课程','上传人','上传时间','大小','操作'],body)
@@ -501,7 +533,7 @@
     const pager=page.footer||(rows.length?`<nav class="list-pagination" aria-label="列表分页"><span class="list-page-summary">共 ${rows.length} 个</span></nav>`:'');
     const start=((listPages.get('library')||1)-1)*8;
     if (!slot.querySelector('.dropdown-popup:popover-open')) {
-     slot.innerHTML=resourceTable(page.items,start)+pager;
+     slot.innerHTML=libraryConversionNote(libraryRows)+resourceTable(page.items,start)+pager;
      mountDropdowns(slot);
      lastPage=fingerprint;
     }
@@ -555,12 +587,18 @@
   const items=await requestJson('/api/library');
   if(page!==location.hash||!editDraft)return;
   if(!adding&&!editDraft.chapters[replaceIndex])return;
-  const rows=items.filter(it=>it.attachable&&it.storage!=='failed').map(it=>`<div class="row">
-    <div class="grow"><b>${esc(it.filename)}</b><p>${esc(resourceProgressLabel(it))}${it.courses.length?` · 已被 ${it.courses.length} 门课程引用`:''}</p></div>
-    ${btn(adding?'添加':'替换','resource-attach','plus',false,`data-id="${it.id}"${adding?'':` data-index="${replaceIndex}"`}`)}
-    </div>`).join('');
-  modal(adding?'从资源库添加章节':'替换章节资源',rows||empty('资源库还没有可用课件。请先到资源库批量上传。',
-   platformEnabled()?linkBtn('打开资源库',href('resources'),'folder'):''));
+  const choices=items.filter(it=>it.attachable&&it.storage!=='failed');
+  const waiting=choices.filter(it=>['queued','working'].includes(it.storage)).length;
+  const rows=choices.map(it=>`<label class="library-pick">
+    <input type="${adding?'checkbox':'radio'}" name="library-pick" value="${esc(it.id)}">
+    <span class="grow"><b>${esc(it.filename)}</b><p>${esc(resourceProgressLabel(it))}${it.courses.length?` · 已被 ${it.courses.length} 门课程引用`:''}</p></span>
+   </label>`).join('');
+  const note=waiting?`<p class="footnote">有 ${waiting} 个课件还在转换或排队。可以先选上，转换完成前依赖原版式的课程不能发布。</p>`:'';
+  const emptyState=empty('资源库还没有可用课件。请先到资源库批量上传。',platformEnabled()?linkBtn('打开资源库',href('resources'),'folder'):'');
+  const confirm=btn('确认','resource-attach-confirm','',true,adding?'':`data-index="${replaceIndex}"`);
+  modal(adding?'从资源库添加章节':'替换章节资源',
+   (rows?`${note}<div class="library-pick-list">${rows}</div>`:emptyState)+
+   `<div class="actions library-pick-actions">${btn('取消','close')}${rows?confirm:''}</div>`);
  }
 
  async function discussionDialog(id){
@@ -701,23 +739,33 @@
      case 'library-add':
       if(uploading){toast('请等待资源准备完成');return;}
       await resourceLibraryDialog(); break;
+     case 'library-upload-dismiss': showLibraryUpload(null); break;
      case 'library-picker': await resourceLibraryDialog(index); break;
      case 'library-upload-pick':
       if(uploading){toast('请等待资源准备完成');return;}
       document.getElementById('library-upload')?.click(); break;
-     case 'resource-attach': {
+     case 'resource-attach-confirm': {
       const draft=editDraft;
-      const item=await requestJson('/api/resource?id='+encodeURIComponent(id));
+      const picked=[...document.querySelectorAll('dialog input[name="library-pick"]:checked')].map(input=>input.value);
+      if(!picked.length){toast(index===undefined||index===''?'请先选择课件':'请选择一个课件');return;}
+      if(button.dataset.busy)return;
+      button.dataset.busy='1';
+      const loaded=[];
+      try{
+       for(const assetId of picked)loaded.push(await requestJson('/api/resource?id='+encodeURIComponent(assetId)));
+      }catch(error){delete button.dataset.busy;toast(error.message);return;}
       if(!draft||draft!==editDraft)return;
       const adding=index===undefined||index==='';
       if(adding){
-       const title=(item.filename||'').replace(/\.[^.]+$/,'').slice(0,100)||'未命名章节';
-       draft.chapters.push({...item,id:uid(),title});
-       closeModal();render();toast('已从资源库添加章节');
+       for(const item of loaded){
+        const title=(item.filename||'').replace(/\.[^.]+$/,'').slice(0,100)||'未命名章节';
+        draft.chapters.push({...item,id:uid(),title});
+       }
+       closeModal();render();toast(loaded.length>1?`已添加 ${loaded.length} 个章节`:'已从资源库添加章节');
       }else{
        const at=Number(index),old=draft.chapters[at];
        if(!old)return;
-       draft.chapters[at]={...item,id:uid(),title:old.title};
+       draft.chapters[at]={...loaded[0],id:uid(),title:old.title};
        closeModal();render();toast('章节资源已替换');
       }
       break;
@@ -770,7 +818,13 @@
       break;
      case 'caption-pick': document.getElementById('caption-upload').dataset.index=index;document.getElementById('caption-upload').click();break;
      case 'caption-remove': delete editDraft.chapters[Number(index)].captions;render();break;
-     case 'queue-resource': await post('queue-asset',{id});render();toast('已加入转换队列');break;
+     case 'queue-resource':
+      if(button.dataset.requeue){
+       modal('重新排队',`<p>「${esc(name||'这个文件')}」当前这一步会先做完，然后从头再转换一次。正在正常转换时不需要点。</p><div class="actions">${btn('取消','close')}${btn('重新排队','queue-resource','',true,`data-id="${esc(id)}"`)}</div>`);
+       break;
+      }
+      {const queued=await post('queue-asset',{id});render();toast(queued.deferred?'当前步骤结束后会重新排队':'已加入转换队列');}
+      break;
      case 'discussion-open':await discussionDialog(id);break;
      case 'discussion-moderate':
       modal('审核与回复',platformForm('moderation',hiddenValue('id',id)+hiddenValue('course',courseId)+

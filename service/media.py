@@ -1,4 +1,5 @@
 """Asset metadata, scope checks and the durable conversion queue."""
+import datetime as dt
 import json
 import shutil
 import uuid
@@ -274,7 +275,8 @@ def library(db,user):
                           category=category,
                           categoryName=categories.get(category, ""),
                           ownerName=names.get(row["owner"], row["owner"] or ""),
-                          created=row["created"] or ""))
+                          created=row["created"] or "",
+                          updated=meta.get("updated") or ""))
     return items
 
 
@@ -285,10 +287,14 @@ def queue_asset(db,user,data):
     mime = row["type"]
     require(mime in (PDF,PPTX) or mime.startswith("video/"),"该类型无需转换。")
     meta = details(db,key)
-    require(meta.get("status") not in ("working","ready"),"资源已转换或正在处理。",409)
-    meta.update(status="queued")
+    require(meta.get("status") != "ready","资源已经转换完成。",409)
+    deferred = meta.get("status") == "working"
+    if deferred:
+        meta["generation"] = int(meta.get("generation") or 0) + 1
+    meta.update(status="queued", updated=dt.datetime.now(dt.timezone.utc).isoformat())
     meta.pop("stage",None)
     save_details(db,key,meta)
+    return {"ok": True, "deferred": deferred}
 
 
 def deletion_block(db, user, key):
