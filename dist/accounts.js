@@ -279,7 +279,7 @@ ${logoControls}
   });
   document.addEventListener('input', e => {
    const input=e.target.closest('.accounts-panel .list-search input');
-   if(!input)return;
+   if(!input||window.__zhixu?.owns?.('users'))return;
    const caret=input.selectionStart;
    accountFilters={...accountFilters,query:input.value};
    listPages.delete('users');

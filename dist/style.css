@@ -4093,3 +4093,47 @@ dialog:has(.library-pick-list) .dialogbody {
   object-fit: contain;
   object-position: center;
 }
+
+/* Text links use one color. #c2410c matches the report reset and active filters;
+   the older homepage link color #794c2e is retired. */
+.linkbtn,
+a.linkbtn,
+.report-toolbar-actions > .linkbtn {
+  color: #c2410c;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  min-height: 0;
+  height: auto;
+  padding: 4px 0;
+  border-radius: 0;
+  font-weight: 600;
+  backdrop-filter: none;
+}
+.linkbtn:hover,
+a.linkbtn:hover,
+.report-toolbar-actions > .linkbtn:hover {
+  color: #9a3412;
+  background: none;
+  text-decoration: underline;
+}
+
+/* Course search is a 36px toolbar control, aligned with filter and sort. */
+.catalog-search .linkbtn,
+.catalog-search .linkbtn:hover {
+  height: 36px;
+  min-height: 36px;
+  margin-right: -4px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #fc4f06;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  text-decoration: none;
+}
+.catalog-search .linkbtn:hover { background: rgba(252, 79, 6, .96); }

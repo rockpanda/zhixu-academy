@@ -1,0 +1,19 @@
+{
+  "name": "zhixu-academy-frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "node --test src/domain/*.test.mjs",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "element-plus": "^2.11.7",
+    "vue": "^3.5.22"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.1",
+    "vite": "^7.1.12"
+  }
+}

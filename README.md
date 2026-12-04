@@ -18,6 +18,8 @@ curl -fsS http://127.0.0.1:8765/healthz
 
 浏览器访问 `http://127.0.0.1:8765`。首次启动时，使用 `docker compose logs academy` 查看初始化管理员凭据，登录后修改初始密码。
 
+镜像构建会先编译 `frontend/`。本机只用 Python 启动、并且刚改过前端时，先在 `frontend/` 执行 `npm ci && npm test && npm run build`。没改前端时，仓库里的 `dist/` 可以直接给 `python3 service/server.py` 使用。
+
 课件和数据库都在产品目录的 `data/` 里：`data/media`、`data/rendered` 是文件，`data/postgres` 是 PostgreSQL 数据。部署、备份和旧库导入见 [试点说明](试点说明.md)。
 
 容器版单个视频或课件默认最大 5 GiB。部署时可通过 `ACADEMY_COURSE_UPLOAD_MAX_GIB` 调整，详见[大文件上传](试点说明.md#大文件上传)。
@@ -26,7 +28,8 @@ curl -fsS http://127.0.0.1:8765/healthz
 
 | 路径 | 用途 |
 | --- | --- |
-| `dist/` | HTML、CSS、JavaScript 前端和配套资源 |
+| `frontend/` | Vue 3 + Vite 前端。Phase 1 页面和外壳在这里，构建写入 `dist/` |
+| `dist/` | 构建后的页面、样式、遗留脚本和配套资源 |
 | `ui设计/` | 当前前端规范。改界面时先读 [规范](ui设计/规范.md) |
 | `service/` | Python 应用、PostgreSQL 数据层、媒体处理和转码进程 |
 | `tests/` | 接口、安装和持久化回归测试 |

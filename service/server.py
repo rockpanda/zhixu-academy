@@ -49,6 +49,8 @@ MEDIA_WORKER=os.environ.get("ACADEMY_MEDIA_WORKER")=="1"
 PUBLIC_ORIGIN=os.environ.get("ACADEMY_PUBLIC_ORIGIN","").rstrip("/")
 SAMPLE_POSTERS={str(Path(name).with_suffix(".jpg")): name for name in SAMPLE_MEDIA}
 STATUSES={200:"OK",201:"Created",202:"Accepted",206:"Partial Content",303:"See Other",400:"Bad Request",401:"Unauthorized",403:"Forbidden",404:"Not Found",405:"Method Not Allowed",409:"Conflict",413:"Payload Too Large",416:"Range Not Satisfiable",429:"Too Many Requests",500:"Internal Server Error"}
+BOOT_MARKER="window.__ACADEMY_BOOT__=null"
+ASSET_MIME={".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".map":"application/json; charset=utf-8",".svg":"image/svg+xml",".woff2":"font/woff2"}
 def reply(status,body=b"",kind="application/json; charset=utf-8",headers=()):
     if not isinstance(body,bytes):body=body.encode("utf-8")
     return status,[("Content-Type",kind),("Content-Length",str(len(body))),*headers],[body]
@@ -169,6 +171,30 @@ def login(db,env):
     token=secrets.token_urlsafe(36);db.execute("INSERT INTO sessions VALUES(?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),u["id"],now+12*3600));audit(db,u,"登录",name)
     secure="; Secure" if env["wsgi.url_scheme"]=="https" or PUBLIC_ORIGIN.startswith("https://") else ""
     return redirect("/",[("Set-Cookie","academy_session="+token+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200"+secure)])
+
+def built_frontend_asset(path):
+    if not path.startswith("/assets/") or path.endswith("/"):
+        return None
+    parts=path[1:].split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return None
+    file=(PUBLIC.joinpath(*parts)).resolve()
+    root=PUBLIC.resolve()
+    if not file.is_relative_to(root) or not file.is_file():
+        return None
+    mime=ASSET_MIME.get(file.suffix.lower())
+    if not mime:
+        return None
+    return file, mime
+
+def spa_document(cfg):
+    asset_v=(PUBLIC/"style.css").stat().st_mtime_ns
+    content=(PUBLIC/"index.html").read_text()
+    require(BOOT_MARKER in content, "前端入口缺少启动标记。", 500)
+    content=content.replace(BOOT_MARKER, "window.academyServer="+cfg, 1)
+    content=content.replace('href="/style.css"', f'href="/style.css?v={asset_v}"', 1)
+    content=content.replace('href="style.css"', f'href="style.css?v={asset_v}"', 1)
+    return content
 
 def file_response(env,path,mime,name=None):
     require(path.is_file(),"资源不存在。",404);size=path.stat().st_size;start,end=0,size-1;status=200
@@ -631,9 +657,7 @@ def routes(db,env):
         cfg=dumps(dict(site_snapshot(db,u), supportsCovers=True, supportsRepublish=True, supportsLargePptx=True,
                        supportsOperations=True, supportsConversion=MEDIA_WORKER,
                        courseUploadMaxBytes=COURSE_UPLOAD_MAX_BYTES)).replace("<","\\u003c")
-        asset_v = (PUBLIC / "style.css").stat().st_mtime_ns
-        content=(PUBLIC/"index.html").read_text().replace('href="style.css"',f'href="style.css?v={asset_v}"').replace('<script src="art.js">','<script>window.academyServer='+cfg+';</script><script src="art.js">')
-        return reply(200,content,"text/html; charset=utf-8")
+        return reply(200,spa_document(cfg),"text/html; charset=utf-8")
     if path=="/api/state" and method=="GET":return json_reply(site_snapshot(db,u))
     if method=="GET":
         query = parse_qs(env.get("QUERY_STRING",""),max_num_fields=5)
@@ -687,6 +711,9 @@ def routes(db,env):
         v=json.loads(data_in(env,6*1024*1024));require(isinstance(v,dict),"请求格式无效。")
         return json_reply(command(db,u,path[5:],v))
     if method!="POST":
+        built=built_frontend_asset(path)
+        if built:
+            return file_response(env,built[0],built[1])
         if path[1:] in SAMPLE_POSTERS:
             require(allowed_editor(u) or asset_allowed(db,u,"src",SAMPLE_POSTERS[path[1:]]),"没有该资源的访问权限。",403)
             return file_response(env,PUBLIC/path[1:],"image/jpeg")

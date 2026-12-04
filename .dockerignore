@@ -4,5 +4,8 @@
 !service/**
 !dist/
 !dist/**
+!frontend/
+!frontend/**
+frontend/node_modules/
 **/__pycache__/
 **/*.pyc
