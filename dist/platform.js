@@ -224,11 +224,31 @@
 
  let libraryItems=[], libraryCategories=[], libraryCanManage=false;
  const libraryQuery={q:'',type:'',status:'',category:''};
+ let libraryUploadReport=null;
+ function libraryNameKey(name){return String(name||'').trim().toLowerCase();}
+ function libraryUploadMarkup(){
+  const report=libraryUploadReport;
+  if(!report)return '<div id="library-upload-status" class="library-upload-result" role="status" hidden></div>';
+  const percent=Number.isFinite(report.percent)?Math.max(0,Math.min(100,Math.round(report.percent))):null;
+  const bar=percent===null?'':`<div class="library-upload-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><i style="width:${percent}%"></i></div>`;
+  const ratio=percent===null?'':`<strong>${percent}%</strong>`;
+  const file=report.file?`<p class="library-upload-file">${esc(report.file)}</p>`:'';
+  const list=report.items.length?`<ul>${report.items.map(item=>`<li><span>${esc(item.name)}</span><em>${esc(item.reason)}</em></li>`).join('')}</ul>`:'';
+  return `<div id="library-upload-status" class="library-upload-result${report.tone?` is-${report.tone}`:''}" role="status"><div class="library-upload-head"><b>${esc(report.title)}</b>${ratio}</div>${file}${bar}${list}</div>`;
+ }
+ function showLibraryUpload(report){
+  libraryUploadReport=report;
+  const node=document.getElementById('library-upload-status');
+  if(!node)return;
+  const next=document.createElement('template');
+  next.innerHTML=libraryUploadMarkup();
+  node.replaceWith(next.content.firstChild);
+ }
  function resourcesView(){
   const accept=`.mp4,.webm,.pptx${connected?.supportsConversion?',.pdf':''}`;
   return cardHead('资源库','按分类整理课件，搜索、预览，并删除没有被课程引用的文件。')+
    `<p class="footnote">支持 MP4、WebM、PPTX${connected?.supportsConversion?' 和 PDF':''}，单个最大 ${courseUploadLimit}。每个文件可选一个分类。课程编辑里可以直接引用。</p>
-   <p id="library-upload-status" class="footnote chapter-upload-status" role="status"></p>
+   ${libraryUploadMarkup()}
    <div class="resource-panel">${panel('课件与素材','<div data-platform-load="library" aria-live="polite">正在加载…</div>')}</div>
    <input type="file" id="library-upload" hidden multiple accept="${accept}">`;
  }
@@ -255,6 +275,12 @@
    return true;
   });
  }
+ function libraryTime(value){
+  const date=new Date(value);
+  if(!value||Number.isNaN(date.getTime()))return '—';
+  const pad=number=>String(number).padStart(2,'0');
+  return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+ }
  function resourceTable(items, offset=0){
   if(!libraryItems.length)return empty('暂无上传资源。可点击「批量上传」添加课件。');
   const typeChoices=[['', '全部'],['video','视频'],['slides','课件']];
@@ -275,46 +301,79 @@
    <td>${chip(resourceProgressLabel(it),it.direct||it.quickPreview||it.storage==='ready'?'success':['queued','working','failed'].includes(it.storage)?'amber':'neutral')}</td>
    <td>${it.courses.map(c=>`<a class="linkbtn" href="${href('editor',c.id,'detail')}">${esc(c.title)}</a>`).join(' · ')||'—'}</td>
    <td>${esc(it.ownerName||'—')}</td>
+   <td class="library-time">${libraryTime(it.created)}</td>
    <td>${(it.size/1024/1024).toFixed(1)} MB</td>
    <td class="library-actions">${btn('预览','library-preview','play',false,`data-id="${esc(it.id)}"`)}${rowActions(it.filename,download+rename+categorize+convert+remove)}</td></tr>`;
-  }).join(''):'<tr><td class="library-none" colspan="8">没有符合筛选条件的资源。</td></tr>';
+  }).join(''):'<tr><td class="library-none" colspan="9">没有符合筛选条件的资源。</td></tr>';
   const typeShown=libraryQuery.type?shown(typeChoices,libraryQuery.type,'文件'):'文件';
-  return table(['序号','文件','分类','状态','引用课程','上传人','大小','操作'],body)
+  return table(['序号','文件','分类','状态','引用课程','上传人','上传时间','大小','操作'],body)
    .replace('<th>文件</th>',`<th>${headFilter('library-head-filter','type',libraryQuery.type,typeChoices,typeShown,Boolean(libraryQuery.type))}</th>`)
    .replace('<th>分类</th>',`<th>${headFilter('library-head-filter','category',libraryQuery.category,categoryChoices,shown(categoryChoices,libraryQuery.category,'分类'),Boolean(libraryQuery.category))}</th>`)
    .replace('<th>状态</th>',`<th>${headFilter('library-head-filter','status',libraryQuery.status,statusChoices,shown(statusChoices,libraryQuery.status,'状态'),Boolean(libraryQuery.status))}</th>`);
  }
  async function uploadLibraryFiles(files){
   if(!files?.length||uploading)return;
-  const status=document.getElementById('library-upload-status');
   const list=[...files];
   uploading=true;
-  if(status){status.classList.remove('error');status.textContent=`准备上传 ${list.length} 个文件…`;}
-  let done=0,failed=0;
+  let known=libraryItems;
+  if(!known.length){try{known=await requestJson('/api/library');}catch{known=[];}}
+  const existing=new Set(known.map(item=>libraryNameKey(item.filename)).filter(Boolean));
+  const seen=new Set();
+  const duplicates=[];
+  for(const file of list){
+   const key=libraryNameKey(file.name);
+   if(!key)continue;
+   if(existing.has(key))duplicates.push({file,reason:'资源库已有同名文件，将另外保存为新文件'});
+   else if(seen.has(key))duplicates.push({file,reason:'本次选择了多个同名文件，将另外保存为新文件'});
+   seen.add(key);
+  }
+  const duplicateOf=new Map(duplicates.map(item=>[item.file,item.reason]));
+  const saved=[],failed=[];
+  const noticeItems=()=>[
+   ...saved.map(item=>({name:item.name,reason:item.reason})),
+   ...failed.map(item=>({name:item.name,reason:item.reason})),
+   ...duplicates.filter(item=>!saved.some(row=>row.file===item.file)&&!failed.some(row=>row.file===item.file)).map(item=>({name:item.file.name,reason:item.reason})),
+  ];
+  const paint=(title,extra={})=>showLibraryUpload({title,tone:extra.tone||'',file:extra.file||'',percent:extra.percent,items:noticeItems()});
+  paint(duplicates.length?`准备上传 ${list.length} 个，其中 ${duplicates.length} 个同名`:`准备上传 ${list.length} 个文件`,{tone:duplicates.length?'warn':''});
+  let done=0;
   try{
-   for(const file of list){
+   for(let index=0;index<list.length;index++){
+    const file=list[index];
+    const place=`${index+1} / ${list.length}`;
     const ext=file.name.split('.').pop().toLowerCase();
     const ok=ext==='pptx'||(ext==='pdf'&&connected?.supportsConversion)||['mp4','webm'].includes(ext);
-    if(!ok){failed++;if(status)status.textContent=`已跳过不支持的文件：${file.name}`;continue;}
-    if(file.size>courseUploadMaxBytes){failed++;if(status)status.textContent=`${file.name} 超过上传上限`;continue;}
-    const label=`正在上传（${done+1}/${list.length}）`;
+    if(!ok){failed.push({file,name:file.name,reason:'不支持的文件'});paint(`正在上传 ${place}`,{tone:'error',file:file.name});continue;}
+    if(file.size>courseUploadMaxBytes){failed.push({file,name:file.name,reason:'超过上传上限'});paint(`正在上传 ${place}`,{tone:'error',file:file.name});continue;}
     try{
      let duration;
      if(['mp4','webm'].includes(ext)&&!connected?.supportsConversion)duration=await videoDuration(file);
      await uploadToService(file,{duration,updateStatus:message=>{
-      if(status)status.textContent=`${label} ${message.replace(/^正在上传课件\s*/,'')}`;
+      const matched=String(message).match(/(\d+)%/);
+      const checking=message.includes('检测');
+      paint(checking?`正在检查 ${place}`:`正在上传 ${place}`,{
+       tone:failed.length?'error':'',
+       file:file.name,
+       percent:matched?Number(matched[1]):checking?100:0,
+      });
      }});
      done++;
+     if(duplicateOf.has(file))saved.push({file,name:file.name,reason:duplicateOf.get(file).replace('将另外','已另外')});
     }catch(error){
-     failed++;
-     if(status){status.textContent=`${file.name}：${error.message||'上传失败'}`;status.classList.add('error');}
+     failed.push({file,name:file.name,reason:error.message||'上传失败'});
     }
    }
-   if(status){
-    status.classList.toggle('error',failed>0&&!done);
-    status.textContent=failed?`完成 ${done} 个，失败 ${failed} 个。`:`已上传 ${done} 个文件到资源库。`;
-   }
-   if(done){refreshLibraryPage?.();toast(failed?`已上传 ${done} 个，${failed} 个失败`:`已上传 ${done} 个资源`);}
+   const parts=[];
+   if(done)parts.push(`已上传 ${done} 个`);
+   if(saved.length)parts.push(`${saved.length} 个同名`);
+   if(failed.length)parts.push(`失败 ${failed.length} 个`);
+   const title=`${parts.join('，')}。`;
+   showLibraryUpload({title,tone:failed.length?'error':saved.length?'warn':'',items:[
+    ...saved.map(item=>({name:item.name,reason:item.reason})),
+    ...failed.map(item=>({name:item.name,reason:item.reason})),
+   ]});
+   if(done)refreshLibraryPage?.();
+   toast(saved.length?`${title.replace(/。$/,'')}，同名文件已另外保存`:(failed.length?title.replace(/。$/,''):`已上传 ${done} 个资源`));
   }finally{uploading=false;}
  }
  function auditTable(items){
@@ -441,8 +500,11 @@
    if(slot&&fingerprint!==lastPage){
     const pager=page.footer||(rows.length?`<nav class="list-pagination" aria-label="列表分页"><span class="list-page-summary">共 ${rows.length} 个</span></nav>`:'');
     const start=((listPages.get('library')||1)-1)*8;
-    slot.innerHTML=resourceTable(page.items,start)+pager;
-    lastPage=fingerprint;
+    if (!slot.querySelector('.dropdown-popup:popover-open')) {
+     slot.innerHTML=resourceTable(page.items,start)+pager;
+     mountDropdowns(slot);
+     lastPage=fingerprint;
+    }
    }
    restorePageFocus('library');
   };

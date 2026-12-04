@@ -706,6 +706,44 @@ class PilotWorkflow(unittest.TestCase):
                 self.assertEqual(self.req(path, "trainer", "POST", raw=b"", headers=headers)[0], 413)
         self.assertEqual(set((server.CONFIG/"media").iterdir()), before)
 
+    def test_asset_size_accepts_more_than_two_gibibytes(self):
+        import db as dbapi
+        with dbapi.connect(server.CONFIG/"academy.sqlite3") as db:
+            row = db.execute(
+                "SELECT data_type FROM information_schema.columns "
+                "WHERE table_schema=current_schema() AND table_name=? AND column_name='size'",
+                ("assets",),
+            ).fetchone()
+            self.assertEqual(row["data_type"], "bigint")
+            db.execute("INSERT INTO assets(id,owner,filename,type,size) VALUES(?,?,?,?,?)",
+                       ("over-2gib", "admin", "over-2gib.mp4", "video/mp4", 3 * 1024 ** 3))
+            stored = db.execute("SELECT size FROM assets WHERE id=?", ("over-2gib",)).fetchone()
+            self.assertEqual(stored["size"], 3 * 1024 ** 3)
+            db.execute("DELETE FROM assets WHERE id=?", ("over-2gib",))
+
+    def test_chunked_upload_assembles_the_file_and_rejects_a_gap(self):
+        self.login("author")
+        video = (ROOT/"dist/assets/cloud.webm").read_bytes()
+        upload_id = "a" * 32
+        headers = {
+            "HTTP_X_FILE_NAME": "lesson.webm",
+            "HTTP_X_UPLOAD_ID": upload_id,
+            "HTTP_X_UPLOAD_TOTAL": str(len(video)),
+        }
+        status, _, body = self.req("/api/upload", "author", "POST", raw=video[:20],
+                                   headers={**headers, "HTTP_X_UPLOAD_OFFSET": "0"})
+        self.assertEqual((status, json.loads(body)["received"]), (202, 20))
+        status, _, body = self.req("/api/upload", "author", "POST", raw=b"gap",
+                                   headers={**headers, "HTTP_X_UPLOAD_OFFSET": "5"})
+        self.assertEqual((status, json.loads(body)["received"]), (409, 20))
+        status, _, body = self.req("/api/upload", "author", "POST", raw=video[20:],
+                                   headers={**headers, "HTTP_X_UPLOAD_OFFSET": "20"})
+        self.assertEqual(status, 201, body)
+        asset = json.loads(body)["id"]
+        self.assertEqual((server.CONFIG/"media"/asset).read_bytes(), video)
+        listed = next(item for item in json.loads(self.req("/api/library", "author")[2]) if item["id"] == asset)
+        self.assertRegex(listed["created"], r"^\d{4}-\d{2}-\d{2}T")
+
     def test_video_upload_above_the_previous_pilot_limit(self):
         self.login("trainer")
         size = 100 * 1024 ** 2 + 1

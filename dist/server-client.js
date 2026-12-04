@@ -2,29 +2,63 @@
  async function requestJson(url,options={}){const r=await fetch(url,{credentials:'same-origin',cache:'no-store',...options});let value;try{value=await r.json()}catch{throw Error('未收到服务响应，请检查网络后重试。')}
   if(r.status===401){location.assign('/login');throw Error('登录已过期。')}if(!r.ok)throw Error(value.error||'保存失败，请重试。');return value}
  const post=(op,body)=>requestJson('/api/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),keepalive:op==='progress'&&JSON.stringify(body).length<16000});
- function uploadToService(file, {duration, updateStatus} = {}) {
+ function postUpload(body, headers, onProgress, onSent) {
   return new Promise((resolve, reject) => {
    const request = new XMLHttpRequest();
    request.open('POST', '/api/upload');
    request.responseType = 'json';
-   request.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
-   if (duration) request.setRequestHeader('X-Video-Duration', String(duration));
-   if (updateStatus) {
-    updateStatus('正在上传课件…');
-    request.upload.onprogress = event => {
-     if (event.lengthComputable) updateStatus(`正在上传课件 ${Math.floor(100 * event.loaded / event.total)}%`);
-    };
-    request.upload.onload = () => updateStatus('上传完成，正在检测文件…');
-   }
+   Object.entries(headers).forEach(([key, value]) => request.setRequestHeader(key, value));
+   if (onProgress) request.upload.onprogress = event => {
+    if (event.lengthComputable) onProgress(event.loaded);
+   };
+   if (onSent) request.upload.onload = onSent;
    request.onload = () => {
     if (request.status === 401) location.assign('/login');
-    const result = request.response;
-    if (request.status === 201 && result?.id) resolve(result);
-    else reject(Error(result?.error || '未能完成上传，请重试。'));
+    const result = request.response || {};
+    if (request.status === 201 || request.status === 202 || request.status === 409) resolve({status: request.status, result});
+    else reject(Error(result.error || '未能完成上传，请重试。'));
    };
    request.onerror = request.onabort = () => reject(Error('上传连接中断，请重试。'));
-   request.send(file);
+   request.send(body);
   });
+ }
+ async function sendUpload(body, headers, onProgress, onSent) {
+  let error;
+  for (let attempt = 0; attempt < 3; attempt++) {
+   try { return await postUpload(body, headers, onProgress, onSent); }
+   catch (reason) { error = reason; }
+  }
+  throw error;
+ }
+ function uploadToService(file, {duration, updateStatus} = {}) {
+  const chunkSize = 256 * 1024 * 1024;
+  const base = {'X-File-Name': encodeURIComponent(file.name)};
+  if (duration) base['X-Video-Duration'] = String(duration);
+  const report = loaded => { if (updateStatus) updateStatus(`正在上传课件 ${Math.floor(100 * loaded / file.size)}%`); };
+  if (file.size <= chunkSize) {
+   if (updateStatus) updateStatus('正在上传课件…');
+   return sendUpload(file, base, loaded => report(loaded), () => { if (updateStatus) updateStatus('上传完成，正在检测文件…'); })
+    .then(({status, result}) => {
+     if (status === 201 && result.id) return result;
+     throw Error(result.error || '未能完成上传，请重试。');
+    });
+  }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const uploadId = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  if (updateStatus) updateStatus('正在上传课件…');
+  const step = async offset => {
+   if (offset >= file.size) throw Error('未能完成上传，请重试。');
+   const end = Math.min(offset + chunkSize, file.size);
+   const headers = {...base, 'X-Upload-Id': uploadId, 'X-Upload-Offset': String(offset), 'X-Upload-Total': String(file.size)};
+   const {status, result} = await sendUpload(file.slice(offset, end), headers, loaded => report(offset + loaded),
+    () => { if (end === file.size && updateStatus) updateStatus('上传完成，正在检测文件…'); });
+   if (status === 201 && result.id) return result;
+   const received = Number(result.received);
+   if (Number.isFinite(received) && received > offset && received <= file.size) return step(received);
+   throw Error(result.error || '上传连接中断，请重试。');
+  };
+  return step(0);
  }
  let studyQueue=Promise.resolve(),pendingStudy=new Map(),lastStudyError=0;
  function flushStudy(){studyQueue=studyQueue.then(async()=>{for(const [key,b] of [...pendingStudy]){try{await post('progress',b);if(pendingStudy.get(key)===b)pendingStudy.delete(key)}catch(e){if(Date.now()-lastStudyError>12000){toast(e.message+' 学习进度将在本页重试。');lastStudyError=Date.now()}}}});return studyQueue}

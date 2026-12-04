@@ -20,7 +20,7 @@ COPY service /app/service
 COPY dist /app/dist
 EXPOSE 8765
 USER 1000:1000
-CMD ["gunicorn", "--bind", "0.0.0.0:8765", "--workers", "1", "--threads", "8", "--timeout", "900", "--preload", "container_app:app"]
+CMD ["gunicorn", "--bind", "0.0.0.0:8765", "--workers", "1", "--threads", "8", "--timeout", "0", "--preload", "container_app:app"]
 
 FROM media-deps AS media-worker
 COPY service /app/service

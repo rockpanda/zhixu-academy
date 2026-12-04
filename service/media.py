@@ -248,7 +248,10 @@ def library(db,user):
             referenced |= referenced_assets(json.loads(raw)) - {None}
     names = {row["id"]: row["name"] for row in db.execute("SELECT id, name FROM users")}
     categories = {row["id"]: row["name"] for row in db.execute("SELECT id, name FROM library_categories")}
-    rows = db.execute("SELECT a.*, d.body FROM assets a LEFT JOIN asset_details d ON a.id=d.asset ORDER BY a.id DESC")
+    rows = db.execute(
+        "SELECT a.*, d.body FROM assets a LEFT JOIN asset_details d ON a.id=d.asset "
+        "ORDER BY a.created DESC NULLS LAST, a.id DESC"
+    )
     items = []
     for row in rows:
         if not reusable(user,row,indexed):
@@ -270,7 +273,8 @@ def library(db,user):
                           canRename=owned,
                           category=category,
                           categoryName=categories.get(category, ""),
-                          ownerName=names.get(row["owner"], row["owner"] or "")))
+                          ownerName=names.get(row["owner"], row["owner"] or ""),
+                          created=row["created"] or ""))
     return items
 
 

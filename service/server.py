@@ -1,5 +1,6 @@
 """Run with Python 3.9+ using only standard library modules."""
 import argparse
+import fcntl
 import getpass
 import html
 import json
@@ -42,6 +43,8 @@ try:
 except ValueError as error:
     raise ValueError("ACADEMY_COURSE_UPLOAD_MAX_GIB 必须是正整数。") from error
 MIMES={".pptx":MIME_PPT,".pdf":media.PDF,".webm":"video/webm",".mp4":"video/mp4",".vtt":"text/vtt"}
+UPLOAD_CHUNK_BYTES=256*1024*1024
+PART_ID=re.compile(r"[0-9a-f]{32}")
 MEDIA_WORKER=os.environ.get("ACADEMY_MEDIA_WORKER")=="1"
 PUBLIC_ORIGIN=os.environ.get("ACADEMY_PUBLIC_ORIGIN","").rstrip("/")
 SAMPLE_POSTERS={str(Path(name).with_suffix(".jpg")): name for name in SAMPLE_MEDIA}
@@ -204,38 +207,46 @@ def asset_allowed(db,u,field,key,download=False):
         if shared(u,c) and (not download or c.get("download")) and references(c):return True
     return False
 
-def upload_asset(db, env, user):
-    require(allowed_editor(user), "无权上传课件。", 403)
-    filename = Path(unquote(env.get("HTTP_X_FILE_NAME", ""))).name
-    ext = Path(filename).suffix.lower()
-    mime = MIMES.get(ext) or COVER_TYPES.get(ext)
-    require(mime and len(filename) <= 240, "支持 MP4、WebM、PPTX、PDF、VTT 与 JPG、PNG、WebP 封面。")
-    require(mime != media.PDF or MEDIA_WORKER,"PDF 预览需要启用容器版转换服务。")
+def upload_limits(ext, mime):
     is_cover = ext in COVER_TYPES
     if is_cover:
-        limit, label = 5 * 1024 ** 2, "5 MB"
-    elif mime == "text/vtt":
-        limit, label = 1024 ** 2, "1 MB"
-    else:
-        limit, label = COURSE_UPLOAD_MAX_BYTES, f"{COURSE_UPLOAD_MAX_BYTES // 1024 ** 3} GiB"
-    size = content_length(env, limit, f"此文件超过上传上限 {label}。")
-    require(size > 0, "文件为空。")
+        return 5 * 1024 ** 2, "5 MB"
+    if mime == "text/vtt":
+        return 1024 ** 2, "1 MB"
+    return COURSE_UPLOAD_MAX_BYTES, f"{COURSE_UPLOAD_MAX_BYTES // 1024 ** 3} GiB"
 
+def read_body(env, size, dest):
+    remaining = size
+    with dest.open("wb") as target:
+        while remaining:
+            chunk = env["wsgi.input"].read(min(1024 * 1024, remaining))
+            require(chunk, "上传中断，文件未接收完整，请重试。")
+            target.write(chunk)
+            remaining -= len(chunk)
+
+def sweep_upload_parts(files):
+    now = time.time()
+    for path in files.glob(".part-*"):
+        try:
+            if now - path.stat().st_mtime > 2 * 86400:
+                path.unlink()
+        except OSError:
+            pass
+
+def header_int(env, name):
+    try:
+        return int(env.get(name, ""))
+    except ValueError:
+        raise Problem(400, "上传位置无效。")
+
+def store_pending(db, env, user, pending, filename, mime, size):
     files = CONFIG / "media"
     key = str(uuid.uuid4())
     original = files / key
     page_index = files / (key + ".slides.json")
     stored = False
-    pending = None
+    is_cover = Path(filename).suffix.lower() in COVER_TYPES
     try:
-        with tempfile.NamedTemporaryFile(dir=files, prefix=".upload-", delete=False) as target:
-            pending = Path(target.name)
-            remaining = size
-            while remaining:
-                chunk = env["wsgi.input"].read(min(1024 * 1024, remaining))
-                require(chunk, "上传中断，文件未接收完整，请重试。")
-                target.write(chunk)
-                remaining -= len(chunk)
         result = {"id": key}
         detail = {}
         if is_cover:
@@ -283,18 +294,96 @@ def upload_asset(db, env, user):
         active = user_for(db, env)
         require(active and active["id"] == user["id"] and allowed_editor(active), "登录已过期或上传权限已变更。", 403)
         pending.replace(original)
-        db.execute("INSERT INTO assets VALUES(?,?,?,?,?)", (key, user["id"], filename, mime, size))
+        created = dt.datetime.now(dt.timezone.utc).isoformat()
+        db.execute(
+            "INSERT INTO assets(id,owner,filename,type,size,created) VALUES(?,?,?,?,?,?)",
+            (key, user["id"], filename, mime, size, created),
+        )
         if detail:
             media.save_details(db,key,detail)
         db.commit()
         stored = True
         return json_reply(result, 201)
     finally:
-        if pending is not None:
-            pending.unlink(missing_ok=True)
         if not stored:
             page_index.unlink(missing_ok=True)
             original.unlink(missing_ok=True)
+            pending.unlink(missing_ok=True)
+
+def upload_chunk(db, env, user, filename, mime, limit, label):
+    upload_id = env.get("HTTP_X_UPLOAD_ID", "")
+    require(PART_ID.fullmatch(upload_id), "上传编号无效。")
+    offset = header_int(env, "HTTP_X_UPLOAD_OFFSET")
+    total = header_int(env, "HTTP_X_UPLOAD_TOTAL")
+    require(0 < total <= limit, f"此文件超过上传上限 {label}。", 413)
+    size = content_length(env, min(UPLOAD_CHUNK_BYTES, total), "单个上传片段过大。")
+    require(offset >= 0 and offset + size <= total, "上传位置无效。")
+    files = CONFIG / "media"
+    files.mkdir(parents=True, exist_ok=True)
+    sweep_upload_parts(files)
+    part = files / f".part-{upload_id}"
+    meta = files / f".part-{upload_id}.json"
+    incoming = files / f".part-{upload_id}.incoming"
+    lock_path = files / f".part-{upload_id}.lock"
+    try:
+        read_body(env, size, incoming)
+        require(incoming.stat().st_size == size, "上传中断，文件未接收完整，请重试。")
+        with lock_path.open("a") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            if offset == 0:
+                part.unlink(missing_ok=True)
+                meta.write_text(json.dumps({"owner": user["id"], "filename": filename, "total": total}), encoding="utf-8")
+            else:
+                require(meta.is_file(), "上传已失效，请重新上传。", 409)
+                saved = json.loads(meta.read_text(encoding="utf-8"))
+                require(saved.get("owner") == user["id"], "无权继续该上传。", 403)
+                require(saved.get("filename") == filename and saved.get("total") == total, "上传信息不一致。")
+            current = part.stat().st_size if part.is_file() else 0
+            if current != offset:
+                return json_reply({"error": "上传位置不一致，请从已接收的位置继续。", "received": current}, 409)
+            with part.open("ab") as target, incoming.open("rb") as source:
+                while True:
+                    block = source.read(1024 * 1024)
+                    if not block:
+                        break
+                    target.write(block)
+            received = part.stat().st_size
+        if received < total:
+            return json_reply({"received": received, "total": total}, 202)
+        try:
+            result = store_pending(db, env, user, part, filename, mime, total)
+        except Exception:
+            meta.unlink(missing_ok=True)
+            lock_path.unlink(missing_ok=True)
+            raise
+        meta.unlink(missing_ok=True)
+        lock_path.unlink(missing_ok=True)
+        return result
+    finally:
+        incoming.unlink(missing_ok=True)
+
+def upload_asset(db, env, user):
+    require(allowed_editor(user), "无权上传课件。", 403)
+    filename = Path(unquote(env.get("HTTP_X_FILE_NAME", ""))).name
+    ext = Path(filename).suffix.lower()
+    mime = MIMES.get(ext) or COVER_TYPES.get(ext)
+    require(mime and len(filename) <= 240, "支持 MP4、WebM、PPTX、PDF、VTT 与 JPG、PNG、WebP 封面。")
+    require(mime != media.PDF or MEDIA_WORKER,"PDF 预览需要启用容器版转换服务。")
+    limit, label = upload_limits(ext, mime)
+    if env.get("HTTP_X_UPLOAD_ID"):
+        return upload_chunk(db, env, user, filename, mime, limit, label)
+    size = content_length(env, limit, f"此文件超过上传上限 {label}。")
+    require(size > 0, "文件为空。")
+    files = CONFIG / "media"
+    files.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=files, prefix=".upload-", delete=False) as target:
+        pending = Path(target.name)
+    try:
+        read_body(env, size, pending)
+        return store_pending(db, env, user, pending, filename, mime, size)
+    except Exception:
+        pending.unlink(missing_ok=True)
+        raise
 
 
 def slide_image(db, env, user, path):
