@@ -12,6 +12,9 @@ window.zhixu = {
   get accountFilters(){return accountFilters},
   set accountFilters(value){accountFilters=value},
   get listPages(){return listPages},
+  get editDraft(){return editDraft},
+  get editorStep(){return editorStep},
+  get editorSteps(){return editorSteps},
   get sidebarCollapsed(){return sidebarCollapsed},
   get searchShortcut(){return searchShortcut},
   get searchKeyShortcuts(){return searchKeyShortcuts},
@@ -23,6 +26,7 @@ window.zhixu = {
   canEdit, canAssign, canPublish, canReport, canManageUsers, canOperate,
   canManageDepartments, hasManagementWorkspace, isSuperAdmin,
   roleLabel, roleNames, shownRoles, departmentScopedRole, leadDepts, dataScope,
-  scope, reportable,
+  scope, reportable, allAdmin,
   accountAvatar, brandLockup, current, uid, day, platformEnabled, navModel,
+  courseCatalogKinds,
 };

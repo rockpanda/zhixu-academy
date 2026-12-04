@@ -353,7 +353,7 @@
    if(allowed&&r==='learn'&&visible(course(id))&&course(id).chapters.some(c=>c.id===ch))mountLearning(course(id),ch);
    if(r==='profile')mountProfile(legacy);
   }else if(migrated){
-   window.__zhixu.afterPaint?.();
+   window.__zhixu.afterPaint?.(info);
   }
   updateNavigation();
   window.scrollTo(0,pageScroll);

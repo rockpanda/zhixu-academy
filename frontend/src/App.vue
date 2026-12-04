@@ -1,7 +1,8 @@
 <script setup>
 import { computed, onMounted } from "vue";
 import { ui } from "./bridge.js";
-import { pageComponents } from "./routes.js";
+import EmptyState from "./components/EmptyState.vue";
+import { resolvePage } from "./routes.js";
 import { icon } from "./icons.js";
 
 const shell = computed(() => {
@@ -23,7 +24,8 @@ const shell = computed(() => {
   };
 });
 
-const page = computed(() => pageComponents[ui.route] || null);
+const page = computed(() => resolvePage(ui.route, ui.id));
+const pageKey = computed(() => `${ui.route}:${ui.id}:${ui.ch}`);
 
 onMounted(() => {
   window.__zhixu.ready = true;
@@ -119,7 +121,13 @@ onMounted(() => {
         </header>
         <main id="main" class="content" tabindex="-1">
           <div id="vue-page" :hidden="!ui.migrated">
-            <component :is="page" v-if="page && ui.migrated" />
+            <EmptyState
+              v-if="ui.migrated && !ui.allowed"
+              level="page"
+              title="当前角色没有此页面的访问权限。"
+              :action="{ label: '返回学习首页', href: '#/home' }"
+            />
+            <component :is="page" v-else-if="page && ui.migrated" :key="pageKey" />
           </div>
           <div id="legacy-root" :hidden="ui.migrated" />
         </main>
