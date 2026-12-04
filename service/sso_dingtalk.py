@@ -31,6 +31,45 @@ def redirect_uri(public_origin=""):
     return origin + "/auth/dingtalk/callback"
 
 
+OAUTH_COOKIE = "academy_oauth_state"
+
+
+def https_cookie(env, public_origin=""):
+    scheme = env.get("wsgi.url_scheme", "http") if env else "http"
+    return scheme == "https" or (public_origin or "").startswith("https://")
+
+
+def oauth_cookie(value, max_age, secure=False):
+    flag = "; Secure" if secure else ""
+    return f"{OAUTH_COOKIE}={value}; Path=/auth/dingtalk; HttpOnly; SameSite=Lax; Max-Age={max_age}{flag}"
+
+
+def begin_login(public_origin="", secure=False):
+    state = secrets.token_urlsafe(24)
+    url = authorize_url(public_origin, state)
+    return url, oauth_cookie(state, 600, secure)
+
+
+def clear_state_cookie(secure=False):
+    return ("Set-Cookie", oauth_cookie("", 0, secure))
+
+
+def verify_state(cookie_header, query_state):
+    from http.cookies import SimpleCookie
+    saved = ""
+    jar = SimpleCookie()
+    try:
+        jar.load(cookie_header or "")
+    except Exception:
+        saved = ""
+    else:
+        morsel = jar.get(OAUTH_COOKIE)
+        saved = morsel.value if morsel else ""
+    sent = query_state or ""
+    require(sent and saved and len(sent) == len(saved) and hmac.compare_digest(sent, saved),
+            "钉钉登录已失效，请重新发起。", 400)
+
+
 def authorize_url(public_origin="", state=""):
     require(configured(), "未启用钉钉登录。", 503)
     if SSO_MOCK:

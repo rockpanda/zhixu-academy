@@ -48,7 +48,7 @@ PART_ID=re.compile(r"[0-9a-f]{32}")
 MEDIA_WORKER=os.environ.get("ACADEMY_MEDIA_WORKER")=="1"
 PUBLIC_ORIGIN=os.environ.get("ACADEMY_PUBLIC_ORIGIN","").rstrip("/")
 SAMPLE_POSTERS={str(Path(name).with_suffix(".jpg")): name for name in SAMPLE_MEDIA}
-STATUSES={200:"OK",201:"Created",202:"Accepted",206:"Partial Content",303:"See Other",400:"Bad Request",401:"Unauthorized",403:"Forbidden",404:"Not Found",405:"Method Not Allowed",409:"Conflict",413:"Payload Too Large",416:"Range Not Satisfiable",429:"Too Many Requests",500:"Internal Server Error"}
+STATUSES={200:"OK",201:"Created",202:"Accepted",206:"Partial Content",303:"See Other",400:"Bad Request",401:"Unauthorized",403:"Forbidden",404:"Not Found",405:"Method Not Allowed",409:"Conflict",413:"Payload Too Large",416:"Range Not Satisfiable",429:"Too Many Requests",500:"Internal Server Error",503:"Service Unavailable"}
 def reply(status,body=b"",kind="application/json; charset=utf-8",headers=()):
     if not isinstance(body,bytes):body=body.encode("utf-8")
     return status,[("Content-Type",kind),("Content-Length",str(len(body))),*headers],[body]
@@ -595,15 +595,24 @@ def routes(db,env):
     if path=="/login":return login(db,env) if method=="POST" else login_page(db)
     if path=="/auth/dingtalk" and method!="POST":
         require(sso_dingtalk.configured(), "未启用钉钉登录。", 503)
-        return redirect(sso_dingtalk.authorize_url(PUBLIC_ORIGIN))
+        secure = sso_dingtalk.https_cookie(env, PUBLIC_ORIGIN)
+        url, cookie = sso_dingtalk.begin_login(PUBLIC_ORIGIN, secure)
+        return redirect(url, [("Set-Cookie", cookie)])
     if path=="/auth/dingtalk/callback" and method!="POST":
         query = parse_qs(env.get("QUERY_STRING",""), max_num_fields=8)
+        secure = sso_dingtalk.https_cookie(env, PUBLIC_ORIGIN)
+        try:
+            sso_dingtalk.verify_state(env.get("HTTP_COOKIE", ""), query.get("state", [""])[0])
+        except Problem as ex:
+            return reply(ex.status, dumps({"error": str(ex)}), headers=(sso_dingtalk.clear_state_cookie(secure),))
         code = query.get("code", [""])[0] or ("mock" if sso_dingtalk.SSO_MOCK and query.get("mock") else "")
         require(code, "钉钉授权失败，请重试。", 400)
         try:
             profile = sso_dingtalk.exchange_user(code)
             user = sso_dingtalk.upsert_user(db, profile)
-            return redirect("/", sso_dingtalk.create_session(db, user, env, PUBLIC_ORIGIN))
+            headers = sso_dingtalk.create_session(db, user, env, PUBLIC_ORIGIN)
+            headers.append(sso_dingtalk.clear_state_cookie(secure))
+            return redirect("/", headers)
         except Problem:
             raise
         except Exception as err:

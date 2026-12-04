@@ -42,7 +42,14 @@ class PilotWorkflow(unittest.TestCase):
         if person and person in self.cookies:env["HTTP_COOKIE"]=self.cookies[person]
         env.update(headers or {})
         result=[]
-        def start(s,h):result.extend([int(s.split()[0]),dict(h)])
+        def start(s,h):
+            merged={}
+            cookies=[]
+            for key,value in h:
+                if key.lower()=="set-cookie":cookies.append(value)
+                merged[key]=value
+            if len(cookies)>1:merged["Set-Cookie"]=cookies
+            result.extend([int(s.split()[0]),merged])
         b=b"".join(server.app(env,start))
         return result[0],result[1],b
 
@@ -903,9 +910,9 @@ class PilotWorkflow(unittest.TestCase):
         self.assertEqual(self.req(image_url, "engineer")[0], 403)
         for suffix in ("", "?download=1"):
             self.assertEqual(self.req(original_url+suffix, "student")[0], 403)
-        status, headers, _ = self.req(original_url+"?download=1", "trainer", "HEAD")
+        status, response_headers, _ = self.req(original_url+"?download=1", "trainer", "HEAD")
         self.assertEqual(status, 200)
-        self.assertIn("attachment", headers["Content-Disposition"])
+        self.assertIn("attachment", response_headers["Content-Disposition"])
         self.assertEqual(self.req(original_url, "trainer")[0], 403)
         self.assertEqual(self.req(image_url, "student", "HEAD")[0], 200)
         self.assertEqual(self.req(f"/api/slide-image/{asset}/1/0", "student")[0], 404)
@@ -1288,6 +1295,15 @@ class PilotWorkflow(unittest.TestCase):
         queued = next(item for item in json.loads(self.req("/api/library","admin")[2]) if item["id"]==asset)
         self.assertEqual((queued["storage"],queued["stage"]),("queued",None))
         (server.CONFIG/"rendered").mkdir(exist_ok=True)
+        def park_other_jobs(db, current_id):
+            for row in db.execute("SELECT asset,body FROM asset_details"):
+                if row["asset"] == current_id:
+                    continue
+                meta = json.loads(row["body"])
+                if meta.get("status") in ("queued", "working"):
+                    meta["status"] = "ready"
+                    meta.pop("stage", None)
+                    save_details(db, row["asset"], meta)
         def rendered(source,mime,out,progress):
             progress("page-images")
             working = next(item for item in json.loads(self.req("/api/library","admin")[2]) if item["id"]==asset)
@@ -1295,6 +1311,8 @@ class PilotWorkflow(unittest.TestCase):
             (out/"page-1.jpg").write_bytes(b"demo-jpeg")
             return dict(kind="slides",pages=1)
         with closing(database(server.CONFIG/"academy.sqlite3")) as db, patch("worker.render_slides",rendered):
+            with db:
+                park_other_jobs(db, asset)
             self.assertTrue(process_one(db,server.CONFIG))
         published = self.post("admin","course",dict(course=c,publish=True,saveIfConverting=True))
         self.assertEqual(published, {"ok":True, "status":"已发布", "conversion":None})
@@ -1317,6 +1335,7 @@ class PilotWorkflow(unittest.TestCase):
             return dict(kind="slides", pages=1)
 
         with closing(database(server.CONFIG/"academy.sqlite3")) as db, db:
+            park_other_jobs(db, asset)
             current = details(db, asset)
             current.update(status="queued")
             current.pop("stage", None)
@@ -1413,5 +1432,35 @@ class PilotWorkflow(unittest.TestCase):
         remaining = [item["id"] for item in json.loads(self.req("/api/library", "admin")[2])]
         self.assertIn(shared["id"], remaining)
         self.assertNotIn(own["id"], remaining)
+
+    def test_dingtalk_callback_requires_matching_state(self):
+        import sso_dingtalk
+        previous = sso_dingtalk.SSO_MOCK
+        try:
+            sso_dingtalk.SSO_MOCK = False
+            status, _, body = self.req("/auth/dingtalk")
+            self.assertEqual(status, 503)
+            self.assertIn("未启用钉钉登录", body.decode())
+            sso_dingtalk.SSO_MOCK = True
+            _, secure_cookie = sso_dingtalk.begin_login("https://academy.example", True)
+            self.assertIn("; Secure", secure_cookie)
+            self.assertIn("; Secure", sso_dingtalk.clear_state_cookie(True)[1])
+            status, headers, _ = self.req("/auth/dingtalk")
+            self.assertEqual(status, 303)
+            cookie = headers["Set-Cookie"]
+            state = cookie.split("academy_oauth_state=", 1)[1].split(";", 1)[0]
+            self.assertIn("state=" + urllib.parse.quote(state), headers["Location"])
+            denied, _, denied_body = self.req("/auth/dingtalk/callback?mock=1&state=wrong")
+            self.assertEqual(denied, 400)
+            self.assertIn("钉钉登录已失效", denied_body.decode())
+            location = headers["Location"]
+            ok, session_headers, _ = self.req(location, headers={"HTTP_COOKIE": "academy_oauth_state=" + state})
+            self.assertEqual(ok, 303)
+            issued = session_headers["Set-Cookie"]
+            self.assertIsInstance(issued, list)
+            self.assertTrue(any(item.startswith("academy_session=") for item in issued))
+            self.assertTrue(any("academy_oauth_state=" in item and "Max-Age=0" in item for item in issued))
+        finally:
+            sso_dingtalk.SSO_MOCK = previous
 
 if __name__=="__main__":unittest.main(verbosity=2)

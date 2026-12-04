@@ -4093,3 +4093,16 @@ dialog:has(.library-pick-list) .dialogbody {
   object-fit: contain;
   object-position: center;
 }
+.cover-duration {
+  min-height: 26px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 0, 0, .12);
+  background: #fff;
+  color: #1d1d1f;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .18);
+}
+.library-table .tablewrap tr { height: 58px; }
