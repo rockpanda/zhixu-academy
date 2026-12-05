@@ -325,14 +325,19 @@
    default:return empty('页面不存在',linkBtn('返回学习首页',href('home')));
   }
  }
+ let activeLearnKey='';
  function render(){
   if(current()[0]==='operations'&&current()[1]==='audit'){location.replace(href('audit'));return;}
   if(current()[0]==='catalog-settings'&&current()[1]==='department'){location.replace(href('departments'));return;}
   if(!window.__zhixu?.ready){window.__zhixuPending=true;return;}
-  cleanup();cleanup=()=>{};closeModal();document.body.classList.remove('menuopen');
   const pageScroll=window.scrollY;
   const info=routeInfo();
   const {r,id,ch,admin,title,allowed,migrated}=info;
+  const learnKey=migrated&&r==='learn'?id+':'+ch:'';
+  const stayLearning=!!(learnKey&&learnKey===activeLearnKey&&typeof mediaSession!=='undefined'&&mediaSession);
+  if(!stayLearning){cleanup();cleanup=()=>{};}
+  activeLearnKey=learnKey;
+  closeModal();document.body.classList.remove('menuopen');
   document.title=title+' · '+siteBrand();
   const shell=document.getElementById('shell');
   if(shell){

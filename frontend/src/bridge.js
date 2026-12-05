@@ -50,9 +50,9 @@ export function installBridge() {
             window.mountProfile?.(root);
           }
         }
-        if (allowed && ["operations", "audit", "resources", "editor"].includes(r)) window.loadPlatformView?.();
+        if (allowed && r === "editor") window.loadPlatformView?.();
         const item = window.zhixu?.course?.(id);
-        if (allowed && r === "learn" && window.zhixu.visible(item) && item.chapters.some((chapter) => chapter.id === ch)) {
+        if (allowed && r === "learn" && window.zhixu.visible(item) && item.chapters.some((chapter) => chapter.id === ch) && !window.zhixu.mediaSession) {
           window.mountLearning(item, ch);
         }
       });

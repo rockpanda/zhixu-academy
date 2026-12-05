@@ -911,9 +911,11 @@ class PilotWorkflow(unittest.TestCase):
         self.assertEqual(self.req(f"/api/slide-image/{asset}/1/0", "student")[0], 404)
 
         before = set((server.CONFIG/"media").iterdir())
-        oversized = {**headers, "CONTENT_LENGTH": str(server.COURSE_UPLOAD_MAX_BYTES + 1)}
+        # `headers` above is the download response, not the upload request.
+        upload_headers = {"HTTP_X_FILE_NAME": "training.pptx"}
+        oversized = {**upload_headers, "CONTENT_LENGTH": str(server.COURSE_UPLOAD_MAX_BYTES + 1)}
         self.assertEqual(self.req("/api/upload", "trainer", "POST", raw=b"", headers=oversized)[0], 413)
-        incomplete = {**headers, "CONTENT_LENGTH": "5000"}
+        incomplete = {**upload_headers, "CONTENT_LENGTH": "5000"}
         self.assertEqual(self.req("/api/upload", "trainer", "POST", raw=b"short", headers=incomplete)[0], 400)
         self.assertEqual(set((server.CONFIG/"media").iterdir()), before)
 

@@ -13,15 +13,13 @@ import MyLearning from "./pages/MyLearning.vue";
 import Notifications from "./pages/Notifications.vue";
 import Operations from "./pages/Operations.vue";
 import Profile from "./pages/Profile.vue";
+import AuditLog from "./pages/AuditLog.vue";
+import DingtalkSettings from "./pages/DingtalkSettings.vue";
+import LearningPlayer from "./pages/LearningPlayer.vue";
+import ResourceLibrary from "./pages/ResourceLibrary.vue";
 import Roles from "./pages/Roles.vue";
+import SiteSettings from "./pages/SiteSettings.vue";
 import UserTable from "./pages/UserTable.vue";
-import {
-  AuditLog,
-  DingtalkSettings,
-  LearningPlayer,
-  ResourceLibrary,
-  SiteSettings,
-} from "./pages/hosted-pages.js";
 
 /**
  * Every product hash route renders a Vue page inside AppShell.
@@ -32,9 +30,9 @@ import {
  * 3. Add a permission-trimmed item in navModel() in dist/app.js.
  * 4. Run `cd frontend && npm test && npm run build`.
  *
- * Lesson playback, the resource library table, audit rows, site settings, and
- * DingTalk mapping stay on the existing interaction code, hosted by HostedView,
- * so upload, conversion, and progress tracking keep their current behavior.
+ * Playback still calls mountLearning after the Vue player is on screen, and
+ * the resource library still calls the existing upload function, so progress
+ * tracking and file limits stay on the current APIs.
  */
 export const pageComponents = {
   home: LearningHome,

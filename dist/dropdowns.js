@@ -145,12 +145,31 @@ function mountDropdowns(root) {
   if (typeof HTMLElement.prototype.showPopover !== 'function') return;
   root.querySelectorAll('select').forEach(select => {
     if (select.closest('.head-filter')) {
-      if (!selectTriggers.has(select) && !select.multiple && select.size <= 1 &&
-          select.options.length && !select.querySelector('optgroup')) mountHeadFilter(select);
+      const host = select.closest('.head-filter');
+      const popup = host.querySelector(':scope > .head-filter-menu');
+      if (selectTriggers.has(select) && popup) return;
+      let target = select;
+      if (selectTriggers.has(select) || popup) {
+        selectTriggers.delete(select);
+        const freshHost = host.cloneNode(true);
+        freshHost.querySelectorAll('.head-filter-menu').forEach(node => node.remove());
+        host.replaceWith(freshHost);
+        target = freshHost.querySelector('select');
+      }
+      if (target && !target.multiple && target.size <= 1 && target.options.length && !target.querySelector('optgroup')) mountHeadFilter(target);
       return;
     }
-    if (selectTriggers.has(select) || select.multiple || select.size > 1 ||
-        !select.options.length || select.querySelector('optgroup')) return;
+    const trigger = selectTriggers.get(select);
+    if (trigger?.isConnected) return;
+    if (trigger) selectTriggers.delete(select);
+    let target = select;
+    if (select.hidden || trigger) {
+      target = select.cloneNode(true);
+      target.hidden = false;
+      select.replaceWith(target);
+    }
+    select = target;
+    if (select.multiple || select.size > 1 || !select.options.length || select.querySelector('optgroup')) return;
 
     const label = select.labels[0]?.cloneNode(true);
     label?.querySelector('select')?.remove();
@@ -163,17 +182,17 @@ function mountDropdowns(root) {
       aria-controls="${id}" aria-expanded="false" tabindex="0">
       ${select.dataset.sortIcon !== undefined ? ic('sort') : ''}<span class="site-select-value"></span>${ic('down')}
     </span><span id="${id}" class="dropdown-popup site-select-menu" role="listbox" popover="auto"></span>`;
-    const [trigger, popup] = wrapper.children;
-    trigger.setAttribute('aria-label', name);
-    popup.setAttribute('aria-label', name);
-    if (select.required) trigger.setAttribute('aria-required', 'true');
+    const [menuTrigger, menuPopup] = wrapper.children;
+    menuTrigger.setAttribute('aria-label', name);
+    menuPopup.setAttribute('aria-label', name);
+    if (select.required) menuTrigger.setAttribute('aria-required', 'true');
     if (select.disabled) {
-      trigger.setAttribute('aria-disabled', 'true');
-      trigger.tabIndex = -1;
+      menuTrigger.setAttribute('aria-disabled', 'true');
+      menuTrigger.tabIndex = -1;
     }
     select.after(wrapper);
     select.hidden = true;
-    selectTriggers.set(select, trigger);
-    bindSelectMenu(select, trigger, popup);
+    selectTriggers.set(select, menuTrigger);
+    bindSelectMenu(select, menuTrigger, menuPopup);
   });
 }
