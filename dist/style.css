@@ -4152,3 +4152,24 @@ dialog:has(.library-pick-list) .dialogbody {
   .dingtalk-dept-head { display: none; }
   .dingtalk-dept-row { grid-template-columns: 1fr; min-height: 0; padding: 8px 0; }
 }
+.home-overview .hero .hero-content { max-width: 92%; }
+.home-overview .hero .hero-content h2,
+.home-overview .hero .hero-desc { max-width: 68%; }
+.home-overview .hero .hero-art::after {
+  background: linear-gradient(to right, #fffaf6 0%, #fffaf6 28%, rgba(255, 250, 246, .88) 48%, rgba(255, 246, 236, .22) 66%, transparent 80%);
+}
+.home-overview .hero .hero-meta {
+  flex-wrap: wrap;
+  align-content: flex-start;
+  line-height: 1.5;
+  max-height: 1.5em;
+  overflow: hidden;
+}
+@media (max-width: 800px) {
+  .home-overview .hero .hero-content h2,
+  .home-overview .hero .hero-desc { max-width: 78%; }
+}
+@media (max-width: 480px) {
+  .home-overview .hero .hero-content h2,
+  .home-overview .hero .hero-desc { max-width: 100%; }
+}
