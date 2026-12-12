@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from cryptography.fernet import Fernet, InvalidToken
 
 import weixin
-from model import Problem, access_for, completion, dumps, notify, require, shared, today
+from model import Problem, access_for, completion, dumps, notify, require, shared, task_open, today
 
 KEY = ".secrets/wechat.key"
 ENABLED = os.environ.get("ACADEMY_WECHAT_NOTICES") == "1"
@@ -189,7 +189,10 @@ def enqueue(db, person, kind, task, title, key):
 
 def task_notice(db, person, kind, task, course, offset=0):
     title = TITLES[kind]
-    body = f"「{course['title']}」截止日期为 {task['due']}。"
+    course_title = course["title"]
+    task_title = task.get("title") or course_title
+    description = task_title if task_title == course_title else f"{task_title} · {course_title}"
+    body = f"「{description}」截止日期为 {task['due']}。"
     if kind == "due":
         tag = f"{task['id']}:{task['due']}:{offset}"
     else:
@@ -197,7 +200,7 @@ def task_notice(db, person, kind, task, course, offset=0):
     notify(db, person, title, body, tag)
     if ENABLED:
         key = (kind, task["id"], task["due"], today() if kind == "remind" else offset)
-        enqueue(db, person, kind, task, course["title"], key)
+        enqueue(db, person, kind, task, description, key)
 
 
 def test_message(db, person):
@@ -217,6 +220,8 @@ def schedule_due(db):
                             JOIN courses c ON c.id=t.body::jsonb->>'course'
                             WHERE c.deleted_at IS NULL AND t.body::jsonb->>'due'=ANY(?)""", (list(dates),)):
         task, course = json.loads(row["task"]), json.loads(row["course"])
+        if not task_open(task):
+            continue
         for user in db.execute("SELECT * FROM users WHERE id=ANY(?) AND status='active'", (task["people"],)):
             if shared(access_for(db, user), course) and not completion(db, user["id"], course, task["late"], task["due"]):
                 task_notice(db, user["id"], "due", task, course, dates[task["due"]])
@@ -229,7 +234,9 @@ def applicable(db, row):
     if not task_row:
         return False
     task = json.loads(task_row["body"])
-    if row["person"] not in task["people"] or row["due"] != task["due"] or task["due"] < today():
+    if not task_open(task) or row["person"] not in task["people"] or row["due"] != task["due"]:
+        return False
+    if task["due"] < today() and not (row["kind"] == "remind" and task["late"]):
         return False
     course_row = db.execute("SELECT body FROM courses WHERE id=? AND deleted_at IS NULL", (task["course"],)).fetchone()
     user = db.execute("SELECT * FROM users WHERE id=? AND status='active'", (row["person"],)).fetchone()
@@ -243,7 +250,7 @@ def message(row):
     if row["kind"] == "test":
         return "【知序学堂】微信学习提醒已连接。"
     title = " ".join(row["title"].split())[:120]
-    text = f"【知序学堂】{TITLES[row['kind']]}\n课程：{title}\n截止日期：{row['due']}"
+    text = f"【知序学堂】{TITLES[row['kind']]}\n任务：{title}\n截止日期：{row['due']}"
     url = urlsplit(PUBLIC_URL)
     if url.scheme == "https" and url.hostname and not url.username and not url.password:
         text += "\n我的学习任务：" + PUBLIC_URL + "/#/tasks"

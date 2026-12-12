@@ -4183,3 +4183,31 @@ dialog:has(.library-pick-list) .dialogbody {
 .wechat-setup { margin-top:16px; padding:12px; border:1px solid var(--line); border-radius:12px; display:flex; align-items:center; flex-wrap:wrap; gap:16px; }
 .wechat-setup img { max-width:100%; height:auto; padding:4px; background:white; border-radius:8px; }
 .wechat-setup form { display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end; margin-bottom:8px; }
+
+.task-filterbar { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:16px; }
+.task-filterbar .filter-query { flex:1 1 190px; }
+.task-filterbar .site-select { min-width:110px; max-width:210px; }
+.task-date-filters { display:flex; align-items:center; gap:6px; min-width:0; color:var(--muted); }
+.task-date-filters input { width:130px; min-width:0; }
+.assignment-list td small,.task-roster td small { display:block; margin-top:4px; color:var(--muted); }
+.assignment-list th:first-child { width:24%; }
+.assignment-list th:nth-child(4) { width:20%; }
+.assignment-name { color:var(--ink); font-weight:650; text-decoration:none; }
+.assignment-name:hover { color:var(--accent-text); text-decoration:underline; }
+.assignment-list .progressline,.task-summary .progressline,.task-roster .progressline { margin:0; }
+.deadline.late { color:#a82e25; }
+.deadline.due { color:#8c4e08; }
+.chip.danger { color:#a82e25; background:#fff0ed; }
+.task-summary { margin-bottom:16px; }
+.task-summary-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:flex-start; gap:12px; }
+.task-summary-head h2 { margin:0; }
+.task-summary-head .actions { align-items:center; }
+.task-summary-head p { margin:8px 0 0; }
+.task-detail-actions { flex-wrap:wrap; }
+.task-overall-progress { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:14px; margin-top:16px; }
+.task-roster-tabs { margin-bottom:12px; }
+@media (max-width:620px) {
+ .task-filterbar .task-date-filters { width:100%; }
+ .task-roster td:nth-child(3) { min-width:110px; }
+ .assignment-list .tablewrap table { min-width:620px; }
+}

@@ -130,3 +130,16 @@ test('WeChat settings render a QR code and accept verification in the same card'
   assert.equal(elements['#wechat-state'].textContent,'待激活');
   assert.match(elements['#wechat-feedback'].textContent,/给 ClawBot 发一条单聊消息/);
 });
+
+test('task filters combine dates, status and text while closure overrides due state', () => {
+  const ctx=unit('tasks-admin.js','function assignmentPhase(', 'function phaseChip(',{days:()=>-2});
+  const task={title:'入职基础',source:'培训中心',course:'cloud',due:'2026-12-10',people:['a','b']};
+  assert.equal(ctx.assignmentPhase(task,1),'late');
+  assert.equal(ctx.assignmentPhase(task,2),'done');
+  assert.equal(ctx.assignmentPhase({...task,state:'ended'},1),'ended');
+  assert.equal(ctx.assignmentPhase({...task,state:'withdrawn'},2),'withdrawn');
+  const filter={query:'入职 架构',course:'cloud',phase:'late',from:'2026-12-01',to:'2026-12-10'};
+  assert.equal(ctx.taskMatches(task,filter,'late','云原生架构'),true);
+  assert.equal(ctx.taskMatches(task,{...filter,to:'2026-12-09'},'late','云原生架构'),false);
+  assert.equal(ctx.taskMatches(task,filter,'ended','云原生架构'),false);
+});

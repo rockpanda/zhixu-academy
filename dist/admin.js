@@ -511,20 +511,6 @@
    result.classList.add('error');
   }finally{uploading=false;}
  }
- function assignView(){
-  const list=scopedTasks();
-  const page=sliceList('assignments',list);
-  const rows=page.items.map(task=>{
-   const c=course(task.course);
-   return `<tr><td><strong>${esc(c.title)}</strong></td><td>${esc(task.due)}</td>
-    <td>${task.people.filter(p=>taskDone(task,p)).length} / ${task.people.length}</td><td>${esc(task.source)}</td>
-    <td>${rowActions(c.title,btn('跟踪与催办','track','chart',false,`data-id="${esc(task.id)}"`))}</td></tr>`;
-  }).join('');
-  return cardHead('任务管理','按部门或人员分配必修课程，跟踪完成情况。',btn('指派任务','assign-new','plus',true))+
-   `<section class="panel pad">${sectionHead(`已指派任务 <span class="count">${list.length}</span>`)}<hr class="rule">
-    ${rows?table(['必修课程','截止日期','完成 / 指派','任务来源','操作'],rows)+page.footer:empty('暂无任务。')}
-   </section>`;
- }
  function assignment(){
   if(!canAssign())return;
   const courses=S.courses.filter(c=>c.status==='已发布'&&(allAdmin()||c.visible==='全公司'||leadDepts().includes(c.visible)||leadDepts().includes(c.dept)));
@@ -533,6 +519,7 @@
   const options=people.filter(person=>assignable?assignable.has(person[0]):scopedPerson(person));
   const departments=depts.filter(d=>allAdmin()||leadDepts().includes(d));
   modal('指派学习任务',`<form id="assign-form">
+   <label class="field">任务名称<input name="title" maxlength="100" placeholder="默认使用课程名称"></label>
    <label class="field">必修课程<select name="course">${courses.map(c=>opt(c.id,'',c.title)).join('')}</select></label>
    <div class="formgrid">
     <label class="field">截止日期<input type="date" name="due" min="${day()}" value="${day(7)}" required></label>
@@ -593,7 +580,6 @@
   });
   search.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.isComposing)event.preventDefault()});
  }
- function track(t){if(!canAssign()||!scopedTasks().includes(t))return;modal('任务完成跟踪',`<h3>${esc(course(t.course).title)}</h3><p class="footnote">${t.due} 截止 · ${t.late?'允许逾期完成':'截止后停止计入完成'}</p>${t.people.map(id=>{const p=people.find(p=>p[0]===id);return `<div class="row"><div class="grow"><b>${esc(p[1])}</b><p>${esc(p[2])} · 学习进度 ${progress(course(t.course),id)}%</p></div>${chip(taskDone(t,id)?'已完成':days(t)<0?'已逾期':'待完成',taskDone(t,id)?'success':'amber')}</div>`}).join('')}<p class="footnote">${t.reminded?`上次催办 ${esc(t.reminded)}`:''}</p><div class="actions tabsection">${btn('催办未完成人员','remind','bell',true,`data-id="${t.id}" ${t.people.every(p=>taskDone(t,p))?'disabled':''}`)}</div>`)}
  function reportData(){
   const {reportCourse,reportDept,reportTask,reportFrom,reportTo}=transient;
   const cs=reportable().filter(c=>!reportCourse||c.id===reportCourse);
@@ -605,7 +591,7 @@
    if(!reportFrom&&!reportTo)return m;
    return m.updated&&inWindow(zone.format(new Date(m.updated*1000)))?m:{};
   };
-  const tasks=S.tasks.filter(t=>cs.some(c=>c.id===t.course)&&(!reportTask||t.id===reportTask)&&inWindow(t.due));
+  const tasks=S.tasks.filter(t=>t.state!=='withdrawn'&&cs.some(c=>c.id===t.course)&&(!reportTask||t.id===reportTask)&&inWindow(t.due));
   const pairs=tasks.flatMap(t=>ps.filter(p=>t.people.includes(p[0])).map(p=>({p,c:course(t.course),t,done:taskDone(t,p[0])})));
   const items=[],chapters=[];
   for(const c of cs){
@@ -635,12 +621,12 @@
    rows:chapters.map(c=>[c.course,c.chapter,c.started,c.finished,c.started-c.finished,percent(c.started-c.finished,c.started)])};
   if(transient.report==='课程明细')return {heads:['课程','已开始人数','完成人数','课程完成率','学习分钟'],rows:cs.filter(c=>items.some(i=>i.c===c)).map(c=>{const s=items.filter(i=>i.c===c),done=s.filter(i=>i.pct===100).length,beg=s.filter(i=>i.started).length;return [c.title,beg,done,percent(done,beg),Math.round(s.reduce((n,i)=>n+i.sec,0)/6)/10]})};
   if(transient.report==='人员明细')return {heads:['姓名','部门','课程','学习进度','必修任务完成 / 指派','学习分钟'],rows:items.map(i=>{const ts=pairs.filter(x=>x.c===i.c&&x.p===i.p);return [i.p[1],i.p[2],i.c.title,i.pct+'%',ts.length?ts.filter(x=>x.done).length+' / '+ts.length:'选修',Math.round(i.sec/6)/10]})};
-  return {heads:['部门','指派人次','完成人次','必修完成率','逾期未完成人次'],rows:[...new Set(ps.map(p=>p[2]))].map(dept=>{const ts=pairs.filter(x=>x.p[2]===dept),done=ts.filter(x=>x.done).length;return [dept,ts.length,done,percent(done,ts.length),ts.filter(x=>!x.done&&days(x.t)<0).length]})}
+  return {heads:['部门','指派人次','完成人次','必修完成率','逾期未完成人次'],rows:[...new Set(ps.map(p=>p[2]))].map(dept=>{const ts=pairs.filter(x=>x.p[2]===dept),done=ts.filter(x=>x.done).length;return [dept,ts.length,done,percent(done,ts.length),ts.filter(x=>!x.done&&(!x.t.state||x.t.state==='active')&&days(x.t)<0).length]})}
  }
  function reportFilters(people) {
   const courses=reportable(), courseIds=new Set(courses.map(c=>c.id)), personIds=new Set(people.map(p=>p[0]));
   const departments=depts.filter(dept=>dataScope()!=='department'||leadDepts().includes(dept));
-  const tasks=S.tasks.filter(task=>courseIds.has(task.course)&&
+  const tasks=S.tasks.filter(task=>task.state!=='withdrawn'&&courseIds.has(task.course)&&
    (!transient.reportCourse||task.course===transient.reportCourse)&&task.people.some(id=>personIds.has(id)));
   const filters=[
    ['reportDept','报表部门','全部部门',departments.map(dept=>[dept,dept])],

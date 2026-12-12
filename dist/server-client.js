@@ -133,7 +133,7 @@
   window.addEventListener('online',retryStudy);
   setInterval(retryStudy,15000);
   document.addEventListener('submit',async e=>{const form=e.target;if(form.id!=='assign-form')return;e.preventDefault();e.stopImmediatePropagation();if(locked)return;locked=true;
-   try{const fd=new FormData(form);const args={id:form.dataset.requestId||(form.dataset.requestId=uid()),course:fd.get('course'),people:fd.getAll('people'),due:fd.get('due'),late:fd.has('late')};await post('task',args);await updateServerView();toast('学习任务已指派，站内通知已送达')}catch(err){toast(err.message)}finally{locked=false}},true);
+   try{const fd=new FormData(form);const args={id:form.dataset.requestId||(form.dataset.requestId=uid()),course:fd.get('course'),title:fd.get('title')||'',people:fd.getAll('people'),due:fd.get('due'),late:fd.has('late')};await post('task',args);await updateServerView();toast('学习任务已指派，站内通知已送达')}catch(err){toast(err.message)}finally{locked=false}},true);
   document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act;
    if(!['logout','publish','save-draft','confirm-unpublish','republish','publish-reviewed','apply-course-operation','remind','toggle-featured','read','read-all'].includes(a))return;
    e.preventDefault();e.stopImmediatePropagation();if(locked)return;locked=true;
@@ -187,7 +187,7 @@
      toast(republishing?'课程已上架':'课程已下架');
      return;
     }
-    if(a==='remind'){const r=await post('remind',{id:b.dataset.id});await updateServerView();track(S.tasks.find(t=>t.id===b.dataset.id));toast(`已向 ${r.count} 名未完成人员发送催办`);return}
+    if(a==='remind'){const r=await post('remind',{id:b.dataset.id});await updateServerView();toast(`已向 ${r.count} 名未完成人员发送催办`);return}
     if(a==='toggle-featured'){
      const item=course(b.dataset.id);
      if(!item||!canChangeCourseVisibility(item))return;

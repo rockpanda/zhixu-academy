@@ -684,9 +684,19 @@ def can_manage_task(u, task, roster):
 def local_id(u,p):
     return "me" if u["id"]==p else p
 
+def task_open(task):
+    return task.get("state", "active") == "active"
+
+def task_completed(task, person, marks):
+    if "results" in task:
+        return task["results"].get(person, {}).get("state") == "done"
+    return bool(marks) and all(mark.get("done") and (
+        task["late"] or mark.get("completedAt", today()) <= task["due"]
+    ) for mark in marks)
+
 def completion(db,person,c,late,due):
     marks={r["chapter"]:json.loads(r["body"]) for r in db.execute("SELECT chapter,body FROM records WHERE person=? AND course=?",(person,c["id"]))}
-    return bool(c["chapters"]) and all(marks.get(ch["id"],{}).get("done") and (late or marks[ch["id"]].get("completedAt",today())<=due) for ch in c["chapters"])
+    return task_completed({"late": late, "due": due}, person, [marks.get(ch["id"], {}) for ch in c["chapters"]])
 
 def snapshot(db,u,reminder_days=(1,3)):
     roster={r["id"]:public_account(r) for r in db.execute(
@@ -742,18 +752,26 @@ def snapshot(db,u,reminder_days=(1,3)):
     due=dt.date.fromisoformat(today())
     for r in db.execute("SELECT body FROM tasks ORDER BY id DESC"):
         t=json.loads(r["body"]); c=visible_courses.get(t["course"])
-        if not c: continue
         managed = can_manage_task(u, t, roster)
-        report = can_report(u,c)
+        if not managed and (not c or t.get("state") == "withdrawn"):
+            continue
+        report = bool(c) and can_report(u,c)
         ids=[p for p in t["people"] if p in roster and (p==u["id"] or managed or (report and people_scope(u,roster[p])))]
         if not ids: continue
         if managed:
             result["managedTasks"].append(t["id"])
-            managed_pairs.update((p, c["id"]) for p in ids)
-        result["tasks"].append(dict(t,people=[local_id(u,p) for p in ids]))
+            if c:
+                managed_pairs.update((p, c["id"]) for p in ids)
+        item = {k: v for k, v in t.items() if k != "results"}
+        item["people"] = [local_id(u,p) for p in ids]
+        if "results" in t:
+            item["completedPeople"] = [local_id(u,p) for p in ids if task_completed(t, p, [])]
+            if u["id"] in ids:
+                item["myTaskProgress"] = t["results"].get(u["id"], {}).get("percent", 0)
+        result["tasks"].append(item)
         included.update(ids)
         left=(dt.date.fromisoformat(t["due"])-due).days
-        if u["id"] in ids and left in reminder_days and not completion(db,u["id"],c,t["late"],t["due"]):
+        if c and shared(u,c) and task_open(t) and u["id"] in ids and left in reminder_days and not completion(db,u["id"],c,t["late"],t["due"]):
             from wechat import task_notice
             task_notice(db, u["id"], "due", t, c, left)
     if has(u, REPORT):
@@ -912,7 +930,7 @@ def save_course(db,u,v):
         recipients.update(x[0] for x in db.execute("SELECT person FROM personal WHERE kind='fav' AND key=? AND value='1'",(key,)))
         for task in db.execute("SELECT body FROM tasks"):
             item = json.loads(task[0])
-            if item["course"] == key:
+            if item["course"] == key and task_open(item):
                 recipients.update(item["people"])
         for who in db.execute("SELECT id,dept FROM users WHERE status='active'"):
             if who["id"] in recipients and who["id"] != u["id"] and shared(who,d):

@@ -212,6 +212,116 @@ class PilotWorkflow(unittest.TestCase):
             with self.assertRaises(weixin.WeixinError):
                 weixin.trusted_origin(origin)
 
+    def test_task_roster_and_export_respect_permissions(self):
+        from contextlib import closing
+        from model import database
+        from datetime import date, timedelta
+        import xml.etree.ElementTree as ET
+
+        for account in ("admin", "manager", "student", "engineer"):
+            self.login(account)
+        task = "roster-fixture"
+        due = (date.fromisoformat(today()) + timedelta(days=4)).isoformat()
+        self.post("admin", "task", dict(id=task, title="新人基础培训", course="cloud", due=due,
+                                        people=["student", "engineer"], late=True))
+        with closing(database()) as db, db:
+            course = json.loads(db.execute("SELECT body FROM courses WHERE id='cloud'").fetchone()[0])
+            db.execute("UPDATE users SET phone='13800001234' WHERE id='engineer'")
+            for ch in course["chapters"]:
+                db.execute("INSERT OR REPLACE INTO records VALUES(?,?,?,?)",
+                           ("student", "cloud", ch["id"], json.dumps({"done": True, "completedAt": today()})))
+            db.execute("INSERT OR REPLACE INTO records VALUES(?,?,?,?)",
+                       ("engineer", "cloud", "v", json.dumps({"ranges": [[0, 6]], "seconds": 6, "done": False})))
+        route = "/api/task-detail?task=" + task
+        export = "/api/task-pending.xlsx?task=" + task
+        for unauthorized in ("student", "manager"):
+            self.assertEqual(self.req(route, unauthorized)[0], 403)
+            self.assertEqual(self.req(export, unauthorized)[0], 403)
+        status, _, body = self.req(route,"admin")
+        self.assertEqual(status,200)
+        detail = json.loads(body)
+        self.assertEqual(detail["title"],"新人基础培训")
+        self.assertEqual({p["id"]:p["state"] for p in detail["people"]}, {"student":"done","engineer":"started"})
+        self.assertTrue(all("phone" not in p for p in detail["people"]))
+        status, _, body = self.req(export,"admin")
+        self.assertEqual(status,200)
+        with ZipFile(io.BytesIO(body)) as file:
+            sheet = ET.fromstring(file.read("xl/worksheets/sheet1.xml"))
+            rows = [[next(cell.itertext()) for cell in row] for row in sheet.findall(".//{*}row")]
+        self.assertEqual(rows[0],["姓名","手机号","部门","学习状态","学习进度"])
+        self.assertEqual(len(rows),2)
+        self.assertEqual(rows[1][:4],["程远","13800001234","研发中心","进行中"])
+        logs=json.loads(self.req("/api/audit","admin")[2])
+        self.assertTrue(any(row["action"]=="导出任务未完成名单" for row in logs))
+
+    def test_task_end_freezes_results_and_cancels_reminders(self):
+        from contextlib import closing
+        from datetime import date, timedelta
+        from model import database
+
+        self.login("admin")
+        self.login("student")
+        task = "ending-fixture"
+        now = date.fromisoformat(today())
+        due = (now+timedelta(days=4)).isoformat()
+        self.post("admin", "task", dict(id=task, course="cloud", due=due, people=["student"], late=True))
+        path = "/api/task-detail?task=" + task
+        op = {"id":task, "revision":1, "operation":"reschedule", "due":(now-timedelta(days=1)).isoformat()}
+        self.post("admin", "task-change", op, 400)
+        later = (now+timedelta(days=6)).isoformat()
+        self.post("admin", "task-change", dict(op, due=later))
+        self.post("admin", "task-change", dict(op, due=due), 409)
+        self.assertEqual(json.loads(self.req(path,"admin")[2])["due"], later)
+
+        with closing(database()) as db, db:
+            db.execute("""INSERT INTO wechat_outbox(id,person,binding,kind,task,due,title,created,touched)
+                          VALUES(?,?,?,?,?,?,?,?,?)""", ("fixture-id","student","fixture-binding","due",
+                                                        task,later,"fixture",time.time(),time.time()))
+        end={"id":task, "revision":2, "operation":"end"}
+        self.post("admin", "task-change", end, 400)
+        self.post("admin", "task-change", dict(end, confirm=True))
+        self.post("admin", "remind", {"id":task}, 409)
+        self.post("admin", "task-change", dict(end, revision=3, confirm=True), 409)
+        with closing(database()) as db, db:
+            self.assertEqual(db.execute("SELECT state FROM wechat_outbox WHERE id='fixture-id'").fetchone()[0],"cancelled")
+            course = json.loads(db.execute("SELECT body FROM courses WHERE id='cloud'").fetchone()[0])
+            for ch in course["chapters"]:
+                db.execute("INSERT OR REPLACE INTO records VALUES(?,?,?,?)",
+                           ("student","cloud",ch["id"],json.dumps({"done":True,"completedAt":today()})))
+        detail=json.loads(self.req(path,"admin")[2])
+        self.assertEqual(detail["state"],"ended")
+        self.assertEqual(detail["people"][0]["state"],"new")
+        learner=next(row for row in self.state("student")["tasks"] if row["id"]==task)
+        self.assertEqual(learner["completedPeople"],[])
+        self.assertEqual(learner["myTaskProgress"],0)
+        self.assertNotIn("results",learner)
+        self.assertTrue(self.state("student")["records"]["me:cloud:v"]["done"])
+        import xml.etree.ElementTree as ET
+        query=urllib.parse.urlencode({"tab":"部门汇总","task":task})
+        status, _, body=self.req("/api/report.xlsx?"+query,"admin")
+        self.assertEqual(status,200)
+        with ZipFile(io.BytesIO(body)) as book:
+            sheet=ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
+            rows=[[next(cell.itertext()) for cell in row] for row in sheet.findall(".//{*}row")]
+        student_department=next(row for row in rows if row[0]=="解决方案部")
+        self.assertEqual(student_department[1:],["1","0","0%","0"])
+
+    def test_task_withdrawal_removes_learner_assignment_without_deleting_history(self):
+        self.login("admin")
+        self.login("student")
+        task = "withdrawal-fixture"
+        self.post("admin", "task", dict(id=task, course="cloud", due=today(), people=["student"]))
+        self.assertTrue(any(t["id"]==task for t in self.state("student")["tasks"]))
+        change = {"id":task,"operation":"withdraw","revision":1,"confirm":True}
+        self.post("student", "task-change", change, 403)
+        self.post("admin", "task-change", change)
+        self.assertFalse(any(t["id"]==task for t in self.state("student")["tasks"]))
+        detail = json.loads(self.req("/api/task-detail?task="+task,"admin")[2])
+        self.assertEqual(detail["state"],"withdrawn")
+        self.assertEqual(detail["people"][0]["state"],"new")
+        notices = self.state("student")["notices"]
+        self.assertTrue(any(n["title"]=="撤回学习任务" for n in notices))
+
     def test_first_login_and_personal_password_change(self):
         self.login("admin")
         key = "new-student"

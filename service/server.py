@@ -31,6 +31,7 @@ import media
 import operations
 import report_export
 import sso_dingtalk
+import task_admin
 import wechat
 from pptx_preview import PreviewError, preview_pptx, read_picture
 
@@ -463,9 +464,6 @@ def slide_image(db, env, user, path):
     return reply(200, data, mime)
 
 
-def get_task(db,key):
-    row=db.execute("SELECT body FROM tasks WHERE id=?",(key,)).fetchone();require(row,"任务不存在。",404);return json.loads(row[0])
-
 def request_origin(env):
     if PUBLIC_ORIGIN:
         return PUBLIC_ORIGIN
@@ -595,21 +593,19 @@ def command(db,u,name,v):
             require(json.loads(old[0])["creator"]==u["id"],"任务编号冲突。",409);return
         led = managed_departments(u)
         source = c.get("dept") if c.get("dept") in led else (led[0] if led else u["dept"])
-        task=dict(id=key,course=c["id"],due=due.isoformat(),people=ids,source=source,creator=u["id"],late=v.get("late") is True)
+        title = v.get("title", "")
+        require(isinstance(title, str) and len(title.strip()) <= 100, "任务名称最多填写 100 字。")
+        task=dict(id=key,course=c["id"],title=title.strip() or c["title"],courseTitle=c["title"],
+                  due=due.isoformat(),people=ids,source=source,creator=u["id"],late=v.get("late") is True,
+                  state="active",revision=1,createdAt=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
         db.execute("INSERT INTO tasks VALUES(?,?)",(key,dumps(task)))
         for p in ids:
             wechat.task_notice(db, p, "assigned", task, c)
         audit(db,u,"指派",key)
     elif name=="remind":
-        t=get_task(db,v.get("id"))
-        roster = {p["id"]:p for p in db.execute("SELECT id,dept,status FROM users")}
-        require(can_manage_task(u,t,roster),"无权催办该任务。",403)
-        _,c=course_row(db,t["course"]);total=0
-        for p in t["people"]:
-            if p in roster and roster[p]["status"] == "active" and not completion(db,p,c,t["late"],t["due"]):
-                wechat.task_notice(db, p, "remind", t, c)
-                total+=1
-        t["reminded"]=today();db.execute("UPDATE tasks SET body=? WHERE id=?",(dumps(t),t["id"]));audit(db,u,"催办",t["id"]);return {"count":total}
+        return task_admin.remind(db, u, v.get("id"))
+    elif name=="task-change":
+        return task_admin.change(db, u, v)
     elif name=="progress":
         record = progress(db,u,v)
         if record["done"]:
@@ -755,6 +751,14 @@ def routes(db,env):
             return json_reply(catalog_references(db, param("kind"), param("name")))
         if path=="/api/discussions":return json_reply(operations.course_discussions(db,u,course_row(db,param("course"))[1]))
         if path=="/api/quiz":return json_reply(assessment.quiz_view(db,u,course_row(db,param("course"))[1],param("edit")=="1"))
+        if path == "/api/task-detail":
+            return json_reply(task_admin.detail(db, u, param("task")))
+        if path == "/api/task-pending.xlsx":
+            from urllib.parse import quote
+            data = task_admin.export_pending(db, u, param("task"))
+            filename = quote(f"未完成名单_{today()}.xlsx", safe="")
+            return reply(200, data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                         (("Content-Disposition", "attachment; filename*=UTF-8''" + filename),))
         if path=="/api/report.xlsx":
             from urllib.parse import quote
             data, name = report_export.build_report(

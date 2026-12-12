@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from math import floor
 from xml.sax.saxutils import escape
 
-from model import REPORT, audit, can_report, dumps, has, permission_covers_person, require, today
+from model import REPORT, audit, can_report, dumps, has, permission_covers_person, require, task_completed, task_open, today
 
 
 def _xml(text):
@@ -105,6 +105,8 @@ def build_report(db, user, tab="部门汇总", dept="", course="", task="", star
     tasks = []
     for row in db.execute("SELECT id,body FROM tasks"):
         body = json.loads(row["body"])
+        if body.get("state") == "withdrawn":
+            continue
         if course and body.get("course") != course:
             continue
         if not in_window(body["due"]) or (task and row["id"] != task):
@@ -161,8 +163,7 @@ def build_report(db, user, tab="部门汇总", dept="", course="", task="", star
                 continue
             # Task eligibility uses the deadline and historical completion, even outside the study window.
             marks = [all_records.get((person_id, c["id"], ch["id"]), {}) for ch in c["chapters"]]
-            done = bool(marks) and all(m.get("done") and
-                (t.get("late") or m.get("completedAt", today()) <= t["due"]) for m in marks)
+            done = task_completed(t, person_id, marks)
             pairs.append({"p": person, "c": c, "t": t, "done": done})
 
     items = []
@@ -218,7 +219,7 @@ def build_report(db, user, tab="部门汇总", dept="", course="", task="", star
         for department in sorted({p[2] for p in people}):
             ts = [x for x in pairs if x["p"][2] == department]
             done = sum(1 for x in ts if x["done"])
-            overdue = sum(1 for x in ts if not x["done"] and x["t"].get("due", "9999") < today())
+            overdue = sum(1 for x in ts if not x["done"] and task_open(x["t"]) and x["t"].get("due", "9999") < today())
             rows.append([department, len(ts), done, _percent(done, len(ts)), overdue])
 
     audit(db, user, "导出学习报表", dumps(dict(tab=tab, dept=dept, course=course, task=task, start=start, end=end, rows=len(rows))))

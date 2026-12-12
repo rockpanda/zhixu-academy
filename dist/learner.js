@@ -111,11 +111,11 @@
   const managed=canEdit()?S.courses.filter(scope):[];
   const pending=canPublish()?managed.filter(c=>(S.edits[c.id]||c).status==='待审核'):[];
   const tasks=canAssign()?scopedTasks():[];
-  const due=tasks.filter(t=>days(t)<0&&t.people.some(person=>!taskDone(t,person)));
+  const due=tasks.filter(t=>taskOpen(t)&&days(t)<0&&t.people.some(person=>!taskDone(t,person)));
   const groups=[
    ['教学',[
     ['editor','课程管理','ppt',canEdit()],
-    ['assign','任务指派','assign',canAssign()],
+    ['assign','任务管理','assign',canAssign()],
     ['reports','学习报表','chart',canReport()],
     ['resources','资源库','folder',platformEnabled()&&canEdit()]
    ]],
@@ -209,7 +209,7 @@
  }
  function homeView(){
   const all=S.courses.filter(visible),featured=featuredCourses(all);
-  const tasks=mine().filter(t=>!taskDone(t));
+  const tasks=mine().filter(t=>taskOpen(t)&&!taskDone(t));
   const percentages=new Map(all.map(c=>[c.id,progress(c)]));
   const started=new Set(all.filter(hasLearningActivity).map(c=>c.id));
   const inProgress=all.filter(c=>started.has(c.id)&&percentages.get(c.id)<100)
@@ -284,7 +284,30 @@
  </form></div>${filters}`+(db.length?`<div class="coursegrid catalog-grid">${db.map(c=>courseCard(c)).join('')}</div>`:empty('没有找到符合条件的课程。',btn('清除筛选','reset-filters')))
  }
  function myView(){const list=S.courses.filter(visible),tab=transient.group;const group={'进行中':list.filter(c=>hasLearningActivity(c)&&progress(c)<100),'已完成':list.filter(c=>progress(c)===100),'必修任务':list.filter(myTask)};return cardHead('我的学习','查看学习进度和必修课程。')+`<div class="tabbar">${Object.keys(group).map(s=>`<button class="tab ${s===tab?'sel':''}" data-act="group" data-val="${s}">${s} (${group[s].length})</button>`).join('')}</div>`+(group[tab].length?`<div class="coursegrid catalog-grid">${group[tab].map(c=>courseCard(c,{showProgress:true})).join('')}</div>`:empty('这里还没有课程。',linkBtn('浏览课程',href('courses'))))}
- function taskView(){const all=mine(),tab=transient.task,ts=all.filter(t=>tab==='已完成'?taskDone(t):!taskDone(t)&&(tab==='已逾期'?days(t)<0:days(t)>=0));return cardHead('学习任务','按截止时间安排必修课程。')+`<div class="tabbar">${['待完成','已逾期','已完成'].map(s=>`<button class="tab ${s===tab?'sel':''}" data-act="task-tab" data-val="${s}">${s}</button>`).join('')}</div><div class="panel pad">${ts.map(t=>{const c=course(t.course);return `<div class="row"><span class="badgeicon">${ic('task')}</span><div class="grow"><h3>${esc(c.title)} ${chip(taskDone(t)?'已完成':remaining(t),taskDone(t)?'success':days(t)<=2?'amber':'')}</h3><p>${esc(t.source)} 指派 · ${esc(t.due)} 截止 · 进度 ${progress(c)}%</p>${days(t)<0&&!t.late&&!taskDone(t)?'<p class="urgenttxt">仍可学习，本任务已停止计入完成。</p>':''}</div>${linkBtn(taskDone(t)?'复习课程':'去学习',courseLink(c))}</div>`}).join('')||empty('当前没有此状态的学习任务。')}</div>`}
+ function taskView(){
+  const tabs=['待完成','已逾期','已完成','已结束'];
+  const groups={'待完成':[],'已逾期':[],'已完成':[],'已结束':[]};
+  for(const task of mine()){
+   const key=!taskOpen(task)?'已结束':taskDone(task)?'已完成':days(task)<0?'已逾期':'待完成';
+   groups[key].push(task);
+  }
+  const tab=transient.task;
+  const entries=groups[tab].map(task=>{
+   const c=course(task.course),closed=!taskOpen(task),done=taskDone(task);
+   const title=task.title||c.title;
+   const label=closed?'已结束':done?'已完成':remaining(task);
+   const tone=closed?'neutral':done?'success':days(task)<=2?'amber':'';
+   const pct=closed?(task.myTaskProgress??0):progress(c);
+   return `<div class="row"><span class="badgeicon">${ic('task')}</span>
+    <div class="grow"><h3>${esc(title)} ${chip(label,tone)}</h3>
+     <p>${title!==c.title?`${esc(c.title)} · `:''}${esc(task.source)} 指派 · ${esc(task.due)} 截止 · ${closed?'结束时进度':'进度'} ${pct}%</p>
+     ${!closed&&days(task)<0&&!task.late&&!done?'<p class="urgenttxt">仍可学习，本任务已停止计入完成。</p>':''}
+    </div>${linkBtn(closed?'查看课程':done?'复习课程':'去学习',courseLink(c))}</div>`;
+  }).join('');
+  return cardHead('学习任务','按截止时间安排必修课程。')+
+   `<div class="tabbar">${tabs.map(label=>`<button class="tab ${label===tab?'sel':''}" data-act="task-tab" data-val="${label}">${label} (${groups[label].length})</button>`).join('')}</div>
+    <div class="panel pad">${entries||empty('当前没有此状态的学习任务。')}</div>`;
+ }
  function detailView(id){const c=course(id);if(!visible(c))return empty(c?.status==='已下架'?'该课程已下架。':'该课程暂不可访问。',linkBtn('返回课程中心',href('courses')));
  const t=myTask(c),pc=progress(c);return cardHead(c.title,`${c.category} · ${c.dept} 发布`,linkBtn('课程中心',href('courses'),'back'))+`<div class="split"><div class="panel pad"><div class="detailhead"><div class="detailart">${courseArt(c)}</div><div class="grow">${chip(t?'必修课程':'选修课程')}<h2>课程概览</h2><p>${esc(c.intro)}</p><p class="footnote">${esc(c.author)} 主讲 · ${c.chapters.length} 个章节 · ${S.courseStats?.[c.id]?.started??people.filter(p=>learnt(c,p[0])).length} 人已开始</p>
  ${c.tags?.length?`<div class="chips">${c.tags.map(t=>chip(t,'neutral')).join('')}</div>`:''}</div></div><div class="tabbar tabsection">${['课程介绍','章节目录'].map(v=>`<button class="tab ${transient.detailTab===v?'sel':''}" data-act="detail-tab" data-val="${v}">${v}</button>`).join('')}</div>${transient.detailTab==='课程介绍'?`<h3>你将学到</h3><ul class="listplain">${c.chapters.map(ch=>`<li>${esc(ch.title)}</li>`).join('')}</ul><p class="prompt">视频需观看 ${c.threshold}% 的有效片段。课件需逐页阅读，每页至少停留 ${c.dwell} 秒。全部章节达标后，课程自动完成。</p>`:c.chapters.map((ch,i)=>`<a class="row" href="${href('learn',id,ch.id)}"><span class="tileicon">${ic(ch.kind==='video'?'video':'ppt')}</span><div class="grow"><b>${i+1}. ${esc(ch.title)}</b><p>${ch.kind==='video'?'视频 · '+time(ch.duration||0):'课件 · '+ch.slides.length+' 页'}</p></div>${chip(mark(id,ch.id).done?'已完成':'去学习',mark(id,ch.id).done?'success':'neutral')}</a>`).join('')}</div><aside class="panel pad sticky course-detail-progress">

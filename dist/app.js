@@ -2,6 +2,7 @@
  const paths={
  home:'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z',
  grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+ copy:'M8 8h12v13H8z M16 8V3H4v13h4',
  book:'M12 6c-3-2-6-2.5-10-2v15c4-.5 7 0 10 2 3-2 6-2.5 10-2V4c-4-.5-7 0-10 2zm0 0v15',
  task:'M8 5H5v16h14V5h-3 M9 3h6v4H9z M8 13l3 3 5-6',
  edit:'M4 20h16 M5 15l-1 4 4-1L20 6l-3-3z M14 6l3 3',
@@ -155,11 +156,12 @@
  const time=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
  const firstCh=c=>c.chapters.find(ch=>!mark(c.id,ch.id).done)||c.chapters[0];
  const learnLink=c=>href('learn',c.id,firstCh(c)?.id||'');
- const mine=()=>S.tasks.filter(t=>t.people.includes('me')&&visible(course(t.course))).sort((a,b)=>a.due.localeCompare(b.due));
+ const taskOpen=t=>!t.state||t.state==='active';
+ const mine=()=>S.tasks.filter(t=>t.state!=='withdrawn'&&t.people.includes('me')&&visible(course(t.course))).sort((a,b)=>a.due.localeCompare(b.due));
  const days=t=>Math.round((Date.parse(t.due+'T00:00:00Z')-Date.parse(day()+'T00:00:00Z'))/86400000);
  const remaining=t=>days(t)<0?`逾期 ${-days(t)} 天`:days(t)===0?'今日截止':`剩余 ${days(t)} 天`;
- const taskDone=(t,p='me')=>{const c=course(t.course);if(!c||progress(c,p)<100)return false;const finished=c.chapters.map(ch=>mark(c.id,ch.id,p).completedAt||day()).sort().at(-1);return t.late||finished<=t.due};
- const myTask=c=>mine().find(t=>t.course===c.id&&!taskDone(t))||mine().find(t=>t.course===c.id);
+ const taskDone=(t,p='me')=>{if(t.completedPeople)return t.completedPeople.includes(p);const c=course(t.course);if(!c||progress(c,p)<100)return false;const finished=c.chapters.map(ch=>mark(c.id,ch.id,p).completedAt||day()).sort().at(-1);return t.late||finished<=t.due};
+ const myTask=c=>mine().find(t=>taskOpen(t)&&t.course===c.id&&!taskDone(t))||mine().find(t=>taskOpen(t)&&t.course===c.id);
  const notice=(title,body)=>S.notices.unshift({id:uid(),title,body,read:false,date:day()});
  let transient={hero:0,rec:'全部',group:'进行中',task:'待完成',q:'',cat:'',tag:'',st:'',required:'',dept:'',sort:'最新发布',learnTab:'笔记',detailTab:'课程介绍',report:'部门汇总',reportDept:'',reportCourse:'',reportTask:'',steps:0};
  let cleanup=()=>{},timer;
@@ -226,7 +228,7 @@
  function adminNavigation(active){
   const work=[
    ['editor','课程管理','ppt',canEdit()],
-   ['assign','任务指派','assign',canAssign()],
+   ['assign','任务管理','assign',canAssign()],
    ['reports','学习报表','chart',canReport()],
    ['resources','资源库','folder',platformEnabled()&&canEdit()],
    ['path-admin','学习路径','layers',platformEnabled()&&Array.isArray(S.managedPaths)],
@@ -258,7 +260,7 @@
   const [r=hasManagementWorkspace()?'admin-home':'home',id,ch,fragment]=current(),adminRoute=['admin-home','editor','assign','reports','users','roles','departments','login-copy','site-settings','dingtalk','catalog-settings','audit','operations','resources','path-admin'].includes(r),admin=adminRoute&&hasManagementWorkspace(),active=r==='learn'?'courses':r==='login-copy'?'site-settings':r==='catalog-settings'?'editor':r;
   let title=navNames[r]||'页面不存在';if(r==='courses'&&id)title='课程详情';if(r==='editor'&&id)title=ch==='detail'?'课程详情':'课程编辑';if(r==='catalog-settings')title=catalogLabels[courseCatalogKinds().includes(id)?id:courseCatalogKinds()[0]]||'课程管理';
   document.title=title+' · '+siteBrand();
-  const num=mine().filter(t=>!taskDone(t)).length,unread=S.notices.filter(n=>!n.read).length;
+  const num=mine().filter(t=>taskOpen(t)&&!taskDone(t)).length,unread=S.notices.filter(n=>!n.read).length;
   const shell=document.getElementById('shell');
   const previousNav=shell.querySelector('.side-scroll');
   const navScroll=previousNav?.scrollTop??0;
@@ -276,8 +278,9 @@
   const main=document.getElementById('main');
   const allowed=r==='admin-home'?hasManagementWorkspace():r==='editor'?canEdit():r==='assign'?canAssign():r==='reports'?canReport():r==='login-copy'||r==='site-settings'?canManageUsers()&&isSuperAdmin():r==='dingtalk'?isSuperAdmin():['users','roles'].includes(r)?canManageUsers():r==='catalog-settings'?canSetCatalog():r==='departments'?canManageDepartments():r==='audit'?isSuperAdmin():r==='operations'?canOperate():r==='resources'?platformEnabled()&&canEdit():r==='paths'?platformEnabled()&&Array.isArray(S.paths):r==='path-admin'?platformEnabled()&&Array.isArray(S.managedPaths):true;
   if(!allowed)main.innerHTML=empty('当前角色没有此页面的访问权限。',linkBtn('返回学习首页',href('home')));
-  else switch(r){case 'admin-home':main.innerHTML=managementView();break;case 'home':main.innerHTML=homeView();break;case 'courses':main.innerHTML=id?detailView(id):catalogView();break;case 'learn':main.innerHTML=learningView(id,ch);break;case 'tasks':main.innerHTML=taskView();break;case 'my-learning':main.innerHTML=myView();break;case 'paths':main.innerHTML=pathsView(id,false);break;case 'path-admin':main.innerHTML=pathsView(id,true);break;case 'editor':main.innerHTML=ch==='detail'?adminCourseDetails(id):editorView(id,ch,fragment);break;case 'assign':main.innerHTML=assignView();break;case 'reports':main.innerHTML=reportView();break;case 'users':main.innerHTML=usersView();break;case 'roles':main.innerHTML=rolesView(id);break;case 'catalog-settings':main.innerHTML=catalogSettingsView(id);break;case 'departments':main.innerHTML=departmentSettingsView();break;case 'site-settings':case 'login-copy':main.innerHTML=siteSettingsView();break;case 'dingtalk':main.innerHTML=dingtalkSettingsView();break;case 'operations':main.innerHTML=operationsView();break;case 'audit':main.innerHTML=auditLogView();break;case 'resources':main.innerHTML=resourcesView();break;case 'notifications':main.innerHTML=notificationsView();break;case 'profile':main.innerHTML=profileView();break;default:main.innerHTML=empty('页面不存在',linkBtn('返回学习首页',href('home')))}
+  else switch(r){case 'admin-home':main.innerHTML=managementView();break;case 'home':main.innerHTML=homeView();break;case 'courses':main.innerHTML=id?detailView(id):catalogView();break;case 'learn':main.innerHTML=learningView(id,ch);break;case 'tasks':main.innerHTML=taskView();break;case 'my-learning':main.innerHTML=myView();break;case 'paths':main.innerHTML=pathsView(id,false);break;case 'path-admin':main.innerHTML=pathsView(id,true);break;case 'editor':main.innerHTML=ch==='detail'?adminCourseDetails(id):editorView(id,ch,fragment);break;case 'assign':main.innerHTML=id?taskDetailView(id):assignView();break;case 'reports':main.innerHTML=reportView();break;case 'users':main.innerHTML=usersView();break;case 'roles':main.innerHTML=rolesView(id);break;case 'catalog-settings':main.innerHTML=catalogSettingsView(id);break;case 'departments':main.innerHTML=departmentSettingsView();break;case 'site-settings':case 'login-copy':main.innerHTML=siteSettingsView();break;case 'dingtalk':main.innerHTML=dingtalkSettingsView();break;case 'operations':main.innerHTML=operationsView();break;case 'audit':main.innerHTML=auditLogView();break;case 'resources':main.innerHTML=resourcesView();break;case 'notifications':main.innerHTML=notificationsView();break;case 'profile':main.innerHTML=profileView();break;default:main.innerHTML=empty('页面不存在',linkBtn('返回学习首页',href('home')))}
   if(r==='profile')mountProfile(main);
+  if(allowed&&r==='assign'&&id)mountTaskDetail(main,id);
   mountDropdowns(main);
   refreshArt();refreshCourseCovers();if(allowed&&r==='home')mountHomeHero();if(allowed&&['operations','audit','resources','editor'].includes(r))loadPlatformView();if(allowed&&r==='learn'&&visible(course(id))&&course(id).chapters.some(c=>c.id===ch))mountLearning(course(id),ch);
   window.scrollTo(0,pageScroll);
@@ -285,7 +288,7 @@
  function setTitleCount(){
   const badge=document.querySelector('.navlink[href="#/tasks"] .badgecount');
   if(!badge)return;
-  const count=mine().filter(t=>!taskDone(t)).length;
+  const count=mine().filter(t=>taskOpen(t)&&!taskDone(t)).length;
   badge.textContent=count;
   badge.hidden=count===0;
  }

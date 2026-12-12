@@ -104,6 +104,10 @@
    pendingPageFocus=key;
    if(key==='audit')loadAuditPage(document.querySelector('[data-platform-load="audit"]'));
    else if(key==='library')refreshLibraryPage?.();
+   else if(key==='task-roster'&&loadedTask?.id===current()[1]){
+    renderTaskDetail(document.getElementById('task-detail'),loadedTask);
+    restorePageFocus(key);
+   }
    else{render();restorePageFocus(key);}
    return;
   }
@@ -240,6 +244,22 @@
   }
   if(a==='assign-new'){assignment();return}
   if(a==='track'){track(S.tasks.find(t=>t.id===id));return}
+  if(a==='task-reset-filters'&&canAssign()){
+   Object.assign(taskFilters,{query:'',course:'',phase:'',from:'',to:''});
+   listPages.delete('assignments');render();
+   document.querySelector('#task-filters [name=query]')?.focus({preventScroll:true});
+   return;
+  }
+  if(a==='task-reload'&&canAssign()){render();return}
+  if(a==='task-roster-tab'&&loadedTask?.id===current()[1]&&rosterTabs.some(([key])=>key===v)){
+   rosterTab=v;listPages.delete('task-roster');
+   const panel=document.getElementById('task-detail');
+   renderTaskDetail(panel,loadedTask);
+   panel.querySelector('.task-roster-tabs .sel')?.focus({preventScroll:true});
+   return;
+  }
+  if(a==='task-copy'&&canAssign()){await copyTaskReminder();return}
+  if(['task-reschedule','task-end','task-withdraw'].includes(a)&&canAssign()){changeTask(a.slice(5));return}
   if(a==='remind'&&canAssign()){const t=scopedTasks().find(t=>t.id===id);if(!t)return;const pending=t.people.filter(p=>!taskDone(t,p));S.deliveries??=[];for(const p of pending){S.deliveries.push({p,task:id,date:day()});if(p==='me')notice('学习任务催办',`${course(t.course).title} 请在 ${t.due} 前完成。`)}t.reminded=day();save();track(t);toast(`已向 ${pending.length} 名未完成人员发出站内催办`);return}
   if(a==='export'&&canReport()){
    if(connected){
@@ -272,9 +292,17 @@
    }
    return;
   }
+  if(f.id==='task-filters'&&canAssign()){
+   const next=Object.fromEntries(Object.keys(taskFilters).map(key=>[key,String(fd.get(key)||'').trim()]));
+   if(next.from&&next.to&&next.from>next.to){toast('起始日期不能晚于结束日期');return}
+   Object.assign(taskFilters,next);
+   listPages.delete('assignments');render();
+   document.querySelector('#task-filters [name=query]')?.focus({preventScroll:true});
+   return;
+  }
   if(f.id==='assign-form'&&canAssign()){const c=course(fd.get('course')),due=fd.get('due'),ids=[...new Set(fd.getAll('people'))].filter(id=>people.some(p=>p[0]===id&&scopedPerson(p)));if(!c||c.status!=='已发布'||!ids.length||due<day()){toast('请选择有效课程、截止日期和至少一名学员');return}
    if(ids.some(id=>c.visible!=='全公司'&&c.visible!==people.find(p=>p[0]===id)[2])){toast('所选人员中有人不在该课程的可见范围内');return}
-   const t={id:uid(),course:c.id,due,people:ids,source:S.role==='部门管理员'?(leadDepts().includes(c.dept)?c.dept:myDept):'培训中心',late:fd.has('late')};S.tasks.unshift(t);if(ids.includes('me'))notice('收到新的学习任务',`请在 ${due} 前完成「${c.title}」。`);save();render();toast(`已向 ${ids.length} 名学员指派课程`)}
+   const t={id:uid(),course:c.id,title:String(fd.get('title')||'').trim()||c.title,courseTitle:c.title,due,people:ids,source:S.role==='部门管理员'?(leadDepts().includes(c.dept)?c.dept:myDept):'培训中心',late:fd.has('late')};S.tasks.unshift(t);if(ids.includes('me'))notice('收到新的学习任务',`请在 ${due} 前完成「${c.title}」。`);save();render();toast(`已向 ${ids.length} 名学员指派课程`)}
  });
  document.addEventListener('input',e=>{
   const chapterId=e.target.dataset.chapterTitle;
