@@ -22,6 +22,15 @@ curl -fsS http://127.0.0.1:8765/healthz
 
 容器版单个视频或课件默认最大 5 GiB。部署时可通过 `ACADEMY_COURSE_UPLOAD_MAX_GIB` 调整，详见[大文件上传](试点说明.md#大文件上传)。
 
+## 运维
+
+使用 Python 3.9 或更新版本运行备份工具。默认备份位置为部署目录下的 `backups/`。正式部署建议把备份放到独立磁盘，并在新目录演练恢复。操作命令和维护窗口说明见[备份与恢复](试点说明.md#备份与恢复)。
+
+```sh
+python3 scripts/academy_ops.py status
+python3 scripts/academy_ops.py backup
+```
+
 ## 目录
 
 | 路径 | 用途 |
@@ -29,6 +38,7 @@ curl -fsS http://127.0.0.1:8765/healthz
 | `dist/` | HTML、CSS、JavaScript 前端和配套资源 |
 | `ui设计/` | 当前前端规范。改界面时先读 [规范](ui设计/规范.md) |
 | `service/` | Python 应用、PostgreSQL 数据层、媒体处理和转码进程 |
+| `scripts/academy_ops.py` | 部署状态、备份、校验及独立恢复 |
 | `tests/` | 接口、安装和持久化回归测试 |
 | `Dockerfile`、`compose.yaml` | 应用和转码服务的镜像与运行配置 |
 | `data/` | 运行数据。`media/`、`rendered/` 为课件文件，`postgres/` 为数据库 |
