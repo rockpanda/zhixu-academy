@@ -85,7 +85,7 @@ trap 'exit 143' TERM
 old_dir=
 running_containers=
 # Compose finds this project even when the containers were created from a different release folder.
-containers=$(docker compose ps --all --quiet academy media-worker)
+containers=$(docker compose ps --all --quiet academy media-worker notification-worker)
 for container in $containers; do
     mount=$(docker inspect "$container" --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Type}} {{.Source}}{{end}}{{end}}')
     case "$mount" in
@@ -157,7 +157,7 @@ if [ -n "$source_dir" ] && [ "$source_dir" != "$data_dir" ]; then
     staging_dir=$(mktemp -d "$(dirname "$data_dir")/.zhixu-academy-migrate.XXXXXX")
     if [ -n "$old_dir" ]; then
         restart_containers=$running_containers
-        docker compose stop media-worker academy
+        docker compose stop notification-worker media-worker academy
     fi
     pg_id=$(docker compose ps --quiet postgres)
     if [ -n "$pg_id" ]; then
@@ -206,7 +206,7 @@ fi
 chmod 600 "$secret_dir/postgres"
 mkdir -p "$data_dir/postgres"
 if [ -f "$secret_dir/rotate-postgres" ]; then
-    docker compose stop media-worker academy
+    docker compose stop notification-worker media-worker academy
     docker compose up -d --no-build --pull never --wait postgres
     # psql encrypts the password client-side. No secret in argv, SQL history or logs.
     docker compose exec -T postgres sh -ec '

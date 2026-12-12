@@ -22,13 +22,16 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 FORMAT = 1
-WRITERS = ("academy", "media-worker")
+WRITERS = ("academy", "media-worker", "notification-worker")
 DB_MOUNT = "/var/lib/postgresql/data"
 DUMP = "database.dump"
 MANIFEST = "manifest.json"
 DATA_TREES = ("media", "rendered", "initial-passwords")
 KEY = Path(".secrets/dingtalk.key")
-TRANSIENT_TABLES = ("sessions", "throttle", "sso_login_states", "study_clock")
+WECHAT_KEY = Path(".secrets/wechat.key")
+KEYS = (KEY, WECHAT_KEY)
+TRANSIENT_TABLES = ("sessions", "throttle", "sso_login_states", "study_clock",
+                    "wechat_challenges")
 BACKUP_PREFIX = "academy-"
 
 
@@ -64,8 +67,10 @@ def deploy_directory(services):
     return Path(data).resolve()
 
 
-def inspect_container(service):
+def inspect_container(service, optional=False):
     ids = capture(compose, "ps", "--all", "--quiet", service).splitlines()
+    if not ids and optional:
+        return None
     if len(ids) != 1:
         raise OpsError(f"需要一个 {service} 容器，请先检查当前部署。")
     return json.loads(capture(docker, "inspect", ids[0]))[0]
@@ -133,10 +138,12 @@ def data_files(data):
     if keys.exists() or keys.is_symlink():
         if ordinary_kind(keys) != "directory":
             raise OpsError(".secrets 应为目录。")
-        if (data / KEY).exists() or (data / KEY).is_symlink():
-            if ordinary_kind(data / KEY) != "file":
-                raise OpsError("钉钉密钥应为文件。")
-            yield KEY
+        for key in KEYS:
+            path = data / key
+            if path.exists() or path.is_symlink():
+                if ordinary_kind(path) != "file":
+                    raise OpsError("通知渠道密钥应为文件。")
+                yield key
 
 
 def stream_file(source, destination=None):
@@ -177,6 +184,15 @@ def encrypted_dingtalk(in_container):
     """) == "t"
 
 
+def require_channel_keys(in_container, data):
+    if encrypted_dingtalk(in_container) and not (data / KEY).is_file():
+        raise OpsError("缺少钉钉解密密钥。")
+    table = pg_query(in_container, "SELECT to_regclass('public.wechat_bindings') IS NOT NULL")
+    if table == "t" and pg_query(in_container, "SELECT EXISTS (SELECT 1 FROM public.wechat_bindings)") == "t":
+        if not (data / WECHAT_KEY).is_file():
+            raise OpsError("缺少微信连接解密密钥。")
+
+
 def source_version(container):
     return (container["Config"].get("Labels") or {}).get("org.opencontainers.image.version", "unknown")
 
@@ -205,7 +221,11 @@ def backup(output):
     output.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     with data_lock(data):
-        writers = {service: inspect_container(service) for service in WRITERS}
+        writers = {}
+        for service in WRITERS:
+            container = inspect_container(service, optional=service == "notification-worker")
+            if container:
+                writers[service] = container
         database = inspect_container("postgres")
         check_mount(database, DB_MOUNT, data / "postgres")
         if not database["State"]["Running"]:
@@ -220,7 +240,7 @@ def backup(output):
             if not all(bundled_database_url(url) for url in urls):
                 raise OpsError("此脚本适用于内置 PostgreSQL。外置库请使用对应的数据库备份流程。")
 
-        running = [service for service in WRITERS if writers[service]["State"]["Running"]]
+        running = [service for service, container in writers.items() if container["State"]["Running"]]
         in_database = lambda *a, **kw: compose("exec", "-T", "postgres", *a, **kw)
         timestamp = datetime.now(timezone.utc)
         name = BACKUP_PREFIX + timestamp.strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(4)
@@ -228,8 +248,7 @@ def backup(output):
             stage = Path(pending)
             with suspend_writers(running):
                 require_users(in_database)
-                if encrypted_dingtalk(in_database) and not (data / KEY).is_file():
-                    raise OpsError("源库启用了钉钉密钥加密，但找不到对应密钥文件。")
+                require_channel_keys(in_database, data)
                 with (stage / DUMP).open("xb") as dump:
                     in_database(
                         "pg_dump", "-Fc", "--no-owner", "--no-privileges", "-U", "zhixu", "-d", "zhixu",
@@ -272,7 +291,7 @@ def backup_items(bundle):
         parts = name.split("/")
         allowed = name == DUMP or (
             len(parts) >= 3 and parts[0] == "files" and
-            (parts[1] in DATA_TREES or name == "files/" + KEY.as_posix())
+            (parts[1] in DATA_TREES or any(name == "files/" + key.as_posix() for key in KEYS))
         )
         if not allowed or any(p in ("", ".", "..") for p in parts) or not isinstance(info, dict):
             raise OpsError("备份包含无效文件路径或清单项。")
@@ -329,8 +348,11 @@ def restore_database(stage, image):
             inside("pg_restore", "--exit-on-error", "--single-transaction",
                    "--no-owner", "--no-privileges", "-U", "zhixu", "-d", "zhixu", stdin=dump)
         require_users(inside)
-        if encrypted_dingtalk(inside) and not (stage / KEY).is_file():
-            raise OpsError("备份缺少钉钉解密密钥。")
+        require_channel_keys(inside, stage)
+        if pg_query(inside, "SELECT to_regclass('public.wechat_outbox') IS NOT NULL") == "t":
+            pg_query(inside, """UPDATE public.wechat_outbox
+                SET state=CASE WHEN state='sending' THEN 'unknown' ELSE 'cancelled' END
+                WHERE state IN ('pending','sending')""")
         docker("stop", "--time", "60", container, stdout=subprocess.DEVNULL)
         if capture(docker, "inspect", "--format", "{{.State.ExitCode}}", container) != "0":
             raise OpsError("临时 PostgreSQL 未正常停止。")

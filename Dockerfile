@@ -4,7 +4,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HOME=/tmp
 RUN apt-get update \
  && apt-get install -y --no-install-recommends poppler-utils ffmpeg libpq5 \
  && rm -rf /var/lib/apt/lists/* \
- && pip install --no-cache-dir gunicorn==27.0.1 "psycopg[binary]==3.2.9" cryptography==48.0.1
+ && pip install --no-cache-dir gunicorn==27.0.1 "psycopg[binary]==3.2.9" cryptography==48.0.1 qrcode==8.2
 
 WORKDIR /app
 ENV PYTHONPATH=/app/service ACADEMY_DATA=/data

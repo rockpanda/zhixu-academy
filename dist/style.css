@@ -4173,3 +4173,13 @@ dialog:has(.library-pick-list) .dialogbody {
   .home-overview .hero .hero-content h2,
   .home-overview .hero .hero-desc { max-width: 100%; }
 }
+
+.profile-wechat { grid-column:1 / -1; min-width:0; }
+.profile-wechat-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:12px; }
+.profile-wechat-head h2 { margin:0 0 6px; }
+.profile-wechat-head p,.profile-wechat [role=status] { margin:0; }
+.profile-wechat [role=status]:not(:empty) { margin-top:12px; }
+.profile-wechat [hidden] { display:none; }
+.wechat-setup { margin-top:16px; padding:12px; border:1px solid var(--line); border-radius:12px; display:flex; align-items:center; flex-wrap:wrap; gap:16px; }
+.wechat-setup img { max-width:100%; height:auto; padding:4px; background:white; border-radius:8px; }
+.wechat-setup form { display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end; margin-bottom:8px; }

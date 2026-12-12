@@ -2,7 +2,7 @@
 
 知序学堂是面向企业内部培训的学习平台。学员可以学习视频、PPTX 和 PDF 课件，记录笔记和学习进度。管理员可维护课程和账号，指派学习任务，查看学习报表。
 
-当前为单机容器试点。应用和转码服务通过 Docker Compose 运行，共用一个持久化数据目录。当前版本见 [VERSION](VERSION)，各版本变更见 [更新日志](CHANGELOG.md)。
+当前为单机容器试点。应用、转码和通知服务通过 Docker Compose 运行，共用一个持久化数据目录。当前版本见 [VERSION](VERSION)，各版本变更见 [更新日志](CHANGELOG.md)。
 
 ## 快速启动
 
@@ -19,6 +19,8 @@ curl -fsS http://127.0.0.1:8765/healthz
 浏览器访问 `http://127.0.0.1:8765`。初次部署的管理员账号为 `admin`。部署人员可从 `data/initial-passwords/admin.txt` 读取临时密码。首次登录时，页面会引导管理员设置新密码。
 
 课件和数据库都在产品目录的 `data/` 里：`data/media`、`data/rendered` 是文件，`data/postgres` 是 PostgreSQL 数据。部署、备份和旧库导入见 [试点说明](试点说明.md)。
+
+需要微信学习提醒时，可在部署配置中启用 ClawBot 渠道。学员自行绑定，后台负责新任务、到期和催办提醒。详见[微信学习提醒](试点说明.md#微信学习提醒)。
 
 容器版单个视频或课件默认最大 5 GiB。部署时可通过 `ACADEMY_COURSE_UPLOAD_MAX_GIB` 调整，详见[大文件上传](试点说明.md#大文件上传)。
 
@@ -37,7 +39,7 @@ python3 scripts/academy_ops.py backup
 | --- | --- |
 | `dist/` | HTML、CSS、JavaScript 前端和配套资源 |
 | `ui设计/` | 当前前端规范。改界面时先读 [规范](ui设计/规范.md) |
-| `service/` | Python 应用、PostgreSQL 数据层、媒体处理和转码进程 |
+| `service/` | Python 应用、PostgreSQL 数据层、媒体处理、转码及通知进程 |
 | `scripts/academy_ops.py` | 部署状态、备份、校验及独立恢复 |
 | `tests/` | 接口、安装和持久化回归测试 |
 | `Dockerfile`、`compose.yaml` | 应用和转码服务的镜像与运行配置 |

@@ -217,6 +217,8 @@ def initialize(url=None, demo=True, admin_password=None, media_root=None, *, res
         );
         """)
         import sso_dingtalk
+        import wechat
+        wechat.ensure_tables(db)
         sso_dingtalk.ensure_sso_tables(db)
         sso_dingtalk.secure_config(db)
         course_columns = dbapi.schema_columns(db, "courses")
@@ -752,7 +754,8 @@ def snapshot(db,u,reminder_days=(1,3)):
         included.update(ids)
         left=(dt.date.fromisoformat(t["due"])-due).days
         if u["id"] in ids and left in reminder_days and not completion(db,u["id"],c,t["late"],t["due"]):
-            notify(db,u["id"],"学习任务即将截止",c["title"]+" 将于 "+t["due"]+" 截止。",f'{t["id"]}:{t["due"]}:{left}')
+            from wechat import task_notice
+            task_notice(db, u["id"], "due", t, c, left)
     if has(u, REPORT):
         result["reportPeople"] = [local_id(u, i) for i, person in roster.items()
                                   if permission_covers_person(u, REPORT, person)]

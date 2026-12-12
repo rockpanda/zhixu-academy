@@ -31,10 +31,12 @@ function profileView() {
    <div class="formgrid"><label class="field">手机号<input type="tel" name="phone" autocomplete="tel" inputmode="numeric" maxlength="11" placeholder="请输入 11 位手机号" value="${esc(profile.phone)}"></label>
    <label class="field">工号<input name="employeeNo" maxlength="32" placeholder="请输入工号" value="${esc(profile.employeeNo)}"></label></div>
    <div class="profile-save"><span role="status"></span><button class="btn primary" type="submit" disabled>保存修改</button></div>
-  </form></div>`;
+  </form>${connected?.user.wechatNotices?wechatNoticeCard():''}</div>`;
 }
 
 function mountProfile(main) {
+ const notices=main.querySelector('.profile-wechat');
+ if(notices)mountWechatNotices(notices);
  const form=main.querySelector('#profile-form'), profile=currentProfile();
  const file=form.querySelector('#photo-file'), remove=form.querySelector('#remove-photo');
  const preview=form.querySelector('#photo-preview'), submit=form.querySelector('[type=submit]');
@@ -96,4 +98,155 @@ function mountProfile(main) {
   }catch(error){status.textContent=error.message}
   finally{saving=false;form.inert=false;sync()}
  };
+}
+
+// Inline setup keeps the QR scan, verification and delivery status in one place.
+function wechatNoticeCard() {
+ return `<section class="panel pad profile-wechat" aria-labelledby="wechat-notice-heading">
+   <div class="profile-wechat-head">
+    <div><h2 id="wechat-notice-heading">微信提醒</h2><p class="muted">接收学习任务指派、到期和催办提醒。</p></div>
+    <span class="chip" id="wechat-state">正在读取</span>
+   </div>
+   <div id="wechat-actions" class="actions"></div>
+   <div id="wechat-setup" class="wechat-setup" hidden>
+    <img width="184" height="184" alt="微信连接二维码">
+    <div><p id="wechat-scan-hint">打开微信，扫码并确认连接。</p>
+     <form id="wechat-pin" hidden>
+      <label class="field">微信验证码<input name="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="12" pattern="[0-9]{1,12}" required></label>
+      <button class="btn primary" type="submit">验证</button>
+     </form>
+     <button class="linkbtn" type="button" id="wechat-cancel">收起二维码</button>
+    </div>
+   </div>
+   <p class="muted" id="wechat-feedback" role="status" aria-live="polite"></p>
+  </section>`;
+}
+
+function mountWechatNotices(root) {
+ const actions=root.querySelector('#wechat-actions'), setup=root.querySelector('#wechat-setup');
+ const label=root.querySelector('#wechat-state'), feedback=root.querySelector('#wechat-feedback');
+ const pinForm=root.querySelector('#wechat-pin'), scanHint=root.querySelector('#wechat-scan-hint');
+ const scanImage=setup.querySelector('img');
+ let attempt='', pollTimer, refreshTimer, locked=false, disconnecting=false, state='unbound';
+ let verification='', qrExpires=0;
+ const states={unbound:'未连接','needs-message':'待激活',ready:'已连接',expired:'连接已失效'};
+ const outcomes={pending:'已排队',sending:'发送中',accepted:'微信已接收',rejected:'微信拒绝接收',expired:'连接已失效',unknown:'发送结果待确认'};
+ const button=(title,handler,style='btn')=>{
+  const el=document.createElement('button');
+  el.type='button';el.className=style;el.textContent=title;el.onclick=handler;el.disabled=locked;
+  return el;
+ };
+ function closeSetup(){
+  clearTimeout(pollTimer);
+  attempt='';setup.hidden=true;scanImage.removeAttribute('src');
+  pinForm.hidden=true;pinForm.reset();verification='';
+ }
+ async function perform(action){
+  if(locked)return;
+  locked=true;
+  for(const el of root.querySelectorAll('button'))el.disabled=true;
+  try{await action()}
+  catch(error){if(root.isConnected)feedback.textContent=error.message}
+  finally{locked=false;for(const el of root.querySelectorAll('button'))el.disabled=false}
+ }
+ function renderStatus(info,showLast=true){
+  if(!root.isConnected)return;
+  state=info.state;
+  label.textContent=states[state]||'连接状态未知';
+  const controls=[];
+  if(state==='unbound'||state==='expired'){
+   if(!attempt)controls.push(button(state==='expired'?'重新连接':'扫码连接',startBind,'btn primary'));
+  }
+  if(state==='ready')controls.push(button('发送测试',()=>perform(async()=>{
+   const result=await post('wechat/test',{});
+   renderStatus(result);
+   feedback.textContent='测试消息已排队。';
+   scheduleRefresh(2500);
+  })));
+  if(state!=='unbound'&&state!=='expired'){
+   if(disconnecting){
+    controls.push(button('确认断开',()=>perform(async()=>{
+     await post('wechat/disconnect',{});
+     disconnecting=false;
+     renderStatus({state:'unbound'});
+     feedback.textContent='微信提醒已关闭。';
+    })),button('取消',()=>{disconnecting=false;void refresh()},'linkbtn'));
+   }else{
+    controls.push(button('断开连接',()=>{
+     disconnecting=true;renderStatus({state},false);
+     feedback.textContent='断开后，学习任务提醒会继续出现在站内。';
+    },'linkbtn'));
+   }
+  }
+  actions.replaceChildren(...controls);
+  if(state==='needs-message')feedback.textContent='请用本人微信给 ClawBot 发一条单聊消息，连接就绪后可发送测试。';
+  else if(state==='expired')feedback.textContent='请重新扫码，恢复微信提醒。';
+  else if(showLast&&info.last&&outcomes[info.last.state])feedback.textContent='最近一条提醒 · '+outcomes[info.last.state];
+  else if(showLast&&state==='ready')feedback.textContent='微信提醒已就绪。';
+  if(state==='needs-message'||['pending','sending'].includes(info.last?.state))scheduleRefresh(4000);
+ }
+ function scheduleRefresh(delay){
+  clearTimeout(refreshTimer);
+  refreshTimer=setTimeout(()=>{if(root.isConnected&&!attempt&&!disconnecting)void refresh()},delay);
+ }
+ async function refresh(){
+  try{renderStatus(await requestJson('/api/wechat/status'))}
+  catch(error){
+   if(root.isConnected){
+    feedback.textContent=error.message;
+    actions.replaceChildren(button('重新读取',()=>void refresh()));
+   }
+  }
+ }
+ function startBind(){
+  void perform(async()=>{
+   const result=await post('wechat/bind',{});
+   if(!root.isConnected)return;
+   attempt=result.id;qrExpires=Date.now()+300000;scanHint.textContent='用本人微信扫码并确认连接。';
+   feedback.textContent='';scanImage.src=result.image;setup.hidden=false;
+   renderStatus({state},false);
+   feedback.textContent='';
+   void pollQr();
+  });
+ }
+ async function pollQr(){
+  const id=attempt;if(!id||!root.isConnected)return;
+  if(Date.now()>=qrExpires){
+   closeSetup();renderStatus({state},false);
+   feedback.textContent='二维码已过期，请重新生成。';return;
+  }
+  try{
+   const result=await post('wechat/poll',{id,pin:verification});
+   if(id!==attempt||!root.isConnected)return;
+   if(result.status==='confirmed'){
+    closeSetup();
+    renderStatus({state:'needs-message'});
+    return;
+   }
+   if(result.status==='expired'||result.status==='already-bound'){
+    closeSetup();renderStatus({state},false);
+    feedback.textContent=result.status==='expired'?'二维码已过期，请重新生成。':'微信已绑定。请核对现有 ClawBot 连接后重试。';
+    return;
+   }
+   if(result.status==='pin'){
+    verification='';pinForm.hidden=false;pinForm.elements.pin.focus();
+    scanHint.textContent='请输入微信在手机上显示的验证码。';return;
+   }
+   if(result.status==='scanned'){
+    verification='';pinForm.hidden=true;
+    scanHint.textContent='已扫码，请在微信里确认连接。';
+   }
+  }catch(error){
+   if(id!==attempt||!root.isConnected)return;
+   feedback.textContent=error.message;
+  }
+  pollTimer=setTimeout(pollQr,2500);
+ }
+ root.querySelector('#wechat-cancel').onclick=()=>{closeSetup();renderStatus({state});feedback.textContent=''};
+ pinForm.onsubmit=event=>{
+  event.preventDefault();
+  verification=pinForm.elements.pin.value;
+  pinForm.hidden=true;void pollQr();
+ };
+ void refresh();
 }

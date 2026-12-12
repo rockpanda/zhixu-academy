@@ -131,8 +131,8 @@ class DeploymentPersistence(unittest.TestCase):
         self.verify_data(self.data)
         self.verify_data(old)
         trace = self.trace.read_text().splitlines()
-        self.assertLess(trace.index("compose build"), trace.index("compose stop media-worker academy"))
-        self.assertLess(trace.index("compose stop media-worker academy"), trace.index("compose up -d --no-build --pull never --wait"))
+        self.assertLess(trace.index("compose build"), trace.index("compose stop notification-worker media-worker academy"))
+        self.assertLess(trace.index("compose stop notification-worker media-worker academy"), trace.index("compose up -d --no-build --pull never --wait"))
 
         self.trace.write_text("")
         self.mount.unlink()  # Simulate docker compose down before the next upgrade.

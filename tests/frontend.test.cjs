@@ -9,7 +9,7 @@ const vm = require('node:vm');
 function unit(file, first, next, globals) {
   const source = fs.readFileSync(path.join(__dirname, '../dist', file), 'utf8');
   const start = source.indexOf(first);
-  const end = source.indexOf(next, start);
+  const end = next ? source.indexOf(next, start) : source.length;
   assert.ok(start >= 0 && end > start);
   vm.runInNewContext(source.slice(start, end), globals, {filename: file});
   return globals;
@@ -81,4 +81,52 @@ test('a rejected progress update cannot mark completion or retry forever', async
   await ctx.flushStudy();
   assert.equal(attempts,1);
   assert.equal(confirmations,0);
+});
+
+test('WeChat settings render a QR code and accept verification in the same card', async () => {
+  const selectors = [
+    '#wechat-actions','#wechat-setup','#wechat-state','#wechat-feedback',
+    '#wechat-pin','#wechat-scan-hint','#wechat-cancel',
+  ];
+  const elements = Object.fromEntries(selectors.map(key=>[key,{hidden:true}]));
+  const submit=[]; let hadFocus=false;
+  const pin=elements['#wechat-pin'];
+  pin.elements={pin:{value:'',focus:()=>{hadFocus=true}}};
+  pin.reset=()=>{pin.elements.pin.value=''};
+  elements['#wechat-actions'].replaceChildren=(...buttons)=>{submit.splice(0,submit.length,...buttons)};
+  const img={removeAttribute:key=>{delete img[key]}};
+  elements['#wechat-setup'].querySelector=()=>img;
+  const root={
+    isConnected:true,
+    querySelector:key=>elements[key],
+    querySelectorAll:()=>submit,
+  };
+  const calls=[];
+  const ctx=unit('profile.js','function mountWechatNotices(',null,{
+    document:{createElement:()=>({})},
+    setTimeout:()=>1,
+    clearTimeout:()=>{},
+    requestJson:async()=>({state:'unbound'}),
+    post:async (op,body)=>{
+      calls.push([op,body]);
+      if(op==='wechat/bind')return {id:'current-qr',image:'data:image/svg+xml;base64,fixture'};
+      return {status:body.pin==='1234'?'confirmed':'pin'};
+    },
+  });
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  ctx.mountWechatNotices(root);
+  await settle();
+  assert.equal(submit[0].textContent,'扫码连接');
+  submit[0].onclick();
+  await settle();
+  assert.equal(img.src,'data:image/svg+xml;base64,fixture');
+  assert.equal(pin.hidden,false);
+  assert.equal(hadFocus,true);
+  pin.elements.pin.value='1234';
+  pin.onsubmit({preventDefault(){}});
+  await settle();
+  assert.equal(calls.at(-1)[1].id,'current-qr');
+  assert.equal(elements['#wechat-setup'].hidden,true);
+  assert.equal(elements['#wechat-state'].textContent,'待激活');
+  assert.match(elements['#wechat-feedback'].textContent,/给 ClawBot 发一条单聊消息/);
 });

@@ -31,6 +31,7 @@ import media
 import operations
 import report_export
 import sso_dingtalk
+import wechat
 from pptx_preview import PreviewError, preview_pptx, read_picture
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -479,6 +480,7 @@ def site_snapshot(db,user,public_origin=""):
     operations.sync_announcement_notices(db,user,announcements)
     current = snapshot(db,user,conf["reminderDays"])
     current["user"]["profile"] = own_profile(db, user)
+    current["user"]["wechatNotices"] = wechat.ENABLED
     state = current["state"]
     state["siteSettings"] = conf
     state["announcements"] = announcements
@@ -595,7 +597,8 @@ def command(db,u,name,v):
         source = c.get("dept") if c.get("dept") in led else (led[0] if led else u["dept"])
         task=dict(id=key,course=c["id"],due=due.isoformat(),people=ids,source=source,creator=u["id"],late=v.get("late") is True)
         db.execute("INSERT INTO tasks VALUES(?,?)",(key,dumps(task)))
-        for p in ids:notify(db,p,"收到新的学习任务",f'请在 {due} 前完成「{c["title"]}」。')
+        for p in ids:
+            wechat.task_notice(db, p, "assigned", task, c)
         audit(db,u,"指派",key)
     elif name=="remind":
         t=get_task(db,v.get("id"))
@@ -604,7 +607,8 @@ def command(db,u,name,v):
         _,c=course_row(db,t["course"]);total=0
         for p in t["people"]:
             if p in roster and roster[p]["status"] == "active" and not completion(db,p,c,t["late"],t["due"]):
-                notify(db,p,"学习任务催办",f'{c["title"]} · 截止日期 {t["due"]}。');total+=1
+                wechat.task_notice(db, p, "remind", t, c)
+                total+=1
         t["reminded"]=today();db.execute("UPDATE tasks SET body=? WHERE id=?",(dumps(t),t["id"]));audit(db,u,"催办",t["id"]);return {"count":total}
     elif name=="progress":
         record = progress(db,u,v)
@@ -719,6 +723,21 @@ def routes(db,env):
         content=(PUBLIC/"index.html").read_text().replace('href="style.css"',f'href="style.css?v={asset_v}"').replace('<script src="art.js">','<script>window.academyServer='+cfg+';</script><script src="art.js">')
         return reply(200,content,"text/html; charset=utf-8")
     if path=="/api/state" and method=="GET":return json_reply(site_snapshot(db,u,request_origin(env)))
+    if path == "/api/wechat/status" and method == "GET":
+        require(wechat.ENABLED, "微信提醒尚未启用。", 404)
+        return json_reply(wechat.status(db, u["id"]))
+    if path in ("/api/wechat/bind", "/api/wechat/poll", "/api/wechat/disconnect", "/api/wechat/test") and method == "POST":
+        require(wechat.ENABLED, "微信提醒尚未启用。", 404)
+        require(env.get("CONTENT_TYPE", "").split(";")[0] == "application/json", "请求格式无效。")
+        data = json.loads(data_in(env, 8192))
+        require(isinstance(data, dict), "请求格式无效。")
+        if path.endswith("/bind"):
+            return json_reply(wechat.begin(db, u["id"], CONFIG))
+        if path.endswith("/poll"):
+            return json_reply(wechat.poll(db, u["id"], CONFIG, data))
+        if path.endswith("/test"):
+            return json_reply(wechat.test_message(db, u["id"]), 202)
+        return json_reply(wechat.disconnect(db, u["id"]))
     if method=="GET":
         query = parse_qs(env.get("QUERY_STRING",""),max_num_fields=6)
         param = lambda k: query.get(k,[""])[0]

@@ -22,7 +22,7 @@ class DeploymentOperations(unittest.TestCase):
         self.target = self.root / "restore"
         for folder in ("media", "rendered", "initial-passwords", ".secrets", "postgres"):
             (self.data / folder).mkdir(parents=True, exist_ok=True)
-        for name in ("media/课件.pptx", "rendered/001.jpg", ops.KEY.as_posix(), "initial-passwords/fixture.txt"):
+        for name in ("media/课件.pptx", "rendered/001.jpg", ops.KEY.as_posix(), ops.WECHAT_KEY.as_posix(), "initial-passwords/fixture.txt"):
             (self.data / name).write_bytes(b"test file")
         for name in ("media/.part-123", "rendered/.pending-123", ".secrets/postgres", "postgres/PG_VERSION"):
             (self.data / name).write_bytes(b"excluded")
@@ -47,7 +47,9 @@ class DeploymentOperations(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def inspect(self, service):
+    def inspect(self, service, optional=False):
+        if optional:
+            return None
         is_pg = service == "postgres"
         return {
             "Name": "/fixture-" + service,
@@ -102,7 +104,7 @@ class DeploymentOperations(unittest.TestCase):
         self.assertEqual(manifest["app_version"], "v0.4.16-rc.1")
         self.assertEqual(set(manifest["files"]), {
             "database.dump", "files/media/课件.pptx", "files/rendered/001.jpg",
-            "files/.secrets/dingtalk.key", "files/initial-passwords/fixture.txt",
+            "files/.secrets/dingtalk.key", "files/.secrets/wechat.key", "files/initial-passwords/fixture.txt",
         })
         dump_command = next(call for call in self.calls if "pg_dump" in call)
         self.assertIn("--exclude-table-data=public.sessions", dump_command)

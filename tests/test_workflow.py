@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 import urllib.parse
 from pathlib import Path
@@ -72,6 +73,144 @@ class PilotWorkflow(unittest.TestCase):
 
     def post(self,p,name,data,code=200):
         s,_,b=self.req("/api/"+name,p,"POST",data);self.assertEqual(s,code,b);return json.loads(b)
+
+    def bind_fixture_wechat(self, person, identity, *, verify_pin=False):
+        from contextlib import closing
+        from unittest.mock import patch
+        import weixin
+        from model import database
+
+        with patch.object(weixin, "new_qr", return_value={
+            "qrcode": "qr-ticket-fixture",
+            "qrcode_img_content": "https://ilinkai.weixin.qq.com/qr-test",
+        }):
+            qr = self.post(person, "wechat/bind", {})
+        self.assertTrue(qr["image"].startswith("data:image/svg+xml;base64,"))
+        fields = {"id": qr["id"]}
+        if verify_pin:
+            self.assertEqual(self.post("engineer", "wechat/poll", fields)["status"], "expired")
+            with patch.object(weixin, "poll_qr", return_value={"status": "confirmed_but_need_verifycode"}):
+                self.assertEqual(self.post(person, "wechat/poll", fields)["status"], "pin")
+            with closing(database()) as db, db:
+                db.execute("UPDATE wechat_challenges SET next_poll=0 WHERE person=?", (person,))
+            fields["pin"] = "1234"
+        with patch.object(weixin, "poll_qr", return_value={
+            "status": "confirmed", "bot_token": "fixture-token-"+identity,
+            "ilink_bot_id": "bot-"+identity, "ilink_user_id": identity,
+        }) as remote:
+            result = self.post(person, "wechat/poll", fields)
+            if verify_pin:
+                self.assertEqual(remote.call_args.args[-1], "1234")
+        self.assertNotIn("fixture-token", json.dumps(result))
+        return result["status"]
+
+    def activate_fixture_wechat(self, person, identity):
+        from contextlib import closing
+        from unittest.mock import patch
+        from model import database
+        import notification_worker
+        import weixin
+
+        with closing(database()) as db:
+            row = db.execute("SELECT * FROM wechat_bindings WHERE person=?", (person,)).fetchone()
+        self.assertNotIn("fixture-token", row["secret"])
+        for sender in ("unrelated-fixture", identity):
+            with patch.object(weixin, "receive", return_value={"msgs": [
+                {"message_type": 1, "from_user_id": sender, "to_user_id": "bot-"+identity,
+                 "context_token": "conversation-"+sender},
+            ]}):
+                notification_worker.refresh_context(server.CONFIG, row)
+            payload = json.loads(self.req("/api/wechat/status", person)[2])
+            self.assertEqual(payload["state"], "ready" if sender == identity else "needs-message")
+            self.assertNotIn("conversation-", json.dumps(payload))
+
+    def test_wechat_binding_delivery_and_disconnect_are_scoped(self):
+        from contextlib import closing
+        from unittest.mock import patch
+        import notification_worker
+        import wechat
+        import weixin
+        from model import database
+
+        for person in ("student","engineer","admin"):
+            self.login(person)
+        self.assertEqual(self.req("/api/wechat/status", "student")[0],404)
+        with patch.object(wechat,"ENABLED",True):
+            self.assertEqual(self.req("/api/wechat/status")[0],401)
+            self.assertEqual(self.bind_fixture_wechat("student","student-wx",verify_pin=True),"confirmed")
+            self.assertEqual(self.bind_fixture_wechat("engineer","student-wx"),"already-bound")
+            self.assertEqual(self.bind_fixture_wechat("engineer","engineer-wx"),"confirmed")
+            self.activate_fixture_wechat("student","student-wx")
+            self.activate_fixture_wechat("engineer","engineer-wx")
+            self.post("student", "wechat/test", {}, 202)
+            self.post("engineer", "wechat/test", {}, 202)
+            with closing(database()) as db, db:
+                queued = notification_worker.claim_message(db,time.time())
+            self.assertEqual(queued["person"], "student")
+            with patch.object(weixin, "send", return_value="accepted") as outbound:
+                notification_worker.deliver(server.CONFIG, queued)
+            self.assertEqual(outbound.call_args.args[0]["user"], "student-wx")
+            self.assertEqual(outbound.call_args.args[0]["context"], "conversation-student-wx")
+            with closing(database()) as db, db:
+                second = notification_worker.claim_message(db,time.time())
+            self.assertEqual(second["person"], "engineer")
+            self.post("engineer", "wechat/disconnect", {})
+            with patch.object(weixin, "send") as outbound:
+                notification_worker.deliver(server.CONFIG, second)
+            outbound.assert_not_called()
+            with closing(database()) as db, db:
+                self.assertIsNone(notification_worker.claim_message(db,time.time()))
+            self.assertEqual(json.loads(self.req("/api/wechat/status","student")[2])["last"]["state"], "accepted")
+
+    def test_wechat_task_due_and_remind_dedupe_and_skip_completed(self):
+        from contextlib import closing
+        from datetime import date,timedelta
+        from unittest.mock import patch
+        import notification_worker
+        import wechat
+        import weixin
+        from model import database
+
+        self.login("student")
+        self.login("admin")
+        due = (date.fromisoformat(today())+timedelta(days=1)).isoformat()
+        args = dict(id="wx-assignment",course="cloud",people=["student"],due=due)
+        with patch.object(wechat,"ENABLED",True):
+            self.assertEqual(self.bind_fixture_wechat("student","student-wx"),"confirmed")
+            self.activate_fixture_wechat("student","student-wx")
+            self.post("admin","task",args)
+            self.post("admin","task",args)
+            self.post("admin","remind",{"id":args["id"]})
+            self.post("admin","remind",{"id":args["id"]})
+            with closing(database()) as db, db:
+                wechat.schedule_due(db)
+                wechat.schedule_due(db)
+                self.assertEqual({r[0] for r in db.execute(
+                    "SELECT kind FROM wechat_outbox WHERE task=?",(args["id"],))}, {"assigned","remind","due"})
+                self.assertEqual(db.execute(
+                    "SELECT count(*) FROM wechat_outbox WHERE task=?",(args["id"],)).fetchone()[0],3)
+                first = notification_worker.claim_message(db,time.time())
+            with patch.object(weixin,"send",side_effect=weixin.WeixinError()):
+                notification_worker.deliver(server.CONFIG, first)
+            with closing(database()) as db, db:
+                self.assertEqual(db.execute("SELECT state FROM wechat_outbox WHERE id=?",(first["id"],)).fetchone()[0],"unknown")
+                course = json.loads(db.execute("SELECT body FROM courses WHERE id='cloud'").fetchone()[0])
+                for chapter in course["chapters"]:
+                    db.execute("INSERT OR REPLACE INTO records VALUES(?,?,?,?)",
+                               ("student","cloud",chapter["id"],json.dumps({"done":True,"completedAt":today()})))
+                self.assertIsNone(notification_worker.claim_message(db,time.time()))
+                self.assertIsNone(notification_worker.claim_message(db,time.time()))
+                self.assertEqual(db.execute("SELECT count(*) FROM wechat_outbox WHERE state='cancelled' AND task=?",
+                                            (args["id"],)).fetchone()[0],2)
+
+    def test_wechat_transport_accepts_only_provider_origins(self):
+        import weixin
+
+        self.assertEqual(weixin.trusted_origin("https://ilinkai.weixin.qq.com/"), weixin.ORIGIN)
+        for origin in ("http://ilinkai.weixin.qq.com", "https://ilinkai.weixin.qq.com:444",
+                       "https://example.org", "https://ilinkai.weixin.qq.com/unexpected"):
+            with self.assertRaises(weixin.WeixinError):
+                weixin.trusted_origin(origin)
 
     def test_first_login_and_personal_password_change(self):
         self.login("admin")
