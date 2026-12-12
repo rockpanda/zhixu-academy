@@ -74,8 +74,14 @@ def settings(data):
     require(isinstance(title, str) and len(title.strip()) <= 100, "任务名称最多填写 100 字。")
     criterion, required, late = data.get("criterion", "study"), data.get("required", True), data.get("late", True)
     require(criterion in ("study", "quiz") and type(required) is bool and type(late) is bool, "任务规则无效。")
-    return dict(courses=courses, departments=departments, jobs=jobs, people=people,
-                due=due, title=title.strip(), criterion=criterion, required=required, late=late)
+    config = dict(courses=courses, departments=departments, jobs=jobs, people=people,
+                  due=due, title=title.strip(), criterion=criterion, required=required, late=late)
+    if "pack" in data or "packRevision" in data:
+        key, rev = data.get("pack"), data.get("packRevision")
+        require(isinstance(key, str) and ID.fullmatch(key) and type(rev) is int and rev > 0,
+                "请选择有效的入职包。")
+        config.update(pack=key, packRevision=rev)
+    return config
 
 
 def digest(value):
@@ -83,7 +89,10 @@ def digest(value):
 
 
 def plan(db, actor, config, *, lock=False):
+    from onboarding import assignment_source
+
     require(config["due"] >= today(), "截止日期已过。")
+    source = assignment_source(db, config, lock=lock)
     courses = eligible_courses(db, actor, config["courses"], lock=lock)
     require(len(courses) == len(config["courses"]), "部分课程已下架或超出指派范围。", 409)
     quizzes = enabled_quizzes(db, config["courses"]) if config["criterion"] == "quiz" else {}
@@ -113,7 +122,7 @@ def plan(db, actor, config, *, lock=False):
     summary = dict(selectedPeople=len(candidates), people=len(set().union(*recipients.values())),
                    assignments=sum(len(ids) for ids in recipients.values()), courses=counts)
     token = digest([config, quizzes, recipients, summary])
-    return courses, quizzes, recipients, dict(summary, token=token)
+    return courses, quizzes, recipients, dict(summary, token=token), source
 
 
 def preview(db, actor, data):
@@ -121,7 +130,7 @@ def preview(db, actor, data):
     return plan(db, actor, settings(data))[3]
 
 
-def write_task(db, actor, course, key, people, config, *, title, quiz_revision=None):
+def write_task(db, actor, course, key, people, config, *, title, quiz_revision=None, pack=None):
     managed = managed_departments(actor)
     source = course["dept"] if course["dept"] in managed else (managed[0] if managed else actor["dept"])
     task = dict(id=key, course=course["id"], title=title, courseTitle=course["title"],
@@ -130,6 +139,8 @@ def write_task(db, actor, course, key, people, config, *, title, quiz_revision=N
                 revision=1, createdAt=datetime.now(timezone.utc).isoformat(timespec="seconds"))
     if quiz_revision is not None:
         task["quizRevision"] = quiz_revision
+    if pack is not None:
+        task["onboardingPack"] = pack
     db.execute("INSERT INTO tasks VALUES(?,?)", (key, dumps(task)))
     for person in people:
         wechat.task_notice(db, person, "assigned", task, course)
@@ -150,7 +161,7 @@ def create(db, actor, data):
     require(previous["fingerprint"] == fingerprint, "批次编号已使用，请重新预览。", 409)
     if previous["result"] != "{}":
         return json.loads(previous["result"])
-    courses, quizzes, recipients, summary = plan(db, actor, config, lock=True)
+    courses, quizzes, recipients, summary, pack = plan(db, actor, config, lock=True)
     require(hmac.compare_digest(summary["token"], token), "指派范围已变化，请重新预览。", 409)
     require(summary["assignments"], "没有需要新增指派的人员。", 409)
     tasks = []
@@ -159,7 +170,7 @@ def create(db, actor, data):
             continue
         task_id = digest([actor["id"], batch, key])
         title = config["title"] or course["title"]
-        write_task(db, actor, course, task_id, recipients[key], config, title=title, quiz_revision=quizzes.get(key))
+        write_task(db, actor, course, task_id, recipients[key], config, title=title, quiz_revision=quizzes.get(key), pack=pack)
         tasks.append(task_id)
     result = dict(ok=True, tasks=tasks, people=summary["people"], assignments=summary["assignments"])
     db.execute("UPDATE assignment_batches SET result=? WHERE actor=? AND id=?",

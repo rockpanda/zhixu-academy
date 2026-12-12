@@ -38,6 +38,7 @@
    const toggleIcon = u.status === 'active' ? 'ban' : 'check';
    const items = removed ? (self?'':btn(toggle,'account-toggle',toggleIcon,false,id)) : [
     btn('编辑','account-edit','edit',false,id),
+    canAssign()&&!self&&u.status==='active'?btn('指派入职包','onboarding-user','book',false,id):'',
     S.accountPassword && !self ? btn('重置密码','account-password','shield',false,id) : '',
     self ? '' : btn(toggle,'account-toggle',toggleIcon,false,id),
     self ? '' : btn('删除','account-remove','trash',false,`${id} data-danger`)

@@ -143,6 +143,10 @@ def initialize(url=None, demo=True, admin_password=None, media_root=None, *, res
             actor TEXT NOT NULL, id TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL,
             PRIMARY KEY(actor,id)
         );
+        CREATE TABLE IF NOT EXISTS onboarding_packs (
+            id TEXT PRIMARY KEY, body TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
+            archived BOOLEAN NOT NULL DEFAULT FALSE
+        );
         CREATE TABLE IF NOT EXISTS records (
             person TEXT, course TEXT, chapter TEXT, body TEXT, PRIMARY KEY(person,course,chapter)
         );

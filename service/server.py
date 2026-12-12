@@ -28,6 +28,7 @@ import assessment
 import engagement
 import learning_paths
 import media
+import onboarding
 import operations
 import report_export
 import sso_dingtalk
@@ -529,6 +530,8 @@ EXTRA_COMMANDS = {
     "fulfill":engagement.fulfill,
     "site-settings":operations.save_site_settings,
     "path":learning_paths.save_path,
+    "onboarding-pack":onboarding.save,
+    "onboarding-pack-archive":onboarding.archive,
     "dingtalk-dept-map":sso_dingtalk.save_dept_map,
     "dingtalk-config":sso_dingtalk.save_config,
     "dingtalk-test":sso_dingtalk.test_connection,
@@ -751,6 +754,8 @@ def routes(db,env):
             return json_reply(catalog_references(db, param("kind"), param("name")))
         if path=="/api/discussions":return json_reply(operations.course_discussions(db,u,course_row(db,param("course"))[1]))
         if path=="/api/quiz":return json_reply(assessment.quiz_view(db,u,course_row(db,param("course"))[1],param("edit")=="1"))
+        if path == "/api/onboarding-packs":
+            return json_reply(onboarding.list_packs(db, u))
         if path == "/api/task-assignment-options":
             return json_reply(task_assign.options(db, u))
         if path == "/api/task-detail":

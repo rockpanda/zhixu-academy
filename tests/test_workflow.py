@@ -220,6 +220,72 @@ class PilotWorkflow(unittest.TestCase):
             with self.assertRaises(weixin.WeixinError):
                 weixin.trusted_origin(origin)
 
+    def test_onboarding_pack_assigns_tasks_within_scope_and_keeps_history(self):
+        for person in ("admin", "manager", "student"):
+            self.login(person)
+        path = "/api/onboarding-packs"
+        self.assertEqual(self.req(path, "student")[0], 403)
+        pack = dict(id="starter", title="新人入职", days=14, courses=["cloud", "ai"], revision=0)
+        self.post("manager", "onboarding-pack", pack, 403)
+        self.post("admin", "onboarding-pack", dict(pack, days=True), 400)
+        self.post("admin", "onboarding-pack", pack)
+        view = json.loads(self.req(path, "manager")[2])
+        self.assertFalse(view["canManage"])
+        stored, = view["packs"]
+        self.assertEqual((stored["days"], stored["revision"], stored["usable"]), (14, 1, True))
+        selection = dict(pack=pack["id"], packRevision=1, courses=pack["courses"],
+                         people=["student"], due=today(), title=pack["title"])
+        self.post("manager", "task-assignment-preview", dict(selection, people=["engineer"]), 409)
+        self.post("manager", "task-assignment-preview", dict(selection, courses=["cloud"]), 409)
+        result = self.post("manager", "task-assignment-preview", selection)
+        self.assertEqual((result["people"], result["assignments"]), (1, 2))
+        data = dict(selection, id="onboarding-assignment", token=result["token"])
+        created = self.post("manager", "task-assignment", data)
+        self.assertEqual(self.post("manager", "task-assignment-preview", selection)["assignments"], 0)
+        self.assertEqual(len(created["tasks"]), 2)
+
+        self.post("manager", "onboarding-pack-archive", dict(id="starter", revision=1, archived=True), 403)
+        self.post("admin", "onboarding-pack-archive", dict(id="starter", revision=1, archived=True))
+        self.assertEqual(json.loads(self.req(path, "manager")[2])["packs"], [])
+        self.post("manager", "task-assignment", dict(data, id="new-archived-pack-attempt"), 409)
+        self.assertEqual(self.post("manager", "task-assignment", data), created)
+        tasks = [task for task in self.state("student")["tasks"] if task["id"] in created["tasks"]]
+        self.assertEqual({task["course"] for task in tasks}, {"cloud", "ai"})
+        self.assertTrue(all(task["onboardingPack"] == {"id": "starter", "title": "新人入职"} for task in tasks))
+        self.post("admin", "onboarding-pack-archive", dict(id="starter", revision=2, archived=False))
+        self.assertEqual(json.loads(self.req(path, "manager")[2])["packs"][0]["revision"], 3)
+
+    def test_onboarding_pack_changes_invalidate_preview_and_hide_unavailable_courses(self):
+        from contextlib import closing
+        from model import database
+
+        for person in ("admin", "manager"):
+            self.login(person)
+        pack = dict(id="starter", title="新人入职", days=7, courses=["cloud", "ai"], revision=0)
+        self.post("admin", "onboarding-pack", pack)
+        selection = dict(pack="starter", packRevision=1, courses=pack["courses"], people=["student"], due=today())
+        preview = self.post("admin", "task-assignment-preview", selection)
+        self.post("admin", "onboarding-pack", dict(pack, revision=1, days=21))
+        self.post("admin", "onboarding-pack", dict(pack, revision=1), 409)
+        self.post("admin", "task-assignment", dict(selection, id="stale-pack", token=preview["token"]), 409)
+
+        with closing(database()) as db, db:
+            row = db.execute("SELECT body FROM courses WHERE id='ai'").fetchone()
+            db.execute("UPDATE courses SET body=? WHERE id='ai'",
+                       (json.dumps(dict(json.loads(row["body"]), visible="培训中心")),))
+        self.assertEqual(json.loads(self.req("/api/onboarding-packs", "manager")[2])["packs"], [])
+        self.post("manager", "task-assignment-preview", dict(selection, packRevision=2), 409)
+        with closing(database()) as db, db:
+            db.execute("UPDATE courses SET deleted_at=? WHERE id='ai'", (today(),))
+        stored, = json.loads(self.req("/api/onboarding-packs", "admin")[2])["packs"]
+        self.assertFalse(stored["usable"])
+        missing, = [item for item in stored["courses"] if not item["available"]]
+        self.assertEqual(missing["id"], "ai")
+        self.post("admin", "task-assignment-preview", dict(selection, packRevision=2), 409)
+        self.post("admin", "onboarding-pack", dict(pack, revision=2, courses=["cloud"]))
+        restored, = json.loads(self.req("/api/onboarding-packs", "manager")[2])["packs"]
+        self.assertTrue(restored["usable"])
+
     def test_batch_assignment_preview_scope_deduplication_and_replay(self):
         from contextlib import closing
         from model import database

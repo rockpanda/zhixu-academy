@@ -19,7 +19,7 @@ function assignmentPhase(task, finished) {
 
 function taskMatches(task, filters, phase, courseTitle) {
  const words=filters.query.trim().toLowerCase().split(/\s+/);
- const search=[task.title,courseTitle,task.source].filter(Boolean).join(' ').toLowerCase();
+ const search=[task.title,courseTitle,task.source,task.onboardingPack?.title].filter(Boolean).join(' ').toLowerCase();
  return (!filters.phase||filters.phase===phase)
   &&(!filters.course||filters.course===task.course)
   &&(!filters.from||task.due>=filters.from)
@@ -69,7 +69,9 @@ function assignView() {
   </div>
   <button type="submit" class="btn">筛选</button>${action('重置','task-reset-filters')}
  </form>`;
- return cardHead('任务管理','查看指派进度、管理截止日期和催办未完成人员。',btn('指派任务','assign-new','plus',true))+
+ return cardHead('任务管理','查看指派进度、管理截止日期和催办未完成人员。',`<div class="actions">
+  ${connected?btn('入职包','onboarding-packs','book'):''}${btn('指派任务','assign-new','plus',true)}
+ </div>`)+
   (source.length?toolbar:'')+`<section class="panel pad assignment-list">${sectionHead(`已指派任务 <span class="count">${list.length}</span>`)}
    ${rows?table(['任务 / 课程','指派对象','截止日期','完成进度','状态','操作'],rows,'mobile-assignments')+page.footer:
      source.length?empty('没有符合当前筛选条件的任务。',btn('清除筛选','task-reset-filters')):
@@ -139,6 +141,7 @@ function renderTaskDetail(panel,task) {
    <div class="task-summary-head">
     <div><div class="actions"><h2>任务概况</h2>${phaseChip(phase)}</div>
      <p class="footnote">${task.required===false?'选修':'必修'} · ${task.quizRevision?'需通过测验 · ':''}${esc(task.source)} 指派 · ${esc(task.due)} 截止 · ${task.late?'允许逾期完成':'逾期完成不计入任务'}</p>
+     ${task.onboardingPack?`<p class="footnote">来自入职包 · ${esc(task.onboardingPack.title)}</p>`:''}
      ${last?`<p class="footnote">上次催办 ${esc(last)}</p>`:''}
      ${!taskOpen(task)?'<p class="footnote">以下为任务关闭时保留的进度。</p>':''}
     </div>

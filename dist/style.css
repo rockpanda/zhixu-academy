@@ -4415,3 +4415,23 @@ dialog:has(#batch-assign-form) { width: min(740px, calc(100% - 28px)); }
  .batch-columns, .batch-rules { grid-template-columns: minmax(0,1fr); }
  .batch-selection { flex-basis: 100%; }
 }
+
+/* Onboarding pack chooser and editor */
+dialog:has(#onboarding-packs, #onboarding-pack-form) { width: min(680px, calc(100% - 28px)); }
+.onboarding-actions { justify-content: flex-end; margin: 8px 0; }
+.onboarding-list { list-style: none; margin: 0; padding: 0; }
+.onboarding-row {
+ display: flex; align-items: center; justify-content: space-between; gap: 12px;
+ padding: 12px 0; border-bottom: 1px solid var(--line);
+}
+.onboarding-row h3 { font-size: 14px; }
+.onboarding-row .actions { flex: none; gap: 6px; }
+.onboarding-course-names { overflow-wrap: anywhere; }
+.onboarding-fields { margin-bottom: 8px; }
+.onboarding-warning { margin-top: 8px; }
+.onboard-pack-courses, .onboard-pack-recipient { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.onboard-pack-courses ul { margin: 6px 0 0; padding-left: 18px; max-height: 126px; overflow: auto; font-size: 13px; }
+@media (max-width: 560px) {
+ .onboarding-row { align-items: flex-start; flex-direction: column; }
+ .onboarding-fields { grid-template-columns: minmax(0,1fr); }
+}
