@@ -15,7 +15,14 @@ printf '%s\\n' "$*" >> "$DOCKER_TEST_TRACE"
 case "$1 $2" in
     'compose config')
         if [ "${3:-}" = --images ]; then
-            printf '%s\\n' "zhixu-academy-academy:$ACADEMY_VERSION" "zhixu-academy-media-worker:$ACADEMY_VERSION" "postgres:16-alpine"
+            # Mirror Compose, which may include dependency images in its output.
+            printf '%s\\n' "postgres:16-alpine"
+            if [ "${4:-}" = academy ] || [ "${4:-}" = media-worker ]; then
+                printf '%s\\n' "zhixu-academy-academy:$ACADEMY_VERSION"
+            fi
+            if [ "${4:-}" = media-worker ]; then
+                printf '%s\\n' "zhixu-academy-media-worker:$ACADEMY_VERSION"
+            fi
             exit 0
         fi
         printf 'ACADEMY_DATA_DIR=%s\\n' "${ACADEMY_DATA_DIR:-${DOCKER_TEST_DOTENV_DIR:-}}"
@@ -39,8 +46,11 @@ case "$1 $2" in
         ;;
     'compose pull') test "$3" = postgres && touch "$DOCKER_TEST_TRACE.postgres:16-alpine" ;;
     'compose build')
-        touch "$DOCKER_TEST_TRACE.zhixu-academy-academy:$ACADEMY_VERSION" \
-              "$DOCKER_TEST_TRACE.zhixu-academy-media-worker:$ACADEMY_VERSION"
+        shift 2
+        for service in "$@"; do
+            case "$service" in academy|media-worker) ;; *) exit 71 ;; esac
+            touch "$DOCKER_TEST_TRACE.zhixu-academy-$service:$ACADEMY_VERSION"
+        done
         ;;
     'compose stop'|'start previous-app'|'start previous-db') ;;
     'compose exec')
@@ -131,7 +141,7 @@ class DeploymentPersistence(unittest.TestCase):
         self.verify_data(self.data)
         self.verify_data(old)
         trace = self.trace.read_text().splitlines()
-        self.assertLess(trace.index("compose build"), trace.index("compose stop notification-worker media-worker academy"))
+        self.assertLess(trace.index("compose build academy media-worker"), trace.index("compose stop notification-worker media-worker academy"))
         self.assertLess(trace.index("compose stop notification-worker media-worker academy"), trace.index("compose up -d --no-build --pull never --wait"))
 
         self.trace.write_text("")
@@ -142,6 +152,27 @@ class DeploymentPersistence(unittest.TestCase):
         self.assertNotIn("compose build", self.trace.read_text())
         self.assertIn("compose up -d --no-build --pull never --wait", self.trace.read_text())
         self.verify_data(self.data)
+
+    def test_rebuilds_only_missing_images_and_reports_startup_separately(self):
+        version = (self.release / "VERSION").read_text().strip()
+        for missing in ("academy", "media-worker"):
+            with self.subTest(missing=missing):
+                self.trace.write_text("")
+                for service in ("academy", "media-worker"):
+                    image = Path(f"{self.trace}.zhixu-academy-{service}:{version}")
+                    if service == missing:
+                        image.unlink(missing_ok=True)
+                    else:
+                        image.touch()
+                result = self.start()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                actions = self.trace.read_text().splitlines()
+                self.assertEqual([line for line in actions if line.startswith("compose build")],
+                                 [f"compose build {missing}"])
+                self.assertIn("镜像构建完成，耗时", result.stdout)
+                self.assertIn("容器已就绪，启动耗时", result.stdout)
+                self.assertLess(actions.index(f"compose build {missing}"),
+                                actions.index("compose up -d --no-build --pull never --wait"))
 
     def test_private_database_password_persists(self):
         self.assertEqual(self.start().returncode,0)

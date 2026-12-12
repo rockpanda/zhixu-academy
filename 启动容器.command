@@ -125,23 +125,42 @@ else
     fi
 fi
 
-ensure_images() {
-    images=$(docker compose config --images) || return "$?"
-    [ -n "$images" ] || fail '未找到应用与转码镜像配置。'
-    build_needed=
-    for image in $images; do
-        if ! docker image inspect "$image" >/dev/null 2>&1; then
-            case "$image" in
-                postgres:*) docker compose pull postgres ;;
-                *) build_needed=1 ;;
-            esac
-        fi
+# Compose lists dependency images on some versions. Remove known dependencies
+# so an image missing for one service does not rebuild the other service.
+service_image() {
+    images=$(docker compose config --images "$1") || return "$?"
+    selected=
+    for candidate in $images; do
+        [ "$candidate" != "${2:-}" ] && [ "$candidate" != "${3:-}" ] || continue
+        [ -z "$selected" ] || [ "$selected" = "$candidate" ] ||
+            fail "无法确定服务 $1 的镜像，请检查 Compose 配置。"
+        selected=$candidate
     done
-    if [ -n "$build_needed" ]; then
-        docker compose build
-    else
-        printf '%s\n' '本地已有当前版本的镜像，跳过构建。'
+    [ -n "$selected" ] || fail "无法确定服务 $1 的镜像。"
+    printf '%s\n' "$selected"
+}
+
+ensure_images() {
+    postgres_image=$(service_image postgres)
+    academy_image=$(service_image academy "$postgres_image")
+    media_image=$(service_image media-worker "$postgres_image" "$academy_image")
+
+    if ! docker image inspect "$postgres_image" >/dev/null 2>&1; then
+        printf '%s\n' '本地缺少 PostgreSQL 镜像，正在拉取。'
+        docker compose pull postgres
     fi
+
+    set --
+    docker image inspect "$academy_image" >/dev/null 2>&1 || set -- "$@" academy
+    docker image inspect "$media_image" >/dev/null 2>&1 || set -- "$@" media-worker
+    if [ "$#" -eq 0 ]; then
+        printf '%s\n' '本地已有当前版本的镜像，跳过构建。'
+        return
+    fi
+    printf '正在构建缺少的镜像（可复用 BuildKit 缓存）：%s\n' "$*"
+    build_started=$(date +%s)
+    docker compose build "$@"
+    printf '镜像构建完成，耗时 %s 秒。\n' "$(( $(date +%s) - build_started ))"
 }
 
 printf '应用与转码共用数据目录：%s\n' "$data_dir"
@@ -216,7 +235,10 @@ if [ -f "$secret_dir/rotate-postgres" ]; then
     '
     rm "$secret_dir/rotate-postgres"
 fi
+printf '%s\n' '镜像已就绪，正在启动容器并检查健康状态。'
+startup_started=$(date +%s)
 docker compose up -d --no-build --pull never --wait
+printf '容器已就绪，启动耗时 %s 秒。\n' "$(( $(date +%s) - startup_started ))"
 
 docker compose ps
 printf '知序学堂 %s 已启动 http://%s:%s/\n' "$ACADEMY_VERSION" "${configured_host:-127.0.0.1}" "${configured_port:-8765}"

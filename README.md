@@ -42,7 +42,7 @@ python3 scripts/academy_ops.py backup
 | `service/` | Python 应用、PostgreSQL 数据层、媒体处理、转码及通知进程 |
 | `scripts/academy_ops.py` | 部署状态、备份、校验及独立恢复 |
 | `tests/` | 接口、安装和持久化回归测试 |
-| `Dockerfile`、`compose.yaml` | 应用和转码服务的镜像与运行配置 |
+| `Dockerfile`、`compose.yaml`、`requirements-container.txt` | 容器镜像、运行配置与 Python 依赖 |
 | `data/` | 运行数据。`media/`、`rendered/` 为课件文件，`postgres/` 为数据库 |
 | `启动容器.command` | 构建镜像、启动服务和迁移旧数据 |
 
@@ -58,6 +58,6 @@ node --test tests/frontend.test.cjs
 git status --short
 ```
 
-Python 接口和迁移回归需要 PostgreSQL 16 测试库。将 `DATABASE_URL` 指向独立测试数据库，安装 `Dockerfile` 中的 Python 依赖后，执行 `python3 -m unittest discover -s tests -q`。GitHub Actions 会在独立容器中运行用例，并检查旧库升级、初始改密和 Excel 导出。
+Python 接口和迁移回归需要 PostgreSQL 16 测试库。将 `DATABASE_URL` 指向独立测试数据库，安装 `requirements-container.txt` 中的 Python 依赖后，执行 `python3 -m unittest discover -s tests -q`。GitHub Actions 会在独立容器中运行用例，并检查旧库升级、初始改密和 Excel 导出。
 
 发布时将「未发布」归入对应版本，同步更新 `VERSION` 和 `compose.yaml` 的默认镜像标签，合入 `main` 后为发布提交打同名 Git 标签。部署参数、运行数据和本机生成的压缩包由 Git 忽略。

@@ -1,0 +1,4 @@
+gunicorn==27.0.1
+psycopg[binary]==3.2.9
+cryptography==48.0.1
+qrcode==8.2
