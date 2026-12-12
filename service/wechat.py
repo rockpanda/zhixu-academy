@@ -88,9 +88,12 @@ def qr_image(content):
 
 
 def status(db, person):
-    binding = db.execute("SELECT state FROM wechat_bindings WHERE person=?", (person,)).fetchone()
-    last = db.execute("""SELECT kind,state FROM wechat_outbox
-                         WHERE person=? AND state!='cancelled' ORDER BY created DESC LIMIT 1""", (person,)).fetchone()
+    binding = db.execute("SELECT id,state FROM wechat_bindings WHERE person=?", (person,)).fetchone()
+    last = None
+    if binding:
+        last = db.execute("""SELECT kind,state FROM wechat_outbox
+                             WHERE person=? AND binding=? AND state!='cancelled'
+                             ORDER BY created DESC LIMIT 1""", (person, binding["id"])).fetchone()
     return {"enabled": ENABLED, "state": binding["state"] if binding else "unbound", "last": last}
 
 

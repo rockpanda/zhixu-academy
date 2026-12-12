@@ -42,16 +42,19 @@
     self ? '' : btn(toggle,'account-toggle',toggleIcon,false,id),
     self ? '' : btn('删除','account-remove','trash',false,`${id} data-danger`)
    ].join('');
-   return `<tr>
-    <td><strong>${esc(u.name)}</strong>${self?' <small class="meta">当前账号</small>':''}
-    <small class="account-id">${esc(u.id)}</small></td>
-    <td>${esc(u.dept)}${(u.roles||[]).some(departmentScopedRole)?`<small class="account-id">管辖 ${esc((u.managedDepts||[u.dept]).join('、'))}</small>`:''}</td><td>${esc(shownRoles(u.roles||[u.role]).join('、'))}</td>
-    <td>${chip(accountStates[u.status], u.status==='active'?'success':u.status==='disabled'?'amber':'neutral')}</td>
-    <td>${rowActions(u.name,items)}</td>
+   const name=`<strong>${esc(u.name)}</strong>${self?' <small class="meta">当前账号</small>':''}
+    <small class="account-id">${esc(u.id)}</small>`;
+   const department=esc(u.dept)+((u.roles||[]).some(departmentScopedRole)?
+     `<small class="account-id">管辖 ${esc((u.managedDepts||[u.dept]).join('、'))}</small>`:'');
+   return `<tr role="row">
+    ${listCell('',name)}${listCell('所属部门',department)}
+    ${listCell('角色',esc(shownRoles(u.roles||[u.role]).join('、')))}
+    ${listCell('',chip(accountStates[u.status],u.status==='active'?'success':u.status==='disabled'?'amber':'neutral'))}
+    ${listCell('',rowActions(u.name,items))}
    </tr>`;
   }).join('');
   const body=rows||'<tr><td class="list-none" colspan="5">没有符合条件的用户。</td></tr>';
-  const list=table(['姓名 / 账号','所属部门','角色','状态','操作'],body)
+  const list=table(['姓名 / 账号','所属部门','角色','状态','操作'],body,'mobile-accounts')
    .replace('<th>所属部门</th>',`<th>${headFilter('account-head-filter','dept',dept,deptChoices,dept||'所属部门',Boolean(dept))}</th>`)
    .replace('<th>角色</th>',`<th>${headFilter('account-head-filter','role',role,roleChoices,role||'角色',Boolean(role))}</th>`)
    .replace('<th>状态</th>',`<th>${headFilter('account-head-filter','status',status,statusChoices,statusLabel,status!=='current')}</th>`);

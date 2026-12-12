@@ -4,7 +4,12 @@
  const courseUploadMaxBytes=connected?.courseUploadMaxBytes??1024**3;
  const courseUploadLimit=`${courseUploadMaxBytes/1024**3} GiB`;
  const scopedTasks=()=>S.tasks.filter(t=>S.managedTasks?S.managedTasks.includes(t.id):S.role!=='部门管理员'||(leadDepts().includes(t.source)&&t.people.every(id=>leadDepts().includes(people.find(p=>p[0]===id)?.[2]))));
- function table(head,body){return `<div class="tablewrap"><table><thead><tr>${head.map(v=>`<th>${esc(v)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`}
+ function table(head,body,layout=''){
+  return `<div class="tablewrap"><table${layout?` class="mobile-table ${layout}" role="table"`:''}><thead><tr>${head.map(v=>`<th>${esc(v)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
+ }
+ function listCell(label,content,attrs=''){
+  return `<td role="cell" ${attrs}>${label?`<span class="mobile-cell-label" aria-hidden="true">${esc(label)}</span>`:''}<div class="mobile-cell-content">${content}</div></td>`;
+ }
  function newDraft(){return {id:uid(),art:'cloud',title:'',category:subjects.includes('技术研发')?'技术研发':subjects[0],author:displayName,owner:'me',dept:myDept,intro:'',chapters:[],tags:[],visible:'全公司',threshold:S.siteSettings?.threshold||90,dwell:S.siteSettings?.dwell||2,download:false,status:'草稿',date:day(),version:0}}
  function courseStatus(course,includeRevision=true) {
   const tone=course.status==='待审核'?'amber':course.status==='已发布'?'success':'neutral';
@@ -667,7 +672,7 @@
   const departments=deptPage.items.map(({dept,assigned,completed,rate})=>`<div class="barrow"><span>${esc(dept)}</span>
     <span class="track"><i style="width:${assigned?100*completed/assigned:0}%"></i></span>
     <b>${rate}</b></div>`).join('');
-  const rows=page.items.map(row=>`<tr>${row.map(value=>`<td>${esc(value)}</td>`).join('')}</tr>`).join('');
+  const rows=page.items.map(row=>`<tr role="row">${row.map((value,i)=>listCell(i?report.heads[i]:'',esc(value))).join('')}</tr>`).join('');
   return cardHead('学习报表','汇总当前可见范围内的学习记录和任务完成情况。')+`
    ${reportFilters(data.ps)}
    <div class="stats">${stats.map(([label,value])=>`<div class="stat"><small>${label}</small><strong>${value}</strong></div>`).join('')}</div>
@@ -679,10 +684,10 @@
      <p class="footnote">按指派人次统计。一个人在两项任务中分别计数，未获指派显示为「—」。</p>
     </section>
     <section class="panel pad report-detail-panel">
-     <div class="tabbar" role="tablist" aria-label="报表明细">
-      ${['部门汇总','课程明细','人员明细','章节明细'].map(tab=>`<button type="button" class="tab ${tab===transient.report?'sel':''}" data-act="report-tab" data-val="${tab}" aria-selected="${tab===transient.report}">${tab}</button>`).join('')}
+     <div class="tabbar report-detail-tabs" role="group" aria-label="报表明细">
+      ${['部门汇总','课程明细','人员明细','章节明细'].map(tab=>`<button type="button" class="tab ${tab===transient.report?'sel':''}" data-act="report-tab" data-val="${tab}" aria-pressed="${tab===transient.report}">${tab}</button>`).join('')}
      </div>
-     ${rows?table(report.heads,rows)+page.footer:empty('当前筛选范围没有学习记录。')}
+     ${rows?table(report.heads,rows,'mobile-report')+page.footer:empty('当前筛选范围没有学习记录。')}
     </section>
    </div>`;
  }

@@ -15,23 +15,33 @@ function profileView() {
  ];
  if(!connected)identity.push(['已完成课程',S.courses.filter(c=>visible(c)&&progress(c)===100).length+' 门']);
  return cardHead('个人设置','')+`<div class="profile-layout">
-  <section class="panel profile-identity">
-   <span class="avatar profile-large">${accountAvatar()}</span><h2>${esc(displayName)}</h2>
-   <dl>${identity.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
-   ${connected?`<a class="btn" href="/change-password">${ic('shield')}修改密码</a> ${btn('退出登录','logout','user')}`:`<label class="field">演示角色<select id="role-select">${roles.map(v=>opt(v,S.role)).join('')}</select></label>`}
-  </section>
-  <form class="panel pad profile-form" id="profile-form">
-   <h2>个人资料</h2>
-   <div class="profile-photo"><span class="avatar profile-large" id="photo-preview">${accountAvatar()}</span>
-    <div><div class="actions"><button type="button" class="btn" id="pick-photo">更换头像</button>
-    <button type="button" class="linkbtn" id="remove-photo" ${profile.hasAvatar||profile.preview?'':'hidden'}>恢复默认</button></div>
-    <small>JPG、PNG 或 WebP，最多 5 MB</small></div>
+  <form class="panel pad profile-form" id="profile-form" aria-labelledby="profile-heading">
+   <h2 id="profile-heading">个人资料</h2>
+   <div class="profile-photo">
+    <span class="avatar profile-large" id="photo-preview">${accountAvatar()}</span>
+    <div class="profile-person"><strong>${esc(displayName)}</strong>
+     <small>JPG、PNG 或 WebP，最多 5 MB</small>
+    </div>
+    <div class="actions profile-photo-actions">
+     <button type="button" class="btn" id="pick-photo">更换头像</button>
+     <button type="button" class="linkbtn" id="remove-photo" ${profile.hasAvatar||profile.preview?'':'hidden'}>恢复默认</button>
+    </div>
     <input type="file" accept="image/jpeg,image/png,image/webp" id="photo-file" hidden>
    </div>
-   <div class="formgrid"><label class="field">手机号<input type="tel" name="phone" autocomplete="tel" inputmode="numeric" maxlength="11" placeholder="请输入 11 位手机号" value="${esc(profile.phone)}"></label>
-   <label class="field">工号<input name="employeeNo" maxlength="32" placeholder="请输入工号" value="${esc(profile.employeeNo)}"></label></div>
+   <div class="formgrid">
+    <label class="field">手机号<input type="tel" name="phone" autocomplete="tel" inputmode="numeric" maxlength="11" placeholder="请输入 11 位手机号" value="${esc(profile.phone)}"></label>
+    <label class="field">工号<input name="employeeNo" maxlength="32" placeholder="请输入工号" value="${esc(profile.employeeNo)}"></label>
+   </div>
    <div class="profile-save"><span role="status"></span><button class="btn primary" type="submit" disabled>保存修改</button></div>
-  </form>${connected?.user.wechatNotices?wechatNoticeCard():''}</div>`;
+  </form>
+  <section class="panel pad profile-identity" aria-labelledby="profile-account-heading">
+   <h2 id="profile-account-heading">账号信息</h2>
+   <dl>${identity.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
+   ${connected?`<div class="actions profile-account-actions"><a class="btn" href="/change-password">${ic('shield')}修改密码</a>${btn('退出登录','logout','logout')}</div>`:
+    `<label class="field">演示角色<select id="role-select">${roles.map(v=>opt(v,S.role)).join('')}</select></label>`}
+  </section>
+  ${connected?.user.wechatNotices?wechatNoticeCard():''}
+ </div>`;
 }
 
 function mountProfile(main) {
@@ -104,10 +114,14 @@ function mountProfile(main) {
 function wechatNoticeCard() {
  return `<section class="panel pad profile-wechat" aria-labelledby="wechat-notice-heading">
    <div class="profile-wechat-head">
-    <div><h2 id="wechat-notice-heading">微信提醒</h2><p class="muted">接收学习任务指派、到期和催办提醒。</p></div>
-    <span class="chip" id="wechat-state">正在读取</span>
+    <div class="profile-wechat-copy">
+     <div class="profile-wechat-title"><h2 id="wechat-notice-heading">微信提醒</h2>
+      <span class="chip neutral" id="wechat-state">正在读取</span>
+     </div>
+     <p class="muted">接收学习任务指派、到期和催办提醒。</p>
+    </div>
+    <div id="wechat-actions" class="actions"></div>
    </div>
-   <div id="wechat-actions" class="actions"></div>
    <div id="wechat-setup" class="wechat-setup" hidden>
     <img width="184" height="184" alt="微信连接二维码">
     <div><p id="wechat-scan-hint">打开微信，扫码并确认连接。</p>
@@ -152,7 +166,8 @@ function mountWechatNotices(root) {
  function renderStatus(info,showLast=true){
   if(!root.isConnected)return;
   state=info.state;
-  label.textContent=states[state]||'连接状态未知';
+  label.textContent=attempt?'待扫码':(states[state]||'连接状态未知');
+  label.className='chip '+(state==='ready'?'success':state==='needs-message'||state==='expired'||attempt?'amber':'neutral');
   const controls=[];
   if(state==='unbound'||state==='expired'){
    if(!attempt)controls.push(button(state==='expired'?'重新连接':'扫码连接',startBind,'btn primary'));
@@ -169,7 +184,7 @@ function mountWechatNotices(root) {
      await post('wechat/disconnect',{});
      disconnecting=false;
      renderStatus({state:'unbound'});
-     feedback.textContent='微信提醒已关闭。';
+     toast('已断开微信连接');
     })),button('取消',()=>{disconnecting=false;void refresh()},'linkbtn'));
    }else{
     controls.push(button('断开连接',()=>{
@@ -182,7 +197,7 @@ function mountWechatNotices(root) {
   if(state==='needs-message')feedback.textContent='请用本人微信给 ClawBot 发一条单聊消息，连接就绪后可发送测试。';
   else if(state==='expired')feedback.textContent='请重新扫码，恢复微信提醒。';
   else if(showLast&&info.last&&outcomes[info.last.state])feedback.textContent='最近一条提醒 · '+outcomes[info.last.state];
-  else if(showLast&&state==='ready')feedback.textContent='微信提醒已就绪。';
+  else if(showLast)feedback.textContent='';
   if(state==='needs-message'||['pending','sending'].includes(info.last?.state))scheduleRefresh(4000);
  }
  function scheduleRefresh(delay){

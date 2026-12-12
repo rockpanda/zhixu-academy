@@ -48,14 +48,15 @@ function assignView() {
   const ratio=task.people.length?Math.round(100*finished/task.people.length):0;
   const title=assignmentTitle(task);
   const courseName=course(task.course)?.title||task.courseTitle;
-  return `<tr>
-    <td><a class="assignment-name" href="${href('assign',task.id)}">${esc(title)}</a>${courseName&&title!==courseName?`<small>${esc(courseName)}</small>`:''}</td>
-    <td><strong>${task.people.length} 人</strong>${deptLabel?`<small title="${esc(departments.join('、'))}">${esc(deptLabel)}</small>`:''}</td>
-    <td><span class="deadline ${phase}">${esc(task.due)}</span></td>
-    <td>${bar(ratio)}<small>${finished} / ${task.people.length} 人完成</small></td>
-    <td>${phaseChip(phase)}</td>
-    <td>${rowActions(title,btn('查看详情','track','chart',false,`data-id="${esc(task.id)}"`))}</td>
-   </tr>`;
+  const taskLink=`<a class="assignment-name" href="${href('assign',task.id)}">${esc(title)}</a>${courseName&&title!==courseName?`<small>${esc(courseName)}</small>`:''}`;
+  const audience=`<strong>${task.people.length} 人</strong>${deptLabel?`<small title="${esc(departments.join('、'))}">${esc(deptLabel)}</small>`:''}`;
+  const movement=`<span class="deadline ${phase}">${esc(task.due)}</span>`;
+  return `<tr role="row">
+   ${listCell('',taskLink)}${listCell('指派对象',audience)}${listCell('截止日期',movement)}
+   ${listCell('完成进度',bar(ratio)+`<small>${finished} / ${task.people.length} 人完成</small>`)}
+   ${listCell('',phaseChip(phase))}
+   ${listCell('',rowActions(title,btn('查看详情','track','chart',false,`data-id="${esc(task.id)}"`)))}
+  </tr>`;
  }).join('');
  const toolbar=`<form id="task-filters" class="panel filterbar task-filterbar" aria-label="任务筛选">
   <label class="filter-query">${ic('search')}<input type="search" aria-label="搜索任务或课程" name="query" placeholder="搜索任务或课程" value="${esc(taskFilters.query)}"></label>
@@ -69,7 +70,7 @@ function assignView() {
  </form>`;
  return cardHead('任务管理','查看指派进度、管理截止日期和催办未完成人员。',btn('指派任务','assign-new','plus',true))+
   (source.length?toolbar:'')+`<section class="panel pad assignment-list">${sectionHead(`已指派任务 <span class="count">${list.length}</span>`)}
-   ${rows?table(['任务 / 课程','指派对象','截止日期','完成进度','状态','操作'],rows)+page.footer:
+   ${rows?table(['任务 / 课程','指派对象','截止日期','完成进度','状态','操作'],rows,'mobile-assignments')+page.footer:
      source.length?empty('没有符合当前筛选条件的任务。',btn('清除筛选','task-reset-filters')):
        empty('创建学习任务后，这里会显示指派人员、截止日期和完成情况。',btn('指派学习任务','assign-new','plus',true))}
   </section>`;
@@ -124,9 +125,12 @@ function renderTaskDetail(panel,task) {
   rosterTab=rosterTabs.find(([key])=>tabCounts[key])?.[0]||'done';
  }
  const page=sliceList('task-roster',task.people.filter(person=>person.state===rosterTab),12,'人');
- const rows=page.items.map(person=>`<tr><td><strong>${esc(person.name)}</strong></td>
-  <td>${esc(person.dept||'—')}</td><td>${bar(person.percent)}${person.state==='started'&&person.percent===100?'<small>未达到任务期限要求</small>':''}</td>
-  <td>${person.available?chip('可学习','success'):chip('当前不可学习','neutral')}</td></tr>`).join('');
+ const rows=page.items.map(person=>`<tr role="row">
+  ${listCell('',`<strong>${esc(person.name)}</strong>`)}
+  ${listCell('部门',esc(person.dept||'—'))}
+  ${listCell('学习进度',bar(person.percent)+(person.state==='started'&&person.percent===100?'<small>未达到任务期限要求</small>':''))}
+  ${listCell('',person.available?chip('可学习','success'):chip('当前不可学习','neutral'))}
+ </tr>`).join('');
  const last=task.remindedAt?new Date(task.remindedAt).toLocaleString('zh-CN',{
   timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false
  }):task.reminded;
@@ -151,7 +155,7 @@ function renderTaskDetail(panel,task) {
    <div class="tabbar task-roster-tabs" aria-label="学习状态">${rosterTabs.map(([key,label])=>
     `<button type="button" class="tab ${key===rosterTab?'sel':''}" data-act="task-roster-tab" data-val="${key}" aria-pressed="${key===rosterTab}">${label} (${tabCounts[key]})</button>`
    ).join('')}</div>
-   ${rows?table(['姓名','部门','学习进度','课程可用性'],rows)+page.footer:empty('当前分组暂无学员。')}
+   ${rows?table(['姓名','部门','学习进度','课程可用性'],rows,'mobile-task-roster')+page.footer:empty('当前分组暂无学员。')}
   </section>`;
 }
 

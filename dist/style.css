@@ -4211,3 +4211,173 @@ dialog:has(.library-pick-list) .dialogbody {
  .task-roster td:nth-child(3) { min-width:110px; }
  .assignment-list .tablewrap table { min-width:620px; }
 }
+
+/* Account settings follow content height and share the standard card rhythm. */
+.profile-layout {
+  grid-template-columns: minmax(0, 1fr) minmax(235px, 300px);
+  align-items: start;
+  max-width: 1120px;
+}
+.profile-layout > * { min-width: 0; }
+.profile-layout h2 { margin: 0; }
+.profile-form .profile-photo { gap: 12px; margin: 14px 0 16px; padding: 0 0 16px; border-bottom: 1px solid var(--line); }
+.profile-photo .profile-large { width: 52px; height: 52px; font-size: 20px; }
+.profile-person { flex: 1 1 130px; min-width: 0; overflow-wrap: anywhere; }
+.profile-person strong { font-size: 15px; }
+.profile-person small { margin-top: 2px; }
+.profile-photo-actions,.profile-account-actions { flex-wrap: wrap; gap: 8px; }
+.profile-form .field { margin: 0; }
+.profile-form .profile-save { min-height: 36px; border: 0; margin-top: 16px; padding: 0; gap: 8px; flex-wrap: wrap; }
+.profile-save [role=status] { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.profile-save button { margin-inline-start: auto; }
+.profile-identity dl { margin: 12px 0; }
+.profile-identity dl div { gap: 10px; font-size: 13px; }
+.profile-account-actions { padding-top: 4px; }
+.profile-account-actions :is(a,button) { padding-inline: 10px; white-space: nowrap; }
+.profile-wechat .profile-wechat-head {
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 16px;
+  row-gap: 10px;
+  margin-bottom: 0;
+}
+.profile-wechat-copy { flex: 1 1 185px; min-width: 0; }
+.profile-wechat-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 4px; }
+.profile-wechat-title .chip { flex: 0 0 auto; }
+.profile-wechat #wechat-actions { flex-wrap: wrap; gap: 8px; }
+.profile-wechat #wechat-actions:empty { display: none; }
+.profile-wechat .wechat-setup { align-items: flex-start; }
+.profile-wechat .wechat-setup > div { flex: 1 1 180px; min-width: 0; }
+.profile-wechat [role=status]:not(:empty) { margin-top: 10px; }
+.profile-wechat .wechat-setup p { margin-bottom: 6px; }
+.profile-wechat .wechat-setup img { flex: 0 0 auto; }
+.btn.primary:disabled { box-shadow: none; background: #eaeaea; color: #666; opacity: 1; border-color: transparent; backdrop-filter: none; }
+.mobile-cell-label { display: none; }
+.library-table .library-actions .mobile-cell-content { display: inline-flex; gap: 6px; align-items: center; }
+.task-filterbar .filter-query input[type=search] { border: 0; box-shadow: none; background: transparent; outline: none; }
+.task-filterbar .filter-query { min-width: 0; }
+
+@media (max-width: 900px) {
+  .profile-layout { grid-template-columns: minmax(0, 1fr); }
+  .profile-form .profile-photo { padding-bottom: 12px; }
+}
+@media (max-width: 700px) {
+  .profile-layout { gap: 12px; }
+  .profile-form .formgrid { row-gap: 12px; }
+  .profile-wechat .wechat-setup { justify-content: center; }
+  .profile-wechat .wechat-setup img { width: min(156px, 100%); }
+  .report-detail-panel .report-detail-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 2px;
+    overflow: visible;
+  }
+  .report-detail-panel .report-detail-tabs .tab {
+    min-width: 0;
+    padding-inline: 2px;
+    font-size: 12px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* Keep status, progress and actions visible without horizontal scrolling. */
+  .tablewrap table.mobile-table { display: block; width: 100%; min-width: 0; }
+  .mobile-table :is(thead,tbody) { display: block; width: 100%; }
+  .mobile-table thead { display: none; }
+  .mobile-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 9px 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .mobile-table tbody tr:last-child { border-bottom: 0; padding-bottom: 0; }
+  .tablewrap .mobile-table tbody tr td {
+    display: block;
+    width: auto;
+    height: auto;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .mobile-table tbody tr:nth-child(even) td { background: transparent; }
+  .mobile-table .mobile-cell-label { display: block; margin-bottom: 2px; color: var(--muted); font-size: 11px; }
+  .mobile-table .mobile-cell-content { min-width: 0; }
+  .mobile-table .mobile-cell-content small { line-height: 1.45; }
+  .mobile-table td[colspan] { grid-column: 1 / -1; }
+  .mobile-table .row-action-trigger { min-height: 32px; }
+  .mobile-assignments tbody tr { grid-template-areas: "title state" "audience due" "progress actions"; }
+  .mobile-assignments tr td:nth-child(1) { grid-area: title; }
+  .mobile-assignments tr td:nth-child(2) { grid-area: audience; }
+  .mobile-assignments tr td:nth-child(3) { grid-area: due; }
+  .mobile-assignments tr td:nth-child(4) { grid-area: progress; }
+  .mobile-assignments tr td:nth-child(5) { grid-area: state; justify-self: end; }
+  .mobile-assignments tr td:nth-child(6) { grid-area: actions; justify-self: end; align-self: end; }
+  .mobile-assignments .deadline { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .mobile-task-roster tbody tr { grid-template-areas: "name state" "dept progress"; }
+  .mobile-task-roster tr td:nth-child(1) { grid-area: name; }
+  .mobile-task-roster tr td:nth-child(2) { grid-area: dept; }
+  .mobile-task-roster tr td:nth-child(3) { grid-area: progress; }
+  .mobile-task-roster tr td:nth-child(4) { grid-area: state; justify-self: end; }
+  .mobile-report tr td:first-child { grid-column: 1 / -1; font-weight: 650; }
+
+  /* The original table-header filters remain available above mobile cards. */
+  .mobile-table:is(.mobile-library,.mobile-accounts) thead { display: block; }
+  .mobile-table:is(.mobile-library,.mobile-accounts) thead tr {
+    display: grid;
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    gap: 6px;
+    padding: 0 0 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  .mobile-table:is(.mobile-library,.mobile-accounts) thead th {
+    display: block;
+    width: auto;
+    min-width: 0;
+    height: auto;
+    padding: 4px 6px;
+    background: rgba(0, 0, 0, .035);
+    border: 0;
+    border-radius: 7px;
+  }
+  .mobile-table.mobile-library thead th:not(:nth-child(n+2):nth-child(-n+4)),
+  .mobile-table.mobile-accounts thead th:not(:nth-child(n+2):nth-child(-n+4)) { display: none; }
+  .mobile-accounts tbody tr { grid-template-areas: "name state" "dept role" "actions actions"; }
+  .mobile-accounts tr td:nth-child(1) { grid-area: name; }
+  .mobile-accounts tr td:nth-child(2) { grid-area: dept; }
+  .mobile-accounts tr td:nth-child(3) { grid-area: role; }
+  .mobile-accounts tr td:nth-child(4) { grid-area: state; justify-self: end; }
+  .mobile-accounts tr td:nth-child(5) { grid-area: actions; justify-self: end; }
+  .mobile-library tbody tr { grid-template-areas: "file file" "kind status" "references references" "owner size" "created created" "actions actions"; }
+  .mobile-table.mobile-library tbody tr td { min-width: 0; min-height: 0; white-space: normal; }
+  .mobile-table.mobile-library tr td:nth-child(1):not([colspan]) { display: none; }
+  .mobile-library tr td:nth-child(2) { grid-area: file; }
+  .mobile-library tr td:nth-child(3) { grid-area: kind; }
+  .mobile-library tr td:nth-child(4) { grid-area: status; justify-self: end; }
+  .mobile-library tr td:nth-child(5) { grid-area: references; }
+  .mobile-library tr td:nth-child(6) { grid-area: owner; }
+  .mobile-library tr td:nth-child(7) { grid-area: created; }
+  .mobile-library tr td:nth-child(8) { grid-area: size; }
+  .library-table .mobile-table td.library-actions { display: block; grid-area: actions; }
+  .library-table .mobile-library td.library-actions .mobile-cell-content { flex-wrap: wrap; }
+  .mobile-library .library-name span { white-space: normal; overflow-wrap: anywhere; }
+  .mobile-library .library-name.is-long:hover::after { display: none; }
+  .mobile-library .mobile-cell-content .linkbtn { max-width: 100%; white-space: normal; text-align: start; }
+  .mobile-table:is(.mobile-library,.mobile-accounts) tr td[colspan] { grid-area: auto / 1 / auto / -1; }
+}
+@media (max-width: 620px) {
+  .task-filterbar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+  }
+  .task-filterbar > :is(.filter-query,.task-date-filters) { grid-column: 1 / -1; }
+  .task-filterbar .site-select { width: 100%; min-width: 0; max-width: none; }
+  .task-date-filters { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); }
+  .task-date-filters input { width: 100%; padding-inline: 8px; }
+}

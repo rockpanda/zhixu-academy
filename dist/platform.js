@@ -365,19 +365,22 @@
    const rename=it.canRename?btn('改名','library-rename','edit',false,`data-id="${esc(it.id)}"`):'';
    const categorize=btn('分类','library-categorize','folder',false,`data-id="${esc(it.id)}"`);
    const download=btn('下载','library-download','download',false,`data-id="${esc(it.id)}"`);
-   return `<tr>
-   <td><span class="library-index">${offset+index+1}</span></td>
-   <td><strong class="library-name${it.filename.length>18?' is-long':''}" ${it.filename.length>18?`title="${esc(it.filename)}"`:''}><span>${esc(it.filename)}</span></strong></td>
-   <td>${it.categoryName?esc(it.categoryName):'—'}</td>
-   <td>${chip(resourceProgressLabel(it),it.direct||it.quickPreview||it.storage==='ready'?'success':['queued','working','failed'].includes(it.storage)?'amber':'neutral')}</td>
-   <td>${it.courses.map(c=>`<a class="linkbtn" href="${href('editor',c.id,'detail')}">${esc(c.title)}</a>`).join(' · ')||'—'}</td>
-   <td>${esc(it.ownerName||'—')}</td>
-   <td class="library-time">${libraryTime(it.created)}</td>
-   <td>${(it.size/1024/1024).toFixed(1)} MB</td>
-   <td class="library-actions">${btn('预览','library-preview','play',false,`data-id="${esc(it.id)}"`)}${retry}${rowActions(it.filename,download+rename+categorize+convert+remove)}</td></tr>`;
+   const filename=`<strong class="library-name${it.filename.length>18?' is-long':''}" ${it.filename.length>18?`title="${esc(it.filename)}"`:''}><span>${esc(it.filename)}</span></strong>`;
+   const status=chip(resourceProgressLabel(it),it.direct||it.quickPreview||it.storage==='ready'?'success':['queued','working','failed'].includes(it.storage)?'amber':'neutral');
+   const references=it.courses.map(c=>`<a class="linkbtn" href="${href('editor',c.id,'detail')}">${esc(c.title)}</a>`).join(' · ')||'—';
+   const actions=btn('预览','library-preview','play',false,`data-id="${esc(it.id)}"`)+retry+
+    rowActions(it.filename,download+rename+categorize+convert+remove);
+   return `<tr role="row">
+    ${listCell('',`<span class="library-index">${offset+index+1}</span>`)}
+    ${listCell('',filename)}${listCell('分类',esc(it.categoryName||'—'))}${listCell('',status)}
+    ${listCell('引用课程',references)}${listCell('上传人',esc(it.ownerName||'—'))}
+    ${listCell('上传时间',libraryTime(it.created),'class="library-time"')}
+    ${listCell('大小',`${(it.size/1024/1024).toFixed(1)} MB`)}
+    ${listCell('',actions,'class="library-actions"')}
+   </tr>`;
   }).join(''):'<tr><td class="library-none" colspan="9">没有符合筛选条件的资源。</td></tr>';
   const typeShown=libraryQuery.type?shown(typeChoices,libraryQuery.type,'文件'):'文件';
-  return table(['序号','文件','分类','状态','引用课程','上传人','上传时间','大小','操作'],body)
+  return table(['序号','文件','分类','状态','引用课程','上传人','上传时间','大小','操作'],body,'mobile-library')
    .replace('<th>文件</th>',`<th>${headFilter('library-head-filter','type',libraryQuery.type,typeChoices,typeShown,Boolean(libraryQuery.type))}</th>`)
    .replace('<th>分类</th>',`<th>${headFilter('library-head-filter','category',libraryQuery.category,categoryChoices,shown(categoryChoices,libraryQuery.category,'分类'),Boolean(libraryQuery.category))}</th>`)
    .replace('<th>状态</th>',`<th>${headFilter('library-head-filter','status',libraryQuery.status,statusChoices,shown(statusChoices,libraryQuery.status,'状态'),Boolean(libraryQuery.status))}</th>`);

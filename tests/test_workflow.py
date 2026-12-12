@@ -161,6 +161,14 @@ class PilotWorkflow(unittest.TestCase):
             with closing(database()) as db, db:
                 self.assertIsNone(notification_worker.claim_message(db,time.time()))
             self.assertEqual(json.loads(self.req("/api/wechat/status","student")[2])["last"]["state"], "accepted")
+            self.post("student", "wechat/disconnect", {})
+            state = json.loads(self.req("/api/wechat/status", "student")[2])
+            self.assertEqual(state["state"], "unbound")
+            self.assertIsNone(state["last"])
+            self.assertEqual(self.bind_fixture_wechat("student", "student-wx"), "confirmed")
+            state = json.loads(self.req("/api/wechat/status", "student")[2])
+            self.assertEqual(state["state"], "needs-message")
+            self.assertIsNone(state["last"])
 
     def test_wechat_task_due_and_remind_dedupe_and_skip_completed(self):
         from contextlib import closing
