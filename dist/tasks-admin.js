@@ -4,7 +4,7 @@ const taskPhases = [
 ];
 const rosterTabs = [['done','已完成'],['started','进行中'],['new','未开始']];
 const taskFilters = {query:'', course:'', phase:'', from:'', to:''};
-let loadedTask = null, rosterTab = 'done';
+let loadedTask = null, rosterTab = 'done', taskAdvanced = false;
 
 function assignmentTitle(task) {
  return task.title || course(task.course)?.title || task.courseTitle || '课程已不可用';
@@ -59,24 +59,42 @@ function assignView() {
    ${listCell('',rowActions(title,btn('查看详情','track','chart',false,`data-id="${esc(task.id)}"`)))}
   </tr>`;
  }).join('');
+ const {query,phase,course:courseFilter,from,to}=taskFilters;
+ const advancedTags=[
+  ['course',courses.find(([id])=>id===courseFilter)?.[1]],
+  ['date',from&&to?`截止 ${from} 至 ${to}`:'']
+ ];
+ const hasFilters=Boolean(query||phase||courseFilter||from||to);
  const toolbar=`<form id="task-filters" class="panel filterbar task-filterbar" aria-label="任务筛选">
-  <label class="filter-query">${ic('search')}<input type="search" aria-label="搜索任务或课程" name="query" placeholder="搜索任务或课程" value="${esc(taskFilters.query)}"></label>
-  <select name="phase" aria-label="任务状态">${taskPhases.map(([key,label])=>opt(key,taskFilters.phase,label)).join('')}</select>
-  <select name="course" aria-label="课程">${opt('',taskFilters.course,'全部课程')}${courses.map(([key,title])=>opt(key,taskFilters.course,title)).join('')}</select>
-  <div class="task-date-filters">
-   <input type="date" aria-label="截止日期起始" name="from" value="${esc(taskFilters.from)}">
-   <span>至</span><input type="date" aria-label="截止日期结束" name="to" value="${esc(taskFilters.to)}">
+  <div class="filter-query task-search">${ic('search')}<input type="search" aria-label="搜索任务或课程" name="query" placeholder="搜索任务或课程" value="${esc(query)}">
+   <button type="submit" class="linkbtn">搜索</button>
   </div>
-  <button type="submit" class="btn">筛选</button>${action('重置','task-reset-filters')}
- </form>`;
+  <select name="phase" aria-label="任务状态" data-active="${Boolean(phase)}">${taskPhases.map(([key,label])=>opt(key,phase,label)).join('')}</select>
+  <button class="btn task-filter-toggle" type="button" data-act="task-toggle-filters"
+   aria-expanded="${taskAdvanced}" aria-controls="task-advanced-filters">${ic('filter')}更多筛选</button>
+  ${hasFilters?action('清除筛选','task-reset-filters'):''}
+  <div id="task-advanced-filters" class="task-advanced-filters" ${taskAdvanced?'':'hidden'}>
+   <select name="course" aria-label="任务课程" data-active="${Boolean(courseFilter)}">${opt('',courseFilter,'全部课程')}${courses.map(([key,title])=>opt(key,courseFilter,title)).join('')}</select>
+   ${dateRangeControl('task-due-range',from,to,'截止日期范围')}
+  </div>
+ </form>${filterTags(advancedTags,'task-remove-filter')}`;
  return cardHead('任务管理','查看指派进度、管理截止日期和催办未完成人员。',`<div class="actions">
   ${connected?btn('入职包','onboarding-packs','book'):''}${btn('指派任务','assign-new','plus',true)}
  </div>`)+
   (source.length?toolbar:'')+`<section class="panel pad assignment-list">${sectionHead(`已指派任务 <span class="count">${list.length}</span>`)}
    ${rows?table(['任务 / 课程','指派对象','截止日期','完成进度','状态','操作'],rows,'mobile-assignments')+page.footer:
-     source.length?empty('没有符合当前筛选条件的任务。',btn('清除筛选','task-reset-filters')):
+     source.length?empty('没有符合当前筛选条件的任务。'):
        empty('创建学习任务后，这里会显示指派人员、截止日期和完成情况。',btn('指派学习任务','assign-new','plus',true))}
   </section>`;
+}
+
+function changeTaskFilters(values,focus) {
+ const form=document.querySelector('#task-filters');
+ if(form)taskFilters.query=form.elements.query.value.trim();
+ Object.assign(taskFilters,values);
+ listPages.delete('assignments');
+ render();
+ focusSelect(document.querySelector(focus));
 }
 
 function track(task) {

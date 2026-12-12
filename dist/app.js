@@ -179,7 +179,7 @@
    media.load();
   });
  }
- function modal(t,html){stopDialogMedia();dlg.innerHTML=`<div class="dialogtitle"><h2>${esc(t)}</h2><button type="button" class="iconbtn" aria-label="关闭" data-act="close">${ic('x')}</button></div><div class="dialogbody">${html}</div>`;mountDropdowns(dlg);if(!dlg.open)dlg.showModal();refreshArt()}
+ function modal(t,html){stopDialogMedia();dlg.setAttribute('aria-labelledby','dialog-heading');dlg.innerHTML=`<div class="dialogtitle"><h2 id="dialog-heading">${esc(t)}</h2><button type="button" class="iconbtn" aria-label="关闭" data-act="close">${ic('x')}</button></div><div class="dialogbody">${html}</div>`;mountDropdowns(dlg);if(!dlg.open)dlg.showModal();refreshArt()}
  const closeModal=()=>{if(dlg.open)dlg.close()};
  dlg.addEventListener('close',stopDialogMedia);
  const confirmationImpact=(name,detail)=>`<div class="confirmation-impact"><strong>${esc(name)}</strong><p>${esc(detail)}</p></div>`;

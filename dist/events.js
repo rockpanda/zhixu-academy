@@ -244,10 +244,20 @@
   }
   if(a==='assign-new'){assignment();return}
   if(a==='track'){track(S.tasks.find(t=>t.id===id));return}
+  if(a==='task-toggle-filters'&&canAssign()){
+   taskAdvanced=!taskAdvanced;
+   b.setAttribute('aria-expanded',String(taskAdvanced));
+   document.getElementById('task-advanced-filters').hidden=!taskAdvanced;
+   return;
+  }
   if(a==='task-reset-filters'&&canAssign()){
-   Object.assign(taskFilters,{query:'',course:'',phase:'',from:'',to:''});
-   listPages.delete('assignments');render();
-   document.querySelector('#task-filters [name=query]')?.focus({preventScroll:true});
+   taskAdvanced=false;
+   changeTaskFilters({query:'',course:'',phase:'',from:'',to:''},'#task-filters [name=query]');
+   return;
+  }
+  if(a==='task-remove-filter'&&canAssign()){
+   const values=v==='course'?{course:''}:{from:'',to:''};
+   changeTaskFilters(values,'#task-filters .task-filter-toggle');
    return;
   }
   if(a==='task-reload'&&canAssign()){render();return}
@@ -293,11 +303,7 @@
    return;
   }
   if(f.id==='task-filters'&&canAssign()){
-   const next=Object.fromEntries(Object.keys(taskFilters).map(key=>[key,String(fd.get(key)||'').trim()]));
-   if(next.from&&next.to&&next.from>next.to){toast('起始日期不能晚于结束日期');return}
-   Object.assign(taskFilters,next);
-   listPages.delete('assignments');render();
-   document.querySelector('#task-filters [name=query]')?.focus({preventScroll:true});
+   changeTaskFilters({},'#task-filters [name=query]');
    return;
   }
   if(f.id==='assign-form'&&canAssign()){const c=course(fd.get('course')),due=fd.get('due'),ids=[...new Set(fd.getAll('people'))].filter(id=>people.some(p=>p[0]===id&&scopedPerson(p)));if(!c||c.status!=='已发布'||!ids.length||due<day()){toast('请选择有效课程、截止日期和至少一名学员');return}
@@ -310,8 +316,15 @@
   const chapter=editDraft.chapters.find(item=>item.id===chapterId);
   if(chapter)chapter.title=e.target.value;
  });
+ document.addEventListener('date-range-change',event=>{
+  if(event.target.id==='task-due-range'&&canAssign())changeTaskFilters(event.detail,'#task-due-range .report-range-button');
+ });
  document.addEventListener('change',e=>{
   const f=e.target;
+  if(f.matches('#task-filters select[name]')&&canAssign()){
+   changeTaskFilters({[f.name]:f.value},`#task-filters select[name="${f.name}"]`);
+   return;
+  }
   if(f.id==='admin-course-sort'&&Object.hasOwn(courseSortOptions,f.value)){
    listPages.delete('management-courses');
    adminCourseSort=f.value;

@@ -32,7 +32,7 @@ function profileView() {
     <label class="field">手机号<input type="tel" name="phone" autocomplete="tel" inputmode="numeric" maxlength="11" placeholder="请输入 11 位手机号" value="${esc(profile.phone)}"></label>
     <label class="field">工号<input name="employeeNo" maxlength="32" placeholder="请输入工号" value="${esc(profile.employeeNo)}"></label>
    </div>
-   <div class="profile-save"><span role="status"></span><button class="btn primary" type="submit" disabled>保存修改</button></div>
+   <div class="profile-save"><span id="profile-feedback" role="status"></span><button class="btn primary" type="submit" disabled>保存修改</button></div>
   </form>
   <section class="panel pad profile-identity" aria-labelledby="profile-account-heading">
    <h2 id="profile-account-heading">账号信息</h2>
@@ -47,7 +47,8 @@ function profileView() {
 function mountProfile(main) {
  const notices=main.querySelector('.profile-wechat');
  if(notices)mountWechatNotices(notices);
- const form=main.querySelector('#profile-form'), profile=currentProfile();
+ const form=main.querySelector('#profile-form');
+ let profile=currentProfile();
  const file=form.querySelector('#photo-file'), remove=form.querySelector('#remove-photo');
  const preview=form.querySelector('#photo-preview'), submit=form.querySelector('[type=submit]');
  const status=form.querySelector('[role=status]');
@@ -58,7 +59,12 @@ function mountProfile(main) {
   form.toggleAttribute('data-dirty', changed || reading || saving);
   submit.disabled=!changed || reading || saving;
  }
- form.addEventListener('input',()=>{status.textContent='';sync()});
+ form.addEventListener('input',event=>{
+  status.textContent='';
+  event.target.removeAttribute('aria-invalid');
+  event.target.removeAttribute('aria-errormessage');
+  sync();
+ });
  form.querySelector('#pick-photo').onclick=()=>file.click();
  remove.onclick=()=>{
   avatar=profile.hasAvatar||profile.preview?null:undefined;
@@ -89,13 +95,16 @@ function mountProfile(main) {
  form.onsubmit=async event=>{
   event.preventDefault();if(submit.disabled)return;
   const phone=form.elements.phone.value.trim(), employeeNo=form.elements.employeeNo.value.trim();
-  if(phone&&!/^1[3-9]\d{9}$/.test(phone)){
-   status.textContent='请填写 11 位国内手机号。';form.elements.phone.focus();return;
+  const invalidPhone=phone&&!/^1[3-9]\d{9}$/.test(phone);
+  const invalidNumber=employeeNo&&!/^[A-Za-z0-9_-]{1,32}$/.test(employeeNo);
+  if(invalidPhone||invalidNumber){
+   const input=invalidPhone?form.elements.phone:form.elements.employeeNo;
+   status.textContent=invalidPhone?'请填写 11 位国内手机号。':'工号可使用字母、数字、下划线和连字符。';
+   input.setAttribute('aria-invalid','true');
+   input.setAttribute('aria-errormessage',status.id);
+   input.focus();return;
   }
-  if(employeeNo&&!/^[A-Za-z0-9_-]{1,32}$/.test(employeeNo)){
-   status.textContent='工号可使用字母、数字、下划线和连字符。';form.elements.employeeNo.focus();return;
-  }
-  saving=true;sync();form.inert=true;
+  saving=true;sync();form.inert=true;status.textContent='正在保存…';
   try{
    if(connected){connected.user.profile=await post('profile',{phone,employeeNo,avatar,revision:profile.revision})}
    else{
@@ -103,8 +112,15 @@ function mountProfile(main) {
      preview:avatar===undefined?profile.preview:avatar?'data:image/jpeg;base64,'+avatar:''};
     save();
    }
-   if(current()[0]==='profile')render();
-   toast('个人资料已保存');
+   profile=currentProfile();avatar=undefined;
+   if(form.isConnected){
+    form.elements.phone.value=profile.phone||'';
+    form.elements.employeeNo.value=profile.employeeNo||'';
+    remove.hidden=!profile.hasAvatar&&!profile.preview;
+    const avatarMarkup=accountAvatar();
+    for(const element of document.querySelectorAll('.topavatar,.user-box .avatar,#photo-preview'))element.innerHTML=avatarMarkup;
+    status.textContent='个人资料已保存';
+   }
   }catch(error){status.textContent=error.message}
   finally{saving=false;form.inert=false;sync()}
  };

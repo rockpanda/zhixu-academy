@@ -586,8 +586,8 @@
   });
   search.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.isComposing)event.preventDefault()});
  }
- function reportData(){
-  const {reportCourse,reportDept,reportTask,reportFrom,reportTo}=transient;
+ function reportData(filters=transient){
+  const {reportCourse,reportDept,reportTask,reportFrom,reportTo}=filters;
   const cs=reportable().filter(c=>!reportCourse||c.id===reportCourse);
   const ps=people.filter(p=>(S.reportPeople?S.reportPeople.includes(p[0]):scopedPerson(p))&&(!reportDept||p[2]===reportDept));
   const inWindow=date=>(!reportFrom||date>=reportFrom)&&(!reportTo||date<=reportTo);
@@ -624,6 +624,12 @@
   return {cs,ps,pairs,metricPairs,optionalTask,items,chapters}
  }
  const percent=(n,d)=>d?Math.round(100*n/d)+'%':'—';
+ function reportDuration(items){
+  const seconds=items.reduce((total,item)=>total+item.sec,0);
+  if(seconds<60)return seconds?[Math.round(seconds),'秒']:[0,'分钟'];
+  if(seconds<3600)return [Math.floor(seconds/60),'分钟'];
+  return [Math.round(seconds/360)/10,'小时'];
+ }
  function reportRows(d){const {cs,ps,items,metricPairs,optionalTask,chapters}=d;
   if(transient.report==='章节明细')return {heads:['课程','章节','开始人数','完成人数','未完成人数','未完成率'],
    rows:chapters.map(c=>[c.course,c.chapter,c.started,c.finished,c.started-c.finished,percent(c.started-c.finished,c.started)])};
@@ -648,7 +654,7 @@
   return `<div class="panel filterbar report-filterbar" role="group" aria-label="报表筛选">
    <div class="report-filter-main">
     <div class="filter-options">${selects}</div>
-    ${reportDateControl()}
+    ${dateRangeControl('report-range',transient.reportFrom,transient.reportTo)}
     <div class="report-toolbar-actions">
      ${action('重置','reset-report-filters')}
      ${btn('导出 Excel','export','download',true)}
@@ -661,30 +667,31 @@
  function reportView(){
   const data=reportData(), report=reportRows(data), tasks=data.metricPairs;
   const page=sliceList('report',report.rows,10);
+  const [studyTime,unit]=reportDuration(data.items);
   const stats=[
    ['学习人数',new Set(data.items.filter(i=>i.started).map(i=>i.p[0])).size],
    [data.optionalTask?'任务完成率':'必修完成率',percent(tasks.filter(t=>t.done).length,tasks.length)],
    ['已完成课程人次',data.items.filter(i=>i.pct===100).length],
-   ['累计学习分钟',Math.round(data.items.reduce((n,i)=>n+i.sec,0)/6)/10]
+   ['累计学习时长',studyTime,unit]
   ];
   const departmentRows=[...new Set(data.ps.map(p=>p[2]))].map(dept=>{
    const assigned=tasks.filter(t=>t.p[2]===dept),completed=assigned.filter(t=>t.done).length;
    return {dept,assigned:assigned.length,completed,rate:percent(completed,assigned.length)};
   });
-  const deptPage=sliceList('report-depts',departmentRows,8,'个部门');
+  const deptPage=sliceList('report-depts',departmentRows.filter(row=>row.assigned),8,'个部门');
   const departments=deptPage.items.map(({dept,assigned,completed,rate})=>`<div class="barrow"><span>${esc(dept)}</span>
     <span class="track"><i style="width:${assigned?100*completed/assigned:0}%"></i></span>
     <b>${rate}</b></div>`).join('');
   const rows=page.items.map(row=>`<tr role="row">${row.map((value,i)=>listCell(i?report.heads[i]:'',esc(value))).join('')}</tr>`).join('');
   return cardHead('学习报表','汇总当前可见范围内的学习记录和任务完成情况。')+`
    ${reportFilters(data.ps)}
-   <div class="stats">${stats.map(([label,value])=>`<div class="stat"><small>${label}</small><strong>${value}</strong></div>`).join('')}</div>
+   <div class="stats">${stats.map(([label,value,unit])=>`<div class="stat"><small>${label}</small><strong>${value}${unit?` <span class="report-stat-unit">${unit}</span>`:''}</strong></div>`).join('')}</div>
    <div class="report-body">
     <section class="panel pad report-dept-panel">
      <h2>${data.optionalTask?'部门任务完成率':'部门必修任务完成率'}</h2>
-     <div class="report-dept-bars">${departments||'<p class="footnote">当前范围暂无部门数据。</p>'}</div>
+     <div class="report-dept-bars">${departments||'<p class="footnote">当前筛选范围内没有已指派的任务。</p>'}</div>
      ${deptPage.footer}
-     <p class="footnote">按指派人次统计。一个人在两项任务中分别计数，未获指派显示为「—」。</p>
+     ${departments?'<p class="footnote">按指派人次统计。同一人参加多项任务时按任务分别计数。</p>':''}
     </section>
     <section class="panel pad report-detail-panel">
      <div class="tabbar report-detail-tabs" role="group" aria-label="报表明细">

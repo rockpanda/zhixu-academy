@@ -131,37 +131,39 @@
     ['audit','操作日志','clock',isSuperAdmin()]
    ]]
   ].map(([title,items])=>[title,items.filter(([, , , allowed])=>allowed)]).filter(([,items])=>items.length);
-  const report=canReport()?unfilteredReport():null;
-  const completed=report?.pairs.filter(pair=>pair.done).length||0;
-  const hours=report?new Intl.NumberFormat('zh-CN',{maximumFractionDigits:1}).format(report.items.reduce((n,i)=>n+i.sec,0)/3600):'';
+  const report=canReport()?reportData({}):null;
+  const required=report?.metricPairs||[];
+  const completed=required.filter(pair=>pair.done).length;
+  const [studyTime,unit]=report?reportDuration(report.items):[];
   const stats=report?[
-   ['必修完成率',percent(completed,report.pairs.length),'chart','reports',report.pairs.length?`已完成 ${completed} / ${report.pairs.length} 人次`:'暂无必修指派'],
+   ['必修完成率',percent(completed,required.length),'chart','reports',required.length?`已完成 ${completed} / ${required.length} 人次`:'暂无必修指派'],
    ['学习人数',new Set(report.items.filter(i=>i.started).map(i=>i.p[0])).size,'people','reports','有学习记录的学员'],
    ['课程完成人次',report.items.filter(i=>i.pct===100).length,'book','reports','按学员与课程计数'],
-   ['累计学习时长',hours,'clock','reports','小时'],
+   ['累计学习时长',studyTime,'clock','reports',unit],
   ]:[
    ...(canEdit()?[['已发布课程',managed.filter(c=>c.status==='已发布').length,'book','editor','门']]:[]),
    ...(canAssign()?[['已指派任务',tasks.length,'assign','assign','项']]:[])
   ];
   const departments=report?[...new Set(report.ps.map(p=>p[2]))].map(dept=>{
-   const assigned=report.pairs.filter(t=>t.p[2]===dept),completed=assigned.filter(t=>t.done).length;
+   const assigned=required.filter(t=>t.p[2]===dept),completed=assigned.filter(t=>t.done).length;
    return {dept,assigned:assigned.length,completed,rate:assigned.length?Math.round(100*completed/assigned.length):null};
   }).filter(row=>row.assigned).sort((a,b)=>a.rate-b.rate||b.assigned-a.assigned):[];
   const metrics=stats.length?`<section class="overview-stats" aria-label="培训统计">${stats.map(([label,value,icon,route,detail],index)=>
    `<a class="panel overview-stat${index?'':' is-lead'}" href="${href(route)}"><span>${ic(icon)}${label}</span><strong>${esc(value)}</strong><small>${esc(detail)}</small></a>`).join('')}</section>`:'';
-  const overdueRows=[...due].sort((a,b)=>a.due.localeCompare(b.due)).slice(0,3).map(t=>{
+  const overdueRows=due.sort((a,b)=>a.due.localeCompare(b.due)).map(t=>{
    const left=t.people.filter(id=>!taskDone(t,id)).length;
-   return `<button type="button" class="overview-item" data-act="track" data-id="${esc(t.id)}"><span class="queue-tag late">已逾期</span><span><b>${esc(course(t.course)?.title||'课程')}</b><small>${esc(t.due)} 截止 · ${left} 人未完成</small></span>${ic('chevr')}</button>`;
-  }).join('');
-  const reviewRows=pending.slice(0,3).map(c=>
-   `<a class="overview-item" href="${href('editor',c.id,'detail')}"><span class="queue-tag">待审核</span><span><b>${esc((S.edits[c.id]||c).title)}</b><small>${esc(c.dept)}</small></span>${ic('chevr')}</a>`).join('');
+   return `<a class="overview-item" href="${href('assign',t.id)}"><span class="queue-tag late">已逾期</span><span><b>${esc(assignmentTitle(t))}</b><small>${esc(t.due)} 截止 · ${left} 人未完成</small></span>${ic('chevr')}</a>`;
+  });
+  const reviewRows=pending.map(c=>
+   `<a class="overview-item" href="${href('editor',c.id,'detail')}"><span class="queue-tag">待审核</span><span><b>${esc((S.edits[c.id]||c).title)}</b><small>${esc(c.dept)}</small></span>${ic('chevr')}</a>`);
+  const extra=[...overdueRows.slice(3),...reviewRows.slice(3)];
   const inbox=canPublish()||canAssign()?`<section class="panel pad overview-inbox">
    ${sectionHead('待处理事项',`<span class="count">${due.length+pending.length}</span>`)}
-   ${overdueRows+reviewRows||'<p class="overview-empty">当前待办已清空</p>'}
-   <div class="overview-footer">${canAssign()?`<a href="${href('assign')}">任务管理 ${ic('chevr')}</a>`:''}
-   ${canPublish()?`<a href="${href('editor')}">课程管理 ${ic('chevr')}</a>`:''}</div></section>`:'';
+   ${[...overdueRows.slice(0,3),...reviewRows.slice(0,3)].join('')||'<p class="overview-empty">暂无逾期任务或待审核课程。</p>'}
+   ${extra.length?`<details class="overview-more"><summary>查看其余 ${extra.length} 项待办</summary>${extra.join('')}</details>`:''}
+  </section>`:'';
   const ranking=report?`<section class="panel pad overview-ranking">
-   ${sectionHead('部门完成率',`<a class="linkbtn" href="${href('reports')}">报表 ${ic('chevr')}</a>`)}
+   ${sectionHead('部门必修完成率',`<a class="linkbtn" href="${href('reports')}">学习报表 ${ic('chevr')}</a>`)}
    ${departments.slice(0,5).map(row=>`<div class="dept-result"><span>${esc(row.dept)}</span><small>${row.completed} / ${row.assigned} 人次</small><b>${row.rate}%</b><span class="track"><i style="width:${row.rate}%"></i></span></div>`).join('')||'<p class="overview-empty">指派必修任务后，这里会显示各部门的完成情况。</p>'}</section>`:'';
   const links=groups.length?`<section class="panel pad overview-shortcuts">${sectionHead('管理入口')}
    <div class="overview-groups">${groups.map(([title,items])=>`<div><h3>${title}</h3>${items.map(([route,label,icon])=>
@@ -170,14 +172,6 @@
   return cardHead('管理概览',`${myDept} · ${roleLabel()}`,actions)+`<div class="admin-overview">${metrics}
    ${inbox||ranking?`<div class="overview-work">${inbox}${ranking}</div>`:''}${links}</div>`;
  }
- function unfilteredReport(){
-  const keys=['reportCourse','reportDept','reportTask','reportFrom','reportTo'];
-  const saved=keys.map(key=>transient[key]);
-  keys.forEach(key=>{transient[key]=''});
-  try{return reportData()}
-  finally{keys.forEach((key,index)=>{transient[key]=saved[index]})}
- }
-
  function homeStudyParts(){
   const seconds=S.courses.filter(visible).reduce((n,c)=>n+duration(c),0);
   if(seconds<60)return ['0','分钟'];

@@ -18,7 +18,7 @@ function unit(file, first, next, globals) {
 test('course report uses scoped people, Shanghai dates and only real starts', () => {
   const c = {id: 'c', title: '课程', chapters: [{id:'ch'}]};
   const people = ['first','second','outside'].map(id => [id,id,'部门']);
-  const ctx = unit('admin.js', 'function reportData()', 'function reportFilters(', {
+  const ctx = unit('admin.js', 'function reportData(', 'function reportFilters(', {
     S: {reportPeople:['first','second'], tasks:[{id:'t',course:c.id,people:people.map(p=>p[0]),due:'2026-11-02'}]},
     people, reportable:()=>[c], course:()=>c, taskDone:()=>false,
     transient: {report:'课程明细',reportFrom:'2026-11-02',reportTo:'2026-11-02'},
@@ -29,6 +29,32 @@ test('course report uses scoped people, Shanghai dates and only real starts', ()
   assert.equal(data.items.length,2);
   assert.equal(data.chapters[0].started,1);
   assert.deepEqual([...ctx.reportRows(data).rows[0]],['课程',1,1,'100%',1]);
+});
+
+
+test('overview reads unfiltered required assignments while explicit optional reports keep their own metrics', () => {
+  const course = {id:'course', chapters:[]};
+  const tasks = [
+    {id:'required',course:course.id,people:['student'],due:'2026-12-12'},
+    {id:'optional',course:course.id,people:['student'],due:'2026-12-12',required:false}
+  ];
+  const ctx = unit('admin.js', 'function reportData(', 'function reportFilters(', {
+    S:{tasks}, people:[['student','学员','培训部']], reportable:()=>[course], course:()=>course,
+    scopedPerson:()=>true, transient:{reportTask:'optional'}, taskDone:task=>task.id==='optional',
+  });
+  assert.equal(ctx.reportData({}).metricPairs.map(pair=>pair.t.id).join(), 'required');
+  assert.equal(ctx.reportData().metricPairs.map(pair=>pair.t.id).join(), 'optional');
+  assert.deepEqual([...ctx.reportDuration([{sec:240}])],[4,'分钟']);
+});
+
+test('assignment and onboarding pickers render the shared search control', () => {
+  const ctx = unit('task-assignment.js', 'function assignmentChoices(', 'function assignmentCourseOptions(', {
+    esc:String,ic:()=>'<svg></svg>'
+  });
+  const options=[{id:'intro',label:'入职课程'}];
+  assert.match(ctx.assignmentChoices('courses','课程',options,true), /class="filter-query batch-search"/);
+  assert.doesNotMatch(ctx.assignmentChoices('courses','课程',options,true), /class="list-search/);
+  assert.doesNotMatch(ctx.assignmentChoices('courses','课程',[],true), /type="search"/);
 });
 
 function player(post) {

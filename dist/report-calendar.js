@@ -18,14 +18,14 @@
   return reportFrom&&reportTo?`${reportFrom} 至 ${reportTo}`:'';
  }
 
- function reportDateControl() {
-  const label=reportDateLabel();
-  return `<div class="report-range" id="report-range">
+ function dateRangeControl(id,from,to,placeholder='选择日期范围') {
+  const label=from&&to?`${from} 至 ${to}`:'';
+  return `<div class="report-range" id="${id}" data-from="${esc(from||'')}" data-to="${esc(to||'')}">
    <button type="button" class="report-range-button" data-range-action="open" data-active="${Boolean(label)}"
-    aria-haspopup="dialog" aria-expanded="false" aria-controls="report-calendar" aria-label="${label?'日期范围 '+esc(label):'选择日期范围'}">
-    ${ic('cal')}<span>${esc(label||'选择日期范围')}</span>
+    aria-haspopup="dialog" aria-expanded="false" aria-controls="${id}-calendar" aria-label="${esc(label?placeholder+' '+label:placeholder)}">
+    ${ic('cal')}<span>${esc(label||placeholder)}</span>
    </button>
-   <div class="report-calendar" id="report-calendar" role="dialog" aria-label="选择日期范围" hidden></div>
+   <div class="report-calendar" id="${id}-calendar" role="dialog" aria-label="${esc(placeholder)}" hidden></div>
   </div>`;
  }
 
@@ -46,7 +46,7 @@
   resetReportPages();
   Object.assign(transient,{reportFrom:from,reportTo:to});
   render();
-  document.querySelector('.report-range-button')?.focus({preventScroll:true});
+  document.querySelector('#report-range .report-range-button')?.focus({preventScroll:true});
  }
 
  function pickReportPreset(index) {
@@ -110,7 +110,7 @@
  }
 
  document.addEventListener('click',event=>{
-  const control=document.getElementById('report-range');
+  const control=event.target.closest('.report-range')||document.querySelector('.report-range:has(.report-calendar:not([hidden]))');
   if(!control)return;
   const popup=control.querySelector('.report-calendar');
   const button=event.target.closest('[data-range-action]');
@@ -119,7 +119,7 @@
   const actionName=button.dataset.rangeAction;
   if(actionName==='open'){
    if(!popup.hidden){closeReportCalendar(control);return;}
-   const from=transient.reportFrom||'',to=transient.reportTo||'';
+   const {from,to}=control.dataset;
    const focused=from||day();
    reportCalendar={from,to,month:focused.slice(0,7),focused,preset:-1};
    drawReportCalendar(popup);
@@ -129,8 +129,11 @@
    popup.querySelector(`[data-date="${focused}"]`)?.focus({preventScroll:true});
    return;
   }
-  if(actionName==='clear'){applyReportDateRange('','');return;}
-  if(actionName==='apply'){applyReportDateRange(reportCalendar.from,reportCalendar.to);return;}
+  if(actionName==='clear'||actionName==='apply'){
+   const detail=actionName==='clear'?{from:'',to:''}:{from:reportCalendar.from,to:reportCalendar.to};
+   control.dispatchEvent(new CustomEvent('date-range-change',{bubbles:true,detail}));
+   return;
+  }
   if(actionName==='prev'||actionName==='next'){
    reportCalendar.month=shiftMonth(reportCalendar.month,actionName==='prev'?-1:1);
    reportCalendar.focused=reportCalendar.month+'-01';
@@ -155,10 +158,14 @@
   drawReportCalendar(popup,`[data-date="${date}"]`);
  });
 
+ document.addEventListener('date-range-change',event=>{
+  if(event.target.id==='report-range')applyReportDateRange(event.detail.from,event.detail.to);
+ });
+
  document.addEventListener('keydown',event=>{
-  const popup=document.querySelector('#report-calendar:not([hidden])');
+  const popup=document.querySelector('.report-calendar:not([hidden])');
   if(!popup)return;
-  if(event.key==='Escape'&&popup.closest('#report-range').contains(event.target)){
+  if(event.key==='Escape'&&popup.closest('.report-range').contains(event.target)){
    event.preventDefault();
    closeReportCalendar(popup.parentElement,true);
    return;
@@ -172,6 +179,6 @@
  });
 
  window.addEventListener('resize',()=>{
-  const popup=document.querySelector('#report-calendar:not([hidden])');
+  const popup=document.querySelector('.report-calendar:not([hidden])');
   if(popup)alignReportCalendar(popup);
  });

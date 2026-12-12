@@ -6,7 +6,7 @@ function assignmentChoices(name, label, choices, searchable = false, selected = 
    </label>`).join('');
  return `<fieldset class="batch-choices">
   <legend>${label}</legend>
-  ${searchable && choices.length ? `<label class="list-search batch-search">${ic('search')}
+  ${searchable && choices.length ? `<label class="filter-query batch-search">${ic('search')}
     <input type="search" placeholder="搜索${label}" aria-label="搜索${label}" autocomplete="off">
    </label>` : ''}
   <div class="batch-choices-list">${options}</div>
@@ -84,7 +84,7 @@ async function openBatchAssignment({pack, personId} = {}) {
     ${peoplePicker}
    </div>
    ${recipient?'':`<details class="batch-audience">
-    <summary>按部门和岗位选人</summary>
+    <summary>按部门和岗位选人 ${ic('down')}</summary>
     <p class="footnote">同时选择部门和岗位时，匹配所选部门内的所选岗位，再合并手选人员。</p>
     <div class="batch-columns">
      ${assignmentChoices('departments','部门',values('dept'),true)}
@@ -105,8 +105,8 @@ async function openBatchAssignment({pack, personId} = {}) {
   <p class="error batch-error" role="alert" hidden></p>
   <div class="actions batch-actions">
    <p class="footnote batch-selection" aria-live="polite"></p>
-   <button class="btn" type="button" data-preview>预览人数</button>
-   <button class="btn primary" type="submit" disabled>确认指派</button>
+   <button class="btn primary" type="button" data-preview>预览人数</button>
+   <button class="btn primary" type="submit" disabled hidden>确认指派</button>
   </div>
  </form>`);
  const form = dlg.querySelector('#batch-assign-form');
@@ -120,8 +120,12 @@ async function openBatchAssignment({pack, personId} = {}) {
  const updateSelection = () => {
   const fd = new FormData(form);
   const chosen = fd.getAll('courses').length;
-  const audience = fd.getAll('people').length + fd.getAll('departments').length + fd.getAll('jobs').length;
-  selected.textContent = `已选 ${chosen} 门课程 · ${audience} 项人员条件`;
+  const individuals = fd.getAll('people').length;
+  const departments = fd.getAll('departments').length;
+  const jobs = fd.getAll('jobs').length;
+  const audience=individuals+departments+jobs;
+  const audienceLabels=[individuals?`手选 ${individuals} 人`:'',departments?`${departments} 个部门`:'',jobs?`${jobs} 个岗位`:''].filter(Boolean);
+  selected.textContent = `已选 ${chosen} 门课程 · ${audienceLabels.join('、')||'未选人员'}`;
   previewButton.disabled = !chosen || !audience || chosen > limits.courses;
   if (chosen > limits.courses) {
    error.textContent = `一次最多选择 ${limits.courses} 门课程。`;
@@ -131,7 +135,8 @@ async function openBatchAssignment({pack, personId} = {}) {
  const clearPreview = () => {
   confirmation = null;
   previewBox.hidden = true;
-  submit.disabled = true;
+  submit.disabled = submit.hidden = true;
+  previewButton.classList.add('primary');
   error.hidden = true;
   updateSelection();
  };
@@ -139,7 +144,9 @@ async function openBatchAssignment({pack, personId} = {}) {
   pending = value;
   fields.disabled = value;
   previewButton.disabled = value;
+  submit.hidden = !confirmation;
   submit.disabled = value || !confirmation;
+  previewButton.classList.toggle('primary',!confirmation);
   if (!value) updateSelection();
  };
  fields.addEventListener('input', e => {
