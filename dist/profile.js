@@ -18,7 +18,7 @@ function profileView() {
   <section class="panel profile-identity">
    <span class="avatar profile-large">${accountAvatar()}</span><h2>${esc(displayName)}</h2>
    <dl>${identity.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
-   ${connected?btn('退出登录','logout','user'):`<label class="field">演示角色<select id="role-select">${roles.map(v=>opt(v,S.role)).join('')}</select></label>`}
+   ${connected?`<a class="btn" href="/change-password">${ic('shield')}修改密码</a> ${btn('退出登录','logout','user')}`:`<label class="field">演示角色<select id="role-select">${roles.map(v=>opt(v,S.role)).join('')}</select></label>`}
   </section>
   <form class="panel pad profile-form" id="profile-form">
    <h2>个人资料</h2>

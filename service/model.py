@@ -142,6 +142,11 @@ def initialize(url=None, demo=True, admin_password=None, media_root=None, *, res
         CREATE TABLE IF NOT EXISTS records (
             person TEXT, course TEXT, chapter TEXT, body TEXT, PRIMARY KEY(person,course,chapter)
         );
+        CREATE TABLE IF NOT EXISTS study_clock (
+            person TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            course TEXT NOT NULL, chapter TEXT NOT NULL, version INTEGER NOT NULL,
+            checked_at DOUBLE PRECISION NOT NULL, credit DOUBLE PRECISION NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS personal (
             person TEXT, kind TEXT, key TEXT, value TEXT, PRIMARY KEY(person,kind,key)
         );
@@ -213,6 +218,7 @@ def initialize(url=None, demo=True, admin_password=None, media_root=None, *, res
         """)
         import sso_dingtalk
         sso_dingtalk.ensure_sso_tables(db)
+        sso_dingtalk.secure_config(db)
         course_columns = dbapi.schema_columns(db, "courses")
         if "admin_pinned" not in course_columns:
             db.execute("ALTER TABLE courses ADD COLUMN admin_pinned INTEGER NOT NULL DEFAULT 0")
@@ -256,6 +262,8 @@ def initialize(url=None, demo=True, admin_password=None, media_root=None, *, res
         db.execute("CREATE TABLE IF NOT EXISTS library_categories (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
         db.execute("CREATE UNIQUE INDEX IF NOT EXISTS library_categories_name ON library_categories (name)")
         db.executescript("""
+            ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE;
+            ALTER TABLE sessions ADD COLUMN IF NOT EXISTS via_sso BOOLEAN NOT NULL DEFAULT FALSE;
             ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT NOT NULL DEFAULT '';
             ALTER TABLE users ADD COLUMN IF NOT EXISTS employee_no TEXT;
             ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar BYTEA;
@@ -266,7 +274,7 @@ def initialize(url=None, demo=True, admin_password=None, media_root=None, *, res
             for login, name, dept, role in ACCOUNTS if demo else ACCOUNTS[:1]:
                 pw = (admin_password if login=="admin" else None) or generate_password()
                 salt = secrets.token_hex(16)
-                db.execute("INSERT INTO users(id,name,dept,role,salt,pw) VALUES(?,?,?,?,?,?)", (login,name,dept,role,salt,pw_hash(pw,salt)))
+                db.execute("INSERT INTO users(id,name,dept,role,salt,pw,must_change_password) VALUES(?,?,?,?,?,?,?)", (login,name,dept,role,salt,pw_hash(pw,salt),not demo))
                 if not (login == "admin" and admin_password):
                     credentials.append((login, name, role, pw))
             for item in SEEDS if demo else []:
@@ -637,7 +645,7 @@ def course_row(db,key):
     return r,json.loads(r["body"])
 
 def people_scope(u,p):
-    return permission_covers_person(u, REPORT, p) or permission_covers_person(u, ASSIGN, p)
+    return permission_covers_person(u, REPORT, p)
 
 def can_assign_to(u, person):
     return permission_covers_person(u, ASSIGN, person)
@@ -745,6 +753,10 @@ def snapshot(db,u,reminder_days=(1,3)):
         left=(dt.date.fromisoformat(t["due"])-due).days
         if u["id"] in ids and left in reminder_days and not completion(db,u["id"],c,t["late"],t["due"]):
             notify(db,u["id"],"学习任务即将截止",c["title"]+" 将于 "+t["due"]+" 截止。",f'{t["id"]}:{t["due"]}:{left}')
+    if has(u, REPORT):
+        result["reportPeople"] = [local_id(u, i) for i, person in roster.items()
+                                  if permission_covers_person(u, REPORT, person)]
+        result["reportCourses"] = [cid for cid, c in visible_courses.items() if can_report(u, c)]
     chapter_ids = {cid:{ch["id"] for ch in c["chapters"]} for cid,c in visible_courses.items()}
     aggregate = {}
     for r in db.execute("SELECT * FROM records"):
@@ -905,16 +917,41 @@ def save_course(db,u,v):
 
     return {"ok": True, "status": status, "conversion": conversion}
 
-def progress(db,u,v):
+def study_target(db, u, v):
     _,c=course_row(db,v.get("course"));require(shared(u,c),"课程当前不可学习。",403)
     ch=next((x for x in c["chapters"] if x["id"]==v.get("chapter")),None);require(ch,"章节不存在。",404)
     require(v.get("version")==c.get("version"),"课程版本已更新，请刷新页面。",409)
+    return c, ch
+
+
+def start_study(db, user, data):
+    c, ch = study_target(db, user, data)
+    # One budget per user across tabs, devices and courses. Opening another
+    # chapter must never mint extra time. Allow initial network latency once.
+    now = time.time()
+    db.execute("""INSERT INTO study_clock(person,course,chapter,version,checked_at,credit) VALUES(?,?,?,?,?,1)
+                  ON CONFLICT(person) DO UPDATE SET
+                  course=excluded.course, chapter=excluded.chapter, version=excluded.version,
+                  credit=LEAST(1, study_clock.credit+GREATEST(0,excluded.checked_at-study_clock.checked_at)),
+                  checked_at=GREATEST(study_clock.checked_at,excluded.checked_at)""",
+               (user["id"], c["id"], ch["id"], c["version"], now))
+    return {"ok": True}
+
+
+def progress(db,u,v):
+    c,ch=study_target(db,u,v)
     key=(u["id"],c["id"],ch["id"])
+    clock = db.execute("SELECT * FROM study_clock WHERE person=? FOR UPDATE", (u["id"],)).fetchone()
+    require(clock and (clock["course"],clock["chapter"],clock["version"]) == (c["id"],ch["id"],c["version"]),
+            "当前学习章节已切换，请重新打开章节后继续学习。", 409)
+    now = max(clock["checked_at"], time.time())
+    budget = min(120, clock["credit"] + now - clock["checked_at"])
     row=db.execute("SELECT body FROM records WHERE person=? AND course=? AND chapter=?",key).fetchone()
     old=json.loads(row[0]) if row else {}; sent=v.get("record",{})
     def number(value,upper):
         n=float(value);require(math.isfinite(n),"学习进度值无效。");return min(upper,max(0,n))
-    out=dict(old);out["updated"]=time.time()
+    require(isinstance(sent,dict),"学习记录格式无效。")
+    out=dict(old)
     out["seconds"]=max(old.get("seconds",0),number(sent.get("seconds",0),8640000))
     from operations import settings as site_settings
     rules = site_settings(db)
@@ -929,13 +966,27 @@ def progress(db,u,v):
             if merged and a<=merged[-1][1]+0.05:merged[-1][1]=max(b,merged[-1][1])
             else:merged.append([a,b])
         out.update(position=number(sent.get("position",0),length),duration=length,ranges=merged)
-        done=sum(b-a for a,b in merged)>=length*rules["threshold"]/100
+        require(len(merged)<=4096, "学习片段过多。")
+        covered = sum(b-a for a,b in merged)
+        previous = sum(b-a for a,b in old.get("ranges",[]))
+        minimum = max(0, covered - previous) / 2  # fastest player speed is 2x
+        done=covered>=length*rules["threshold"]/100
     else:
         count=len(ch["slides"]);times=sent.get("times",[]);require(isinstance(times,list) and len(times)<=count,"页码无效。")
         oldtimes=old.get("times",[])
         out["times"]=[max(oldtimes[i] if i<len(oldtimes) else 0,number(times[i] or 0,8640000) if i<len(times) else 0) for i in range(count)]
         out["page"]=int(number(sent.get("page",0),count-1))
+        minimum = max(0, sum(out["times"]) - sum(oldtimes))
         done=all(t>=rules["dwell"] for t in out["times"])
+    elapsed = out["seconds"] - old.get("seconds", 0)
+    spent = max(elapsed, minimum)
+    require(spent <= budget + 1e-6, "学习时间与服务器记录不符，请重新打开章节。", 409)
+    if not spent and not old:
+        return {"seconds": 0, "done": False}
+    if spent:
+        out["updated"] = now
+        db.execute("UPDATE study_clock SET checked_at=?,credit=? WHERE person=?",
+                   (now, max(0, budget - spent), u["id"]))
     out["done"]=bool(old.get("done") or done)
     if out["done"]:out.setdefault("completedAt",today())
     db.execute("INSERT OR REPLACE INTO records VALUES(?,?,?,?)",key+(dumps(out),))
@@ -969,7 +1020,7 @@ def import_users(db, source):
                 db.execute("DELETE FROM sessions WHERE user_id=?",(account,));updated+=1
         else:
             pw,salt=generate_password(),secrets.token_hex(16)
-            db.execute("INSERT INTO users(id,name,dept,role,roles,salt,pw) VALUES(?,?,?,?,?,?,?)",
+            db.execute("INSERT INTO users(id,name,dept,role,roles,salt,pw,must_change_password) VALUES(?,?,?,?,?,?,?,TRUE)",
                        (account,name,dept,chosen,dumps(roles),salt,pw_hash(pw,salt)))
             creds.append((account,name,chosen,pw))
     require(db.execute("SELECT 1 FROM users WHERE role=? AND status='active' LIMIT 1",(SUPER,)).fetchone(),"至少需要保留一名启用的超级管理员。")

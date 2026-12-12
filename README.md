@@ -16,7 +16,7 @@ docker compose ps
 curl -fsS http://127.0.0.1:8765/healthz
 ```
 
-浏览器访问 `http://127.0.0.1:8765`。首次启动时，使用 `docker compose logs academy` 查看初始化管理员凭据，登录后修改初始密码。
+浏览器访问 `http://127.0.0.1:8765`。初次部署的管理员账号为 `admin`。部署人员可从 `data/initial-passwords/admin.txt` 读取临时密码。首次登录时，页面会引导管理员设置新密码。
 
 课件和数据库都在产品目录的 `data/` 里：`data/media`、`data/rendered` 是文件，`data/postgres` 是 PostgreSQL 数据。部署、备份和旧库导入见 [试点说明](试点说明.md)。
 
@@ -42,8 +42,10 @@ curl -fsS http://127.0.0.1:8765/healthz
 git switch main
 git pull --ff-only
 git switch -c feature/course-improvement
-python3 -m unittest discover -s tests -q
+node --test tests/frontend.test.cjs
 git status --short
 ```
+
+Python 接口和迁移回归需要 PostgreSQL 16 测试库。将 `DATABASE_URL` 指向独立测试数据库，安装 `Dockerfile` 中的 Python 依赖后，执行 `python3 -m unittest discover -s tests -q`。GitHub Actions 会在独立容器中运行用例，并检查旧库升级、初始改密和 Excel 导出。
 
 发布时将「未发布」归入对应版本，同步更新 `VERSION` 和 `compose.yaml` 的默认镜像标签，合入 `main` 后为发布提交打同名 Git 标签。部署参数、运行数据和本机生成的压缩包由 Git 忽略。

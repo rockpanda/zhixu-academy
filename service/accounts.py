@@ -1,6 +1,7 @@
 """User lifecycle and editable policies for the platform's built-in roles."""
 import base64
 import binascii
+import hmac
 import re
 import secrets
 
@@ -53,6 +54,21 @@ def save_profile(db, user, data):
     return own_profile(db, user)
 
 
+def change_password(db, actor, current, password, confirmation):
+    account = actor["id"]
+    row = db.execute("SELECT salt,pw FROM users WHERE id=? FOR UPDATE", (account,)).fetchone()
+    require(hmac.compare_digest(pw_hash(current, row["salt"]), row["pw"]), "当前密码不正确。")
+    require(password == confirmation, "两次输入的新密码不一致。")
+    error = password_error(password)
+    require(not error, error)
+    require(password != current, "新密码不能与当前密码相同。")
+    salt = secrets.token_hex(16)
+    db.execute("""UPDATE users SET salt=?,pw=?,must_change_password=FALSE,revision=revision+1
+                  WHERE id=?""", (salt, pw_hash(password, salt), account))
+    db.execute("DELETE FROM sessions WHERE user_id=?", (account,))
+    audit(db, actor, "修改本人密码", account)
+
+
 def user_command(db, actor, operation, data):
     require(is_super(actor), "仅超级管理员可以管理用户和角色权限。", 403)
     if operation == "role-policy":
@@ -80,7 +96,7 @@ def save_account(db, actor, data):
             "账号信息格式无效。")
     account = data.get("id", "").strip()
     require(ID.fullmatch(account) and account != "me", "账号限 1–80 位字母、数字、下划线或连字符。")
-    old = db.execute("SELECT * FROM users WHERE id=?", (account,)).fetchone()
+    old = db.execute("SELECT * FROM users WHERE id=? FOR UPDATE", (account,)).fetchone()
     revision = data.get("revision")
     if revision is None:
         require(old is None, "该账号已存在。如已移除，可在用户管理中恢复。", 409)
@@ -136,6 +152,8 @@ def save_account(db, actor, data):
 
     password = data.get("password", "")
     require(isinstance(password, str), "密码格式无效。")
+    if password and old:
+        require(actor["id"] != account, "请在个人设置中修改本人密码。", 403)
     if password or old is None:
         error = password_error(password)
         require(error is None, error)
@@ -146,7 +164,7 @@ def save_account(db, actor, data):
 
     if old is None:
         db.execute(
-            "INSERT INTO users(id,name,dept,role,roles,managed_depts,salt,pw) VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO users(id,name,dept,role,roles,managed_depts,salt,pw,must_change_password) VALUES(?,?,?,?,?,?,?,?,TRUE)",
             (account, name, department, role, dumps(roles), dumps(managed), salt, digest),
         )
         audit(db, actor, "新增账号", account)
@@ -164,6 +182,7 @@ def save_account(db, actor, data):
         if (name, department, roles, managed) != (old["name"], old["dept"], previous, load_managed_depts(old)):
             audit(db, actor, "修改账号", account)
         if password:
+            db.execute("UPDATE users SET must_change_password=TRUE WHERE id=?", (account,))
             audit(db, actor, "重置密码", account)
     return {"ok": True}
 

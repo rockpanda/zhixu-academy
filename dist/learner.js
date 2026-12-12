@@ -572,7 +572,7 @@
  }
  let mediaSession=null;
  function mergeRanges(r,a,b){if(!(b>a))return r;const s=[...r,[a,b]].sort((x,y)=>x[0]-y[0]),o=[];for(const x of s){const tail=o[o.length-1];if(tail&&x[0]<=tail[1]+.05)tail[1]=Math.max(tail[1],x[1]);else o.push([...x])}return o}
- function mountLearning(c,id){const ch=c.chapters.find(v=>v.id===id),m=writableMark(c.id,id);S.touch[c.id]=Date.now();let live=true,url='',prev=null,wall=performance.now(),lastWrite=0,lastPageTime=performance.now();m.times=m.times||[];save();
+ function mountLearning(c,id){const ch=c.chapters.find(v=>v.id===id),m=writableMark(c.id,id);S.touch[c.id]=Date.now();let live=true,url='',prev=null,wall=performance.now(),lastWrite=0,lastPageTime=performance.now();m.times=m.times||[];const clock=connected?beginStudy(c,ch):{ready:true};if(!connected)save();
   const noteInput=document.getElementById('note');
   noteInput.addEventListener('input',()=>updateNoteFeedback(noteInput));
   updateNoteFeedback(noteInput);
@@ -598,9 +598,27 @@
    }
   };
   function qualifies(){if(ch.kind==='video')return (m.ranges||[]).reduce((n,[a,b])=>n+b-a,0)>=(m.duration||ch.duration)*c.threshold/100;return ch.slides.every((_,i)=>(m.times[i]||0)>=c.dwell)}
-  function check(){if(!m.done&&qualifies()){m.done=true;m.completedAt=day();toast(progress(c)===100?'课程已完成，学习任务与报表已更新':'本章节已完成');save();document.querySelector('.learnlist .row.active svg')?.replaceWith(new DOMParser().parseFromString(ic('check'),'text/html').body.firstChild)}status()}
+  let completionSent=false;
+  function confirmCompletion(record){
+   if(!live||m.done)return;
+   completionSent=false;
+   if(!record.done)return;
+   m.done=true;m.completedAt=record.completedAt;
+   toast(progress(c)===100?'课程已完成，学习任务与报表已更新':'本章节已完成');
+   document.querySelector('.learnlist .row.active svg')?.replaceWith(new DOMParser().parseFromString(ic('check'),'text/html').body.firstChild);
+   status();
+  }
+  function check(){
+   if(!m.done&&!completionSent&&qualifies()){
+    completionSent=true;
+    if(!connected)confirmCompletion({done:true,completedAt:day()});
+    save();
+   }
+   status();
+  }
   const v=document.getElementById('video');
   function tick(){if(!live)return;const t=performance.now();
+   if(!clock.ready){wall=lastPageTime=t;prev=null;return}
    if(ch.kind==='video'&&v&&Number.isFinite(v.currentTime)){const now=v.currentTime,dt=(t-wall)/1000,delta=prev===null?0:now-prev;if(!document.hidden&&!v.seeking&&delta>0&&delta<=Math.min(5,dt*v.playbackRate+.45)&&prev!==null){m.ranges=mergeRanges(m.ranges||[],prev,now);m.seconds=(m.seconds||0)+Math.min(dt,delta/(v.playbackRate||1))}if(v.readyState>0)m.position=now;if(Number.isFinite(v.duration))m.duration=v.duration;prev=now;wall=t}
    if(ch.kind==='slides'){const dt=(t-lastPageTime)/1000;lastPageTime=t;if(!document.hidden&&dt>=0&&dt<2.5&&!dlg.open){m.times[m.page]=(m.times[m.page]||0)+dt;m.seconds=(m.seconds||0)+dt}}
    check();if(t-lastWrite>15000){save();lastWrite=t}
@@ -630,6 +648,6 @@
    }else if(ch.asset)getBlob(ch.asset).then(b=>{if(!live)return;if(!b)throw Error();url=URL.createObjectURL(b);v.src=url}).catch(()=>{if(live)toast('当前浏览器未找到该视频资源')});else v.src=mediaUrl(ch.src);
   }
   status();const t=setInterval(tick,500);const onHide=()=>{tick();save();prev=null;lastPageTime=performance.now()};window.addEventListener('pagehide',onHide);document.addEventListener('visibilitychange',onHide);
-  mediaSession={c,ch,m,tick,showPage,check,qualifies};cleanup=()=>{tick();live=false;clearInterval(t);save();if(v){v.onpause=null;v.ontimeupdate=null;v.onended=null;v.pause()}if(url)URL.revokeObjectURL(url);window.removeEventListener('pagehide',onHide);document.removeEventListener('visibilitychange',onHide);mediaSession=null}
+  mediaSession={c,ch,m,clock,tick,showPage,check,qualifies,confirmCompletion};cleanup=()=>{tick();live=false;clearInterval(t);save();if(v){v.onpause=null;v.ontimeupdate=null;v.onended=null;v.pause()}if(url)URL.revokeObjectURL(url);window.removeEventListener('pagehide',onHide);document.removeEventListener('visibilitychange',onHide);mediaSession=null}
  }
 

@@ -15,12 +15,15 @@ printf '%s\\n' "$*" >> "$DOCKER_TEST_TRACE"
 case "$1 $2" in
     'compose config')
         if [ "${3:-}" = --images ]; then
-            printf '%s\\n' "zhixu-academy-academy:$ACADEMY_VERSION" "zhixu-academy-media-worker:$ACADEMY_VERSION"
+            printf '%s\\n' "zhixu-academy-academy:$ACADEMY_VERSION" "zhixu-academy-media-worker:$ACADEMY_VERSION" "postgres:16-alpine"
             exit 0
         fi
         printf 'ACADEMY_DATA_DIR=%s\\n' "${ACADEMY_DATA_DIR:-${DOCKER_TEST_DOTENV_DIR:-}}"
         ;;
     'compose ps')
+        if [ "${3:-}" = --quiet ] && [ "${4:-}" = postgres ] && [ -n "${DOCKER_TEST_PG:-}" ]; then
+            echo previous-db
+        fi
         if [ "${3:-}" = --all ] && [ -f "$DOCKER_TEST_SOURCE" ]; then
             printf '%s\\n' previous-app previous-worker
         fi
@@ -34,11 +37,15 @@ case "$1 $2" in
     'image inspect')
         [ -f "$DOCKER_TEST_TRACE.$3" ]
         ;;
+    'compose pull') test "$3" = postgres && touch "$DOCKER_TEST_TRACE.postgres:16-alpine" ;;
     'compose build')
         touch "$DOCKER_TEST_TRACE.zhixu-academy-academy:$ACADEMY_VERSION" \
               "$DOCKER_TEST_TRACE.zhixu-academy-media-worker:$ACADEMY_VERSION"
         ;;
-    'compose stop'|'start previous-app') ;;
+    'compose stop'|'start previous-app'|'start previous-db') ;;
+    'compose exec')
+        [ -z "${DOCKER_TEST_FAIL_ROTATE:-}" ] || exit 77
+        ;;
     'compose up')
         test -d "$ACADEMY_DATA_DIR"
         printf '%s\\n' "$ACADEMY_DATA_DIR" > "$DOCKER_TEST_SOURCE"
@@ -135,6 +142,48 @@ class DeploymentPersistence(unittest.TestCase):
         self.assertNotIn("compose build", self.trace.read_text())
         self.assertIn("compose up -d --no-build --pull never --wait", self.trace.read_text())
         self.verify_data(self.data)
+
+    def test_private_database_password_persists(self):
+        self.assertEqual(self.start().returncode,0)
+        key = self.data / ".secrets" / "postgres"
+        self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+        value = key.read_text().strip()
+        self.assertRegex(value, r"^[0-9a-f]{64}$")
+        self.assertNotIn(value,self.trace.read_text())
+        self.assertEqual(self.start().returncode,0)
+        self.assertEqual(key.read_text().strip(),value)
+        self.assertEqual(self.trace.read_text().count("compose pull postgres"),1)
+
+    def test_pg_cold_copy_stops_server_and_rotates_once(self):
+        old = self.root / "pg source"
+        self.create_data(old)
+        pg = old / "postgres"
+        (pg / "global").mkdir(parents=True)
+        (pg / "PG_VERSION").write_text("16")
+        (pg / "global" / "pg_control").write_bytes(b"test")
+        self.mount.write_text(str(old))
+        result = self.start(DOCKER_TEST_PG="1", DOCKER_TEST_FAIL_ROTATE="1")
+        self.assertNotEqual(result.returncode,0)
+        trace = self.trace.read_text()
+        self.assertLess(trace.index("compose stop -t 120 postgres"), trace.index("compose up"))
+        self.assertEqual((self.data / "postgres/global/pg_control").read_bytes(), b"test")
+        marker = self.data / ".secrets/rotate-postgres"
+        self.assertTrue(marker.exists())
+        self.assertEqual(self.start().returncode,0)
+        self.assertFalse(marker.exists())
+        self.assertEqual(self.start().returncode,0)
+        self.assertEqual(self.trace.read_text().count("compose exec -T postgres"),2)
+
+    def test_running_postgres_source_is_rejected(self):
+        old = self.root / "other"
+        self.create_data(old)
+        (old / "postgres").mkdir()
+        (old / "postgres/postmaster.pid").write_text("123")
+        result = self.start("--from",str(old))
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn("尚未正常停止",result.stderr)
+        self.assertFalse(self.data.exists())
+        self.assertNotIn("compose up",self.trace.read_text())
 
     def test_recover_old_backup_when_current_container_points_to_other_data(self):
         old = self.root / "backup"

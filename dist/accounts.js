@@ -38,7 +38,7 @@
    const toggleIcon = u.status === 'active' ? 'ban' : 'check';
    const items = removed ? (self?'':btn(toggle,'account-toggle',toggleIcon,false,id)) : [
     btn('编辑','account-edit','edit',false,id),
-    S.accountPassword ? btn('重置密码','account-password','shield',false,id) : '',
+    S.accountPassword && !self ? btn('重置密码','account-password','shield',false,id) : '',
     self ? '' : btn(toggle,'account-toggle',toggleIcon,false,id),
     self ? '' : btn('删除','account-remove','trash',false,`${id} data-danger`)
    ].join('');
@@ -140,7 +140,7 @@
     autocomplete="new-password" aria-describedby="new-password-hint" required autofocus></label>
    <p class="footnote" id="new-password-hint">${passwordHint}</p>
    <label class="field">确认密码<input name="confirmPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></label>
-   <p class="footnote">保存后该账号需要使用新密码重新登录。</p>
+   <p class="footnote">保存后该账号的所有会话将失效。下次使用临时密码登录时需设置新密码。</p>
    <p class="error" role="alert" hidden></p>
    <div class="actions account-form-actions">${btn('取消','close')}<button type="submit" class="btn primary">保存密码</button></div>
   </form>`);

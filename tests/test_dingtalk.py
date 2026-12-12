@@ -21,6 +21,13 @@ class DingTalkLogin(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
+        from unittest.mock import patch
+        from cryptography.fernet import Fernet
+        key = Path(cls.tmp.name) / "key"
+        key.write_bytes(Fernet.generate_key())
+        env = patch.dict(os.environ, ACADEMY_SECRET_KEY_FILE=str(key))
+        env.start()
+        cls.addClassCleanup(env.stop)
         cls.previous_config = server.CONFIG
         server.CONFIG = Path(cls.tmp.name)
         (server.CONFIG / "media").mkdir()
@@ -95,6 +102,26 @@ class DingTalkLogin(unittest.TestCase):
         cookie = cookie.split(";", 1)[0]
         return location, cookie, state
 
+    def test_secret_migration_and_wrong_key(self):
+        from contextlib import closing
+        from cryptography.fernet import Fernet
+        from model import database
+        with closing(database()) as db, db:
+            db.execute("INSERT INTO sso_config(id,enabled,app_secret) VALUES(1,1,?)", ("legacy-secret",))
+            sso_dingtalk.secure_config(db)
+            sso_dingtalk.secure_config(db)
+            value = db.execute("SELECT app_secret FROM sso_config").fetchone()[0]
+            self.assertNotIn("legacy-secret", value)
+            self.assertEqual(sso_dingtalk.active_config(db)["appSecret"], "legacy-secret")
+            key = Path(os.environ["ACADEMY_SECRET_KEY_FILE"])
+            original = key.read_bytes()
+            try:
+                key.write_bytes(Fernet.generate_key())
+                with self.assertRaises(RuntimeError):
+                    sso_dingtalk.secure_config(db)
+            finally:
+                key.write_bytes(original)
+
     def test_disabled_login_returns_503(self):
         sso_dingtalk.SSO_MOCK = False
         status, _, body = self.req("/auth/dingtalk")
@@ -151,7 +178,7 @@ class DingTalkLogin(unittest.TestCase):
 
     def test_unmapped_department_stays_on_the_login_page(self):
         original = sso_dingtalk.exchange_user
-        sso_dingtalk.exchange_user = lambda code: {
+        sso_dingtalk.exchange_user = lambda code, config=None: {
             "userid": "ding-other",
             "unionId": "ding-other-union",
             "name": "未映射学员",

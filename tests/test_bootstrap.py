@@ -60,6 +60,16 @@ class BootstrapImport(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) AS c FROM users").fetchone()["c"], 1)
 
     def test_without_sqlite_creates_the_administrator(self):
-        accounts = bootstrap(self.root, demo=False)
+        import io
+        from contextlib import redirect_stdout
+        output = io.StringIO()
+        with redirect_stdout(output):
+            accounts = bootstrap(self.root, demo=False)
+        initial = self.root / "initial-passwords" / "admin.txt"
+        self.assertEqual(initial.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(initial.read_text().strip(), accounts[0][3])
+        self.assertNotIn(accounts[0][3], output.getvalue())
+        with closing(database()) as db:
+            self.assertTrue(db.execute("SELECT must_change_password FROM users WHERE id='admin'").fetchone()[0])
         self.assertEqual([item[0] for item in accounts], ["admin"])
         self.assertEqual(bootstrap(self.root, demo=False), [])

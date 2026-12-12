@@ -2,10 +2,11 @@
 import io
 import json
 import zipfile
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
+from math import floor
 from xml.sax.saxutils import escape
 
-from model import REPORT, has, require
+from model import REPORT, audit, can_report, dumps, has, permission_covers_person, require, today
 
 
 def _xml(text):
@@ -70,50 +71,32 @@ def workbook_bytes(headers, rows, sheet_name="学习报表"):
 
 
 def _percent(n, d):
-    return f"{round(100 * n / d)}%" if d else "—"
+    return f"{floor(100 * n / d + 0.5)}%" if d else "—"
 
 
-def _report_course(user, course):
-    from model import REPORT, covers_department, grants_of, managed_departments
-    for grant in grants_of(user):
-        if REPORT not in grant["permissions"]:
-            continue
-        if grant["scope"] == "all":
-            return True
-        if grant["scope"] == "department" and (
-                covers_department(user, course.get("dept"))
-                or course.get("visible") in ("全公司", *managed_departments(user))):
-            return True
-        if grant["scope"] == "own" and (
-                course.get("owner") == user["id"] or course.get("visible") in ("全公司", user["dept"])):
-            return True
-    return False
-
-
-def _report_person(user, person):
-    from model import REPORT, covers_department, grants_of
-    scopes = {grant["scope"] for grant in grants_of(user) if REPORT in grant["permissions"]}
-    if "all" in scopes or "own" in scopes:
-        return True
-    return "department" in scopes and covers_department(user, person.get("dept"))
-
-
-def build_report(db, user, tab="部门汇总", dept="", course="", task=""):
+def build_report(db, user, tab="部门汇总", dept="", course="", task="", start="", end=""):
     require(has(user, REPORT), "无权导出学习报表。", 403)
+    require(tab in ("部门汇总", "课程明细", "人员明细", "章节明细"), "报表类型无效。")
+    for day in (start, end):
+        require(not day or date.fromisoformat(day).isoformat() == day, "日期格式无效。")
+    require(not start or not end or start <= end, "开始日期不能晚于结束日期。")
+
+    def in_window(day):
+        return (not start or start <= day) and (not end or day <= end)
+
+    zone = timezone(timedelta(hours=8))
     courses = []
-    for row in db.execute("SELECT id,body FROM courses WHERE deleted_at IS NULL"):
+    for row in db.execute("SELECT id,body FROM courses WHERE deleted_at IS NULL ORDER BY id DESC"):
         body = json.loads(row["body"])
-        if body.get("status") != "已发布":
-            continue
-        if not _report_course(user, body):
+        if not can_report(user, body):
             continue
         if course and row["id"] != course:
             continue
         courses.append(dict(body, id=row["id"]))
 
     people = []
-    for row in db.execute("SELECT id,name,dept FROM users WHERE status='active'"):
-        if not _report_person(user, row):
+    for row in db.execute("SELECT id,name,dept FROM users ORDER BY id"):
+        if not permission_covers_person(user, REPORT, row):
             continue
         if dept and row["dept"] != dept:
             continue
@@ -124,7 +107,7 @@ def build_report(db, user, tab="部门汇总", dept="", course="", task=""):
         body = json.loads(row["body"])
         if course and body.get("course") != course:
             continue
-        if task and row["id"] != task:
+        if not in_window(body["due"]) or (task and row["id"] != task):
             continue
         if not any(c["id"] == body.get("course") for c in courses):
             continue
@@ -133,8 +116,19 @@ def build_report(db, user, tab="部门汇总", dept="", course="", task=""):
     from operations import settings as site_settings
     dwell = site_settings(db)["dwell"] or 1
     records = {}
+    all_records = {}
+    allowed_people = {p[0] for p in people}
+    allowed_courses = {c["id"] for c in courses}
     for row in db.execute("SELECT person,course,chapter,body FROM records"):
-        records[(row["person"], row["course"], row["chapter"])] = json.loads(row["body"] or "{}")
+        if row["person"] not in allowed_people or row["course"] not in allowed_courses:
+            continue
+        key = row["person"], row["course"], row["chapter"]
+        mark = all_records[key] = json.loads(row["body"] or "{}")
+        if start or end:
+            stamp = mark.get("updated")
+            if not stamp or not in_window(datetime.fromtimestamp(stamp, zone).date().isoformat()):
+                continue
+        records[key] = mark
 
     def progress_for(course_obj, person):
         chapters = course_obj.get("chapters") or []
@@ -165,14 +159,11 @@ def build_report(db, user, tab="部门汇总", dept="", course="", task=""):
             person = next((p for p in people if p[0] == person_id), None)
             if not person:
                 continue
-            pct, _ = progress_for(c, person_id)
-            finished = None
-            for ch in c.get("chapters") or []:
-                mark = records.get((person_id, c["id"], ch["id"]), {})
-                if mark.get("completedAt"):
-                    finished = max(finished or "", mark["completedAt"])
-            done = pct >= 100 and (t.get("late") or not finished or finished <= t.get("due", "9999-99-99"))
-            pairs.append({"p": person, "c": c, "t": t, "done": done, "pct": pct})
+            # Task eligibility uses the deadline and historical completion, even outside the study window.
+            marks = [all_records.get((person_id, c["id"], ch["id"]), {}) for ch in c["chapters"]]
+            done = bool(marks) and all(m.get("done") and
+                (t.get("late") or m.get("completedAt", today()) <= t["due"]) for m in marks)
+            pairs.append({"p": person, "c": c, "t": t, "done": done})
 
     items = []
     chapters = []
@@ -210,7 +201,7 @@ def build_report(db, user, tab="部门汇总", dept="", course="", task=""):
                 continue
             begun = sum(1 for i in subset if i["started"])
             done = sum(1 for i in subset if i["pct"] == 100)
-            rows.append([c["title"], begun, done, _percent(done, begun), round(sum(i["sec"] for i in subset) / 6) / 10])
+            rows.append([c["title"], begun, done, _percent(done, begun), floor(sum(i["sec"] for i in subset) / 6 + 0.5) / 10])
     elif tab == "人员明细":
         heads = ["姓名", "部门", "课程", "学习进度", "必修任务完成 / 指派", "学习分钟"]
         rows = []
@@ -219,7 +210,7 @@ def build_report(db, user, tab="部门汇总", dept="", course="", task=""):
             rows.append([
                 i["p"][1], i["p"][2], i["c"]["title"], f'{i["pct"]}%',
                 f'{sum(1 for x in ts if x["done"])} / {len(ts)}' if ts else "选修",
-                round(i["sec"] / 6) / 10,
+                floor(i["sec"] / 6 + 0.5) / 10,
             ])
     else:
         heads = ["部门", "指派人次", "完成人次", "必修完成率", "逾期未完成人次"]
@@ -227,8 +218,9 @@ def build_report(db, user, tab="部门汇总", dept="", course="", task=""):
         for department in sorted({p[2] for p in people}):
             ts = [x for x in pairs if x["p"][2] == department]
             done = sum(1 for x in ts if x["done"])
-            overdue = sum(1 for x in ts if not x["done"] and x["t"].get("due", "9999") < date.today().isoformat())
+            overdue = sum(1 for x in ts if not x["done"] and x["t"].get("due", "9999") < today())
             rows.append([department, len(ts), done, _percent(done, len(ts)), overdue])
 
-    filename = f"知序学堂_{tab}_{date.today().isoformat()}.xlsx"
+    audit(db, user, "导出学习报表", dumps(dict(tab=tab, dept=dept, course=course, task=task, start=start, end=end, rows=len(rows))))
+    filename = f"知序学堂_{tab}_{today()}.xlsx"
     return workbook_bytes(heads, rows, tab), filename

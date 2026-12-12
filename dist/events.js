@@ -247,7 +247,9 @@
      tab:transient.report||'部门汇总',
      dept:transient.reportDept||'',
      course:transient.reportCourse||'',
-     task:transient.reportTask||''
+     task:transient.reportTask||'',
+     from:transient.reportFrom||'',
+     to:transient.reportTo||''
     });
     location.assign('/api/report.xlsx?'+q.toString());
     toast('正在下载报表');

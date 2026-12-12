@@ -178,6 +178,7 @@
  dlg.addEventListener('close',stopDialogMedia);
  const confirmationImpact=(name,detail)=>`<div class="confirmation-impact"><strong>${esc(name)}</strong><p>${esc(detail)}</p></div>`;
  const reportable=()=>{
+  if(S.reportCourses)return S.courses.filter(c=>S.reportCourses.includes(c.id));
   const list=grants().filter(grant=>grant.permissions.includes('report.view'));
   if(!list.length)return S.courses.filter(c=>scope(c)||(dataScope()==='department'&&(leadDepts().includes(c.dept)||leadDepts().includes(c.visible)||visible(c))));
   return S.courses.filter(c=>list.some(grant=>grant.scope==='all'||(grant.scope==='department'?leadDepts().includes(c.dept)||leadDepts().includes(c.visible)||visible(c):c.owner==='me')));

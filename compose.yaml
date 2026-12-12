@@ -18,10 +18,11 @@ x-runtime: &runtime
         create_host_path: false
 
 x-image-labels: &image-labels
-  org.opencontainers.image.version: "${ACADEMY_VERSION:-v0.4.14}"
+  org.opencontainers.image.version: "${ACADEMY_VERSION:-v0.4.15-rc.1}"
 
 x-db-env: &db-env
-  DATABASE_URL: "${DATABASE_URL:-postgresql://zhixu:zhixu@postgres:5432/zhixu}"
+  DATABASE_URL: "${DATABASE_URL:-}"
+  ACADEMY_DB_PASSWORD_FILE: /data/.secrets/postgres
 
 services:
   postgres:
@@ -30,8 +31,14 @@ services:
     environment:
       POSTGRES_DB: zhixu
       POSTGRES_USER: zhixu
-      POSTGRES_PASSWORD: zhixu
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres
     volumes:
+      - type: bind
+        source: ${ACADEMY_DATA_DIR:-./data}/.secrets/postgres
+        target: /run/secrets/postgres
+        read_only: true
+        bind:
+          create_host_path: false
       - type: bind
         source: ${ACADEMY_DATA_DIR:-./data}/postgres
         target: /var/lib/postgresql/data
@@ -45,7 +52,7 @@ services:
       start_period: 10s
   academy:
     <<: *runtime
-    image: "zhixu-academy-academy:${ACADEMY_VERSION:-v0.4.14}"
+    image: "zhixu-academy-academy:${ACADEMY_VERSION:-v0.4.15-rc.1}"
     build:
       context: .
       target: academy
@@ -75,7 +82,7 @@ services:
       start_period: 40s
   media-worker:
     <<: *runtime
-    image: "zhixu-academy-media-worker:${ACADEMY_VERSION:-v0.4.14}"
+    image: "zhixu-academy-media-worker:${ACADEMY_VERSION:-v0.4.15-rc.1}"
     build:
       context: .
       target: media-worker

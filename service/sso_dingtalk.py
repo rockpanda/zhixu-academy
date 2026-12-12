@@ -9,6 +9,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from http.cookies import SimpleCookie
+from pathlib import Path
+from cryptography.fernet import Fernet, InvalidToken
 
 from model import LEARNER, audit, catalog_names, dumps, generate_password, is_super, pw_hash, require
 
@@ -28,6 +30,52 @@ def _credentials(config=None):
     return APP_KEY, APP_SECRET, CORP_ID
 
 
+SECRET_PREFIX = "fernet:v1:"
+
+
+def _cipher(create=False):
+    path = os.environ.get("ACADEMY_SECRET_KEY_FILE")
+    key = Path(path) if path else Path(os.environ.get("ACADEMY_DATA", "runtime")) / ".secrets" / "dingtalk.key"
+    if create and not path and not key.exists():
+        key.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            with os.fdopen(os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as output:
+                output.write(Fernet.generate_key())
+        except FileExistsError:
+            pass
+    try:
+        return Fernet(key.read_bytes().strip())
+    except (OSError, ValueError):
+        raise RuntimeError("无法读取钉钉加密密钥，请恢复原密钥文件。") from None
+
+
+def _encrypt(secret):
+    if not secret:
+        return ""
+    return SECRET_PREFIX + _cipher(create=True).encrypt(secret.encode()).decode("ascii")
+
+
+def _decrypt(value):
+    if not value:
+        return ""
+    if not value.startswith(SECRET_PREFIX):
+        raise RuntimeError("钉钉密钥尚未完成迁移。")
+    try:
+        return _cipher().decrypt(value[len(SECRET_PREFIX):].encode()).decode()
+    except InvalidToken:
+        raise RuntimeError("钉钉密钥无法解密，请核对部署密钥文件。") from None
+
+
+def secure_config(db):
+    row = db.execute("SELECT app_secret FROM sso_config WHERE id=1 FOR UPDATE").fetchone()
+    if row and row["app_secret"]:
+        value = row["app_secret"]
+        if value.startswith(SECRET_PREFIX):
+            _decrypt(value)
+        else:
+            db.execute("UPDATE sso_config SET app_secret=? WHERE id=1", (_encrypt(value),))
+
+
 def active_config(db):
     ensure_sso_tables(db)
     row = db.execute("SELECT enabled, app_key, app_secret, corp_id FROM sso_config WHERE id=1").fetchone()
@@ -36,7 +84,7 @@ def active_config(db):
             "fromDatabase": True,
             "enabled": bool(row["enabled"]),
             "appKey": row["app_key"] or "",
-            "appSecret": row["app_secret"] or "",
+            "appSecret": _decrypt(row["app_secret"]),
             "corpId": row["corp_id"] or "",
         }
     return {
@@ -337,13 +385,13 @@ def save_config(db, actor, data):
         "INSERT INTO sso_config(id, enabled, app_key, app_secret, corp_id) VALUES(1,?,?,?,?) "
         "ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled, app_key=excluded.app_key, "
         "app_secret=excluded.app_secret, corp_id=excluded.corp_id",
-        (1 if enabled else 0, app_key, secret, corp_id),
+        (1 if enabled else 0, app_key, _encrypt(secret), corp_id),
     )
     audit(db, actor, "更新钉钉登录", "开启" if enabled else "关闭")
     return {"ok": True}
 
 
-def test_connection(db, actor):
+def test_connection(db, actor, data=None):
     require(is_super(actor), "仅超级管理员可以配置钉钉登录。", 403)
     if SSO_MOCK:
         return {"ok": True, "message": "当前是演示，不会连接真正的钉钉。"}
@@ -384,7 +432,7 @@ def fetch_departments(app_token):
     return found[:200]
 
 
-def list_remote_departments(db, actor):
+def list_remote_departments(db, actor, data=None):
     require(is_super(actor), "仅超级管理员可以配置钉钉登录。", 403)
     if SSO_MOCK:
         return {"departments": [{"id": "1001", "name": "解决方案部"}]}
@@ -436,8 +484,6 @@ def resolve_department(db, ding_dept_id, fallback_name=""):
     departments = catalog_names(db, "department")
     if fallback_name and fallback_name in departments:
         return fallback_name
-    if SSO_MOCK and "解决方案部" in departments:
-        return "解决方案部"
     require(False, "钉钉部门尚未映射，请联系管理员在钉钉设置中配置。", 403)
 
 
@@ -490,7 +536,7 @@ def create_session(db, user, env, public_origin=""):
     db.execute("DELETE FROM sessions WHERE expires<=?", (now,))
     token = secrets.token_urlsafe(36)
     db.execute(
-        "INSERT INTO sessions VALUES(?,?,?)",
+        "INSERT INTO sessions(token,user_id,expires,via_sso) VALUES(?,?,?,TRUE)",
         (hashlib.sha256(token.encode()).hexdigest(), user["id"], now + 12 * 3600),
     )
     audit(db, user, "钉钉登录", user["id"])

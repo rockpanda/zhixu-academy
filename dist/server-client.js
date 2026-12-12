@@ -1,6 +1,6 @@
 
  async function requestJson(url,options={}){const r=await fetch(url,{credentials:'same-origin',cache:'no-store',...options});let value;try{value=await r.json()}catch{throw Error('未收到服务响应，请检查网络后重试。')}
-  if(r.status===401){location.assign('/login');throw Error('登录已过期。')}if(!r.ok)throw Error(value.error||'保存失败，请重试。');return value}
+  if(r.status===401){location.assign('/login');throw Error('登录已过期。')}if(!r.ok)throw Object.assign(Error(value.error||'保存失败，请重试。'),{status:r.status});return value}
  const post=(op,body)=>requestJson('/api/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),keepalive:op==='progress'&&JSON.stringify(body).length<16000});
  function postUpload(body, headers, onProgress, onSent) {
   return new Promise((resolve, reject) => {
@@ -61,8 +61,60 @@
   return step(0);
  }
  let studyQueue=Promise.resolve(),pendingStudy=new Map(),lastStudyError=0;
- function flushStudy(){studyQueue=studyQueue.then(async()=>{for(const [key,b] of [...pendingStudy]){try{await post('progress',b);if(pendingStudy.get(key)===b)pendingStudy.delete(key)}catch(e){if(Date.now()-lastStudyError>12000){toast(e.message+' 学习进度将在本页重试。');lastStudyError=Date.now()}}}});return studyQueue}
- function queueStudyWrite(){if(!connected||!mediaSession)return;const {c,ch,m}=mediaSession;pendingStudy.set(c.id+':'+ch.id,{course:c.id,chapter:ch.id,version:c.version,record:structuredClone(m)});flushStudy()}
+ function studyError(error,retry){
+  if(Date.now()-lastStudyError<12000)return;
+  toast(error.message+(retry?' 连接恢复后会在本页重试。':''));
+  lastStudyError=Date.now();
+ }
+ function beginStudy(c,ch){
+  const clock={ready:false,waiting:false};
+  const body={course:c.id,chapter:ch.id,version:c.version};
+  clock.start=()=>{
+   if(clock.waiting||clock.ready||clock.blocked)return;
+   clock.waiting=true;
+   studyQueue=studyQueue.then(async()=>{
+    try{
+     await post('study-start',body);
+     clock.ready=true;
+    }catch(error){
+     clock.blocked=[400,401,403,404,409].includes(error.status);
+     studyError(error,!clock.blocked);
+    }finally{clock.waiting=false}
+   });
+  };
+  clock.start();
+  return clock;
+ }
+ function flushStudy(){
+  // Do not send writes queued after a different chapter's start request.
+  const batch=[...pendingStudy];
+  studyQueue=studyQueue.then(async()=>{
+   for(const [key,b] of batch){
+    if(pendingStudy.get(key)!==b)continue;
+    try{
+     const {record}=await post('progress',b);
+     if(pendingStudy.get(key)===b)pendingStudy.delete(key);
+     if(mediaSession?.c.id===b.course&&mediaSession.ch.id===b.chapter&&mediaSession.c.version===b.version)
+      mediaSession.confirmCompletion(record);
+    }catch(error){
+     const rejected=[400,401,403,404,409].includes(error.status);
+     if(rejected&&pendingStudy.get(key)===b)pendingStudy.delete(key);
+     studyError(error,!rejected);
+    }
+   }
+  });
+  return studyQueue;
+ }
+ function queueStudyWrite(){
+  if(!connected||!mediaSession?.clock.ready)return;
+  const {c,ch,m}=mediaSession;
+  pendingStudy.set(c.id+':'+ch.id,{course:c.id,chapter:ch.id,version:c.version,record:structuredClone(m)});
+  flushStudy();
+ }
+ function retryStudy(){
+  mediaSession?.clock.start();
+  if(pendingStudy.size)flushStudy();
+ }
  function applySnapshot(snapshot){
   S=snapshot.state;
   people.splice(0,people.length,...snapshot.people);
@@ -78,8 +130,8 @@
  if(connected){
   let refreshSeq=0,locked=false;
   window.addEventListener('hashchange',()=>{const seq=++refreshSeq;const route=current()[0];if(['editor','learn'].includes(route))return;setTimeout(async()=>{try{await studyQueue;const s=await requestJson('/api/state');if(seq!==refreshSeq||dlg.open||document.querySelector('#profile-form[data-dirty], #role-form[data-dirty], #login-copy-form[data-dirty]')||['learn','editor'].includes(current()[0]))return;applySnapshot(s);render()}catch(e){toast(e.message)}},0)});
-  window.addEventListener('online',()=>{if(pendingStudy.size)flushStudy()});
-  setInterval(()=>{if(pendingStudy.size)flushStudy()},15000);
+  window.addEventListener('online',retryStudy);
+  setInterval(retryStudy,15000);
   document.addEventListener('submit',async e=>{const form=e.target;if(form.id!=='assign-form')return;e.preventDefault();e.stopImmediatePropagation();if(locked)return;locked=true;
    try{const fd=new FormData(form);const args={id:form.dataset.requestId||(form.dataset.requestId=uid()),course:fd.get('course'),people:fd.getAll('people'),due:fd.get('due'),late:fd.has('late')};await post('task',args);await updateServerView();toast('学习任务已指派，站内通知已送达')}catch(err){toast(err.message)}finally{locked=false}},true);
   document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act;

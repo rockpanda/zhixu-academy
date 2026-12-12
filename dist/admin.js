@@ -597,7 +597,7 @@
  function reportData(){
   const {reportCourse,reportDept,reportTask,reportFrom,reportTo}=transient;
   const cs=reportable().filter(c=>!reportCourse||c.id===reportCourse);
-  const ps=people.filter(p=>scopedPerson(p)&&(!reportDept||p[2]===reportDept));
+  const ps=people.filter(p=>(S.reportPeople?S.reportPeople.includes(p[0]):scopedPerson(p))&&(!reportDept||p[2]===reportDept));
   const inWindow=date=>(!reportFrom||date>=reportFrom)&&(!reportTo||date<=reportTo);
   const zone=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'});
   const study=(c,ch,p)=>{
@@ -633,7 +633,7 @@
  function reportRows(d){const {cs,ps,items,pairs,chapters}=d;
   if(transient.report==='章节明细')return {heads:['课程','章节','开始人数','完成人数','未完成人数','未完成率'],
    rows:chapters.map(c=>[c.course,c.chapter,c.started,c.finished,c.started-c.finished,percent(c.started-c.finished,c.started)])};
-  if(transient.report==='课程明细')return {heads:['课程','已开始人数','完成人数','课程完成率','学习分钟'],rows:cs.filter(c=>items.some(i=>i.c===c)).map(c=>{const s=items.filter(i=>i.c===c),done=s.filter(i=>i.pct===100).length,beg=s.filter(i=>learnt(c,i.p[0])).length;return [c.title,beg,done,percent(done,beg),Math.round(s.reduce((n,i)=>n+i.sec,0)/6)/10]})};
+  if(transient.report==='课程明细')return {heads:['课程','已开始人数','完成人数','课程完成率','学习分钟'],rows:cs.filter(c=>items.some(i=>i.c===c)).map(c=>{const s=items.filter(i=>i.c===c),done=s.filter(i=>i.pct===100).length,beg=s.filter(i=>i.started).length;return [c.title,beg,done,percent(done,beg),Math.round(s.reduce((n,i)=>n+i.sec,0)/6)/10]})};
   if(transient.report==='人员明细')return {heads:['姓名','部门','课程','学习进度','必修任务完成 / 指派','学习分钟'],rows:items.map(i=>{const ts=pairs.filter(x=>x.c===i.c&&x.p===i.p);return [i.p[1],i.p[2],i.c.title,i.pct+'%',ts.length?ts.filter(x=>x.done).length+' / '+ts.length:'选修',Math.round(i.sec/6)/10]})};
   return {heads:['部门','指派人次','完成人次','必修完成率','逾期未完成人次'],rows:[...new Set(ps.map(p=>p[2]))].map(dept=>{const ts=pairs.filter(x=>x.p[2]===dept),done=ts.filter(x=>x.done).length;return [dept,ts.length,done,percent(done,ts.length),ts.filter(x=>!x.done&&days(x.t)<0).length]})}
  }

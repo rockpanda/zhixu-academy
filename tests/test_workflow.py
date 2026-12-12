@@ -17,21 +17,27 @@ import server
 from model import initialize,today
 
 class PilotWorkflow(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.tmp=tempfile.TemporaryDirectory()
-        server.CONFIG=Path(cls.tmp.name)
-        (server.CONFIG/"media").mkdir()
-        cls.creds={key:pw for key,_,_,pw in initialize(server.CONFIG/"academy.sqlite3")}
-
-    @classmethod
-    def tearDownClass(cls):cls.tmp.cleanup()
-
     def setUp(self):
-        self.cookies={}
         import db as dbapi
-        # Restore class DB after tests that initialize an isolated schema.
-        dbapi.ACTIVE_SCHEMA = dbapi.schema_for_path(server.CONFIG/"academy.sqlite3")
+        from unittest.mock import patch
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        config = patch.object(server, "CONFIG", Path(self.tmp.name))
+        config.start()
+        self.addCleanup(config.stop)
+        schema = patch.object(dbapi, "ACTIVE_SCHEMA", None)
+        schema.start()
+        self.addCleanup(schema.stop)
+        (server.CONFIG/"media").mkdir()
+        self.creds={key:pw for key,_,_,pw in initialize(server.CONFIG/"academy.sqlite3")}
+        self.cookies={}
+
+    def begin_study(self, person, data, elapsed):
+        from contextlib import closing
+        from model import database
+        self.post(person, "study-start", data)
+        with closing(database()) as db, db:
+            db.execute("UPDATE study_clock SET checked_at=checked_at-? WHERE person=?", (elapsed, person))
 
     def req(self,path,person=None,method="GET",data=None,raw=None,mime=None,headers=None,source=None):
         env={};setup_testing_defaults(env)
@@ -46,15 +52,116 @@ class PilotWorkflow(unittest.TestCase):
         b=b"".join(server.app(env,start))
         return result[0],result[1],b
 
-    def login(self,p):
+    def login(self,p, *, change=True):
         s,h,_=self.req("/login",method="POST",raw=urllib.parse.urlencode(dict(username=p,password=self.creds[p])).encode(),mime="application/x-www-form-urlencoded")
         self.assertEqual(s,303);self.cookies[p]=h["Set-Cookie"].split(";")[0]
+
+        if change and h["Location"] == "/change-password":
+            from model import generate_password
+            new = generate_password()
+            payload = dict(current=self.creds[p], password=new, confirmation=new)
+            result = self.req("/change-password",p,"POST",raw=urllib.parse.urlencode(payload).encode(),
+                              mime="application/x-www-form-urlencoded")
+            self.assertEqual(result[0],303)
+            self.creds[p] = new
+            self.login(p, change=False)
+        return h["Location"]
 
     def state(self,p):
         s,_,b=self.req("/api/state",p);self.assertEqual(s,200);return json.loads(b)["state"]
 
     def post(self,p,name,data,code=200):
         s,_,b=self.req("/api/"+name,p,"POST",data);self.assertEqual(s,code,b);return json.loads(b)
+
+    def test_first_login_and_personal_password_change(self):
+        self.login("admin")
+        key = "new-student"
+        self.creds[key] = "Start!example"
+        self.post("admin","account",dict(id=key, name="首次登录", dept="解决方案部", password=self.creds[key]))
+        self.assertEqual(self.login(key, change=False), "/change-password")
+        self.assertEqual(self.req("/api/state",key)[0],403)
+        self.assertEqual(self.req("/",key)[1]["Location"],"/change-password")
+        self.assertIn("设置新密码", self.req("/change-password",key)[2].decode())
+        self.post(key,"profile",dict(phone="", employeeNo="", revision=0),403)
+
+        def change(current,new,confirm):
+            data = urllib.parse.urlencode(dict(current=current,password=new,confirmation=confirm)).encode()
+            return self.req("/change-password",key,"POST",raw=data,mime="application/x-www-form-urlencoded")[0]
+
+        old = self.creds[key]
+        new = "Secure!newpw"
+        for params in [("incorrect",new,new),(old,"weak","weak"),(old,new,"wrong"),(old,old,old)]:
+            self.assertEqual(change(*params),400)
+        self.assertEqual(change(old,new,new),303)
+        self.assertEqual(self.req("/api/state",key)[0],401)
+        self.creds[key] = new
+        self.assertEqual(self.login(key),"/")
+        other = self.cookies[key]
+        self.login(key)
+        self.assertEqual(change(new,"Again!changed","Again!changed"),303)
+        self.assertEqual(self.req("/api/state",key)[0],401)
+        self.cookies[key] = other
+        self.assertEqual(self.req("/api/state",key)[0],401)
+        self.creds[key] = "Again!changed"
+        self.assertEqual(self.login(key),"/")
+        current = next(item for item in self.state("admin")["accounts"] if item["id"]==key)
+        self.post("admin","account-password",dict(id=key,revision=current["revision"],password=old))
+        self.creds[key] = old
+        self.assertEqual(self.login(key,change=False),"/change-password")
+        self.assertEqual(self.req("/api/state",key)[0],403)
+
+    def test_progress_requires_elapsed_time_and_handles_replays(self):
+        self.login("student")
+        ref = dict(course="cloud",chapter="v",version=1)
+        data = dict(**ref,record=dict(seconds=1, ranges=[[0,30]], done=True))
+        self.post("student","progress",data,409)
+        self.post("student","study-start",ref)
+        self.post("student","progress",data,409)
+        self.post("student","progress",dict(**ref,record=dict(seconds=10000)),409)
+        self.assertNotIn("me:cloud:v", self.state("student")["records"])
+        self.begin_study("student",ref,15)
+        data["record"]["seconds"] = 15
+        for _ in range(2):
+            mark = self.post("student","progress",data)["record"]
+            self.assertTrue(mark["done"])
+            self.assertEqual(mark["seconds"],15)
+        slides = dict(ref, chapter="p")
+        self.post("student","progress",dict(**slides,record=dict(times=[0.1],seconds=0.1)),409)
+        self.post("student","study-start",slides)
+        self.post("student","progress",data,409)
+        self.post("student","progress",dict(**slides,record=dict(times=[100],seconds=1)),409)
+
+    def test_report_scope_dates_and_export_log(self):
+        from contextlib import closing
+        from datetime import datetime
+        from model import database
+        import xml.etree.ElementTree as ET
+        for account in ("admin","author","student"):
+            self.login(account)
+        def export(person, start, end):
+            query = urllib.parse.urlencode({"tab":"人员明细","from":start,"to":end,"dept":"","task":"","course":""})
+            status, _, body = self.req("/api/report.xlsx?"+query, person)
+            if status != 200:
+                return status, []
+            with ZipFile(io.BytesIO(body)) as book:
+                sheet = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
+                return status, [[next(c.itertext()) for c in r] for r in sheet.findall(".//{*}row")][1:]
+        self.assertEqual(export("student","","")[0],403)
+        self.assertEqual(export("admin","2026-12-10","2026-12-01")[0],400)
+        policy = next(item for item in self.state("admin")["rolePolicies"] if item["role"]=="部门管理员")
+        self.post("admin","role-policy",dict(policy, scope="own",permissions=["report.view"]))
+        with closing(database()) as db, db:
+            stamp = datetime.fromisoformat("2026-11-30T16:01:00+00:00").timestamp()
+            for name, course in [("author","cloud"),("student","cloud"),("author","ops")]:
+                db.execute("INSERT INTO records VALUES(?,?,?,?)",(name,course,"v",json.dumps(
+                    dict(seconds=60,ranges=[[0,10]],updated=stamp,done=False))))
+        self.assertEqual(self.state("author")["reportPeople"],["me"])
+        status, rows = export("author","2026-12-01","2026-12-01")
+        self.assertEqual(status,200)
+        self.assertEqual([row[:3] for row in rows],[["周明","研发中心","云原生架构与实践"]])
+        self.assertEqual(export("author","2026-11-01","2026-11-30"),(200,[]))
+        events = json.loads(self.req("/api/audit","admin")[2])
+        self.assertEqual(sum(e["action"]=="导出学习报表" for e in events),2)
 
     def test_personal_profile_is_private_persistent_and_versioned(self):
         import base64
@@ -144,6 +251,7 @@ class PilotWorkflow(unittest.TestCase):
         operate("admin", "purge", active[manual], 409, confirm=True)
         self.post("student", "note", dict(course=manual, chapter="lesson", value="测试笔记"))
         self.post("student", "fav", dict(course=manual, value=True))
+        self.begin_study("student",dict(course=manual,chapter="lesson",version=active[manual]["version"]),3)
         self.post("student", "progress", dict(course=manual, chapter="lesson", version=active[manual]["version"],
                                             record=dict(page=0, times=[3], seconds=3)))
         self.post("admin", "task", dict(id="purge-course-task", course=manual, people=["student"], due=today(), late=True))
@@ -194,6 +302,7 @@ class PilotWorkflow(unittest.TestCase):
             self.post("admin", "course", dict(course=dict(template, id=course_id, title=course_id), publish=True))
         a, b = [from_state("admin", "courses", course_id) for course_id in (first, second)]
         record = dict(course=first, chapter="p", version=a["version"], record=dict(page=0, times=[3], seconds=3))
+        self.begin_study("student",record,3)
         self.assertTrue(self.post("student", "progress", record)["record"]["done"])
         self.post("student", "note", dict(course=first, chapter="p", value="课件笔记"))
         self.post("admin", "task", dict(id="organize-task", course=first, people=["student"], due=today(), late=True))
@@ -287,7 +396,7 @@ class PilotWorkflow(unittest.TestCase):
             data = urllib.parse.urlencode(dict(username="student",password=previous)).encode()
             self.assertEqual(self.req("/login",method="POST",raw=data)[0],401)
             self.creds["student"]=password
-            self.login("student")
+            self.login("student", change=False)
         finally:
             self.creds["student"]=previous
             self.post("admin","account-password",dict(update,revision=current["revision"],password=previous))
@@ -411,6 +520,7 @@ class PilotWorkflow(unittest.TestCase):
         self.assertEqual(sum(x["id"]==task["id"] for x in self.state("student")["tasks"]),1)
         self.assertEqual(self.post("trainer","remind",dict(id=task["id"]))["count"],1)
         reading=dict(course=c["id"],chapter="slide",version=live["version"],record=dict(page=1,times=[0,3],done=True,seconds=3))
+        self.begin_study("student",reading,6)
         self.assertFalse(self.post("student","progress",reading)["record"]["done"])
         reading["record"].update(page=0,times=[3,0],seconds=6)
         completed=self.post("student","progress",reading)["record"];self.assertTrue(completed["done"])
@@ -559,6 +669,7 @@ class PilotWorkflow(unittest.TestCase):
         self.post("trainer", "task", task)
         c = next(c for c in self.state(key)["courses"] if c["id"] == "ops")
         ch = next(ch for ch in c["chapters"] if ch["kind"] == "video")
+        self.begin_study(key,dict(course=c["id"],chapter=ch["id"],version=c["version"]),1)
         self.post(key, "progress", dict(course=c["id"], chapter=ch["id"], version=c["version"],
                                         record=dict(position=1, ranges=[[0, 1]], seconds=1)))
 
@@ -828,6 +939,7 @@ class PilotWorkflow(unittest.TestCase):
         self.assertEqual(self.req("/api/media/"+k+"?download=1","student")[0],403)
         live=next(x for x in self.state("student")["courses"] if x["id"]=="media-test")
         key=dict(course=live["id"],chapter="v",version=live["version"])
+        self.begin_study("student",key,30)
         for num in range(2):
             mark=self.post("student","progress",dict(**key,record=dict(position=30,ranges=[[22,30]],seconds=8)))["record"]
             self.assertFalse(mark["done"])
@@ -903,9 +1015,9 @@ class PilotWorkflow(unittest.TestCase):
         self.assertEqual(self.req(image_url, "engineer")[0], 403)
         for suffix in ("", "?download=1"):
             self.assertEqual(self.req(original_url+suffix, "student")[0], 403)
-        status, headers, _ = self.req(original_url+"?download=1", "trainer", "HEAD")
+        status, download_headers, _ = self.req(original_url+"?download=1", "trainer", "HEAD")
         self.assertEqual(status, 200)
-        self.assertIn("attachment", headers["Content-Disposition"])
+        self.assertIn("attachment", download_headers["Content-Disposition"])
         self.assertEqual(self.req(original_url, "trainer")[0], 403)
         self.assertEqual(self.req(image_url, "student", "HEAD")[0], 200)
         self.assertEqual(self.req(f"/api/slide-image/{asset}/1/0", "student")[0], 404)
@@ -1118,6 +1230,7 @@ class PilotWorkflow(unittest.TestCase):
         live = next(i for i in self.state("student")["courses"] if i["id"]==c["id"])
         reading=dict(course=c["id"],chapter="lesson",version=live["version"],
                      record=dict(page=0,times=[3],seconds=3))
+        self.begin_study("student",reading,3)
         for _ in range(2):
             self.post("student","progress",reading)
         self.assertEqual(self.post("student","take-quiz",submission)["score"],33)

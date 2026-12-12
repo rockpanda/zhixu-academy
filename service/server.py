@@ -21,7 +21,7 @@ from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, unquote
 from wsgiref.simple_server import WSGIServer, make_server
 from model import *
-from accounts import own_profile, save_profile, user_command
+from accounts import change_password, own_profile, save_profile, user_command
 from course_admin import organize_courses, publish_reviewed_course, save_trash_retention
 from catalog import catalog_command, catalog_references
 import assessment
@@ -35,7 +35,7 @@ from pptx_preview import PreviewError, preview_pptx, read_picture
 
 ROOT=Path(__file__).resolve().parents[1]
 PUBLIC=ROOT/"dist"
-CONFIG=ROOT/"runtime"
+CONFIG=Path(os.environ.get("ACADEMY_DATA", ROOT/"runtime"))
 MIME_PPT=media.PPTX
 try:
     COURSE_UPLOAD_MAX_BYTES = int(os.environ.get("ACADEMY_COURSE_UPLOAD_MAX_GIB", "5")) * 1024 ** 3
@@ -65,7 +65,8 @@ def cookie_token(env):
 def user_for(db,env):
     token=hashlib.sha256(cookie_token(env).encode()).hexdigest()
     row = db.execute(
-        """SELECT u.id,u.name,u.dept,u.role,u.roles,u.managed_depts FROM sessions s JOIN users u ON s.user_id=u.id
+        """SELECT u.id,u.name,u.dept,u.role,u.roles,u.managed_depts,
+        (u.must_change_password AND NOT s.via_sso) AS must_change_password FROM sessions s JOIN users u ON s.user_id=u.id
         WHERE s.token=? AND s.expires>? AND u.status='active'""",
         (token, time.time()),
     ).fetchone()
@@ -161,15 +162,60 @@ def login(db,env):
     db.execute("DELETE FROM throttle WHERE expires<=?",(now,))
     prior=db.execute("SELECT count FROM throttle WHERE key=?",(key,)).fetchone()
     if prior and prior[0]>=12:return login_page(db,"登录失败次数过多，请在 10 分钟后重试。",429)
-    u=db.execute("SELECT * FROM users WHERE id=?",(name,)).fetchone()
+    u=db.execute("SELECT * FROM users WHERE id=? FOR UPDATE",(name,)).fetchone()
     actual=pw_hash(password,u["salt"] if u else "00"*16)
     if not u or u["status"] != "active" or not hmac.compare_digest(actual,u["pw"]):
         db.execute("INSERT INTO throttle VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=count+1",(key,now+600))
         return login_page(db,"账号或密码有误。",401)
     db.execute("DELETE FROM throttle WHERE key=?",(key,));db.execute("DELETE FROM sessions WHERE expires<=?",(now,))
-    token=secrets.token_urlsafe(36);db.execute("INSERT INTO sessions VALUES(?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),u["id"],now+12*3600));audit(db,u,"登录",name)
+    token=secrets.token_urlsafe(36);db.execute("INSERT INTO sessions(token,user_id,expires) VALUES(?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),u["id"],now+12*3600));audit(db,u,"登录",name)
     secure="; Secure" if env["wsgi.url_scheme"]=="https" or PUBLIC_ORIGIN.startswith("https://") else ""
-    return redirect("/",[("Set-Cookie","academy_session="+token+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200"+secure)])
+    return redirect("/change-password" if u["must_change_password"] else "/",[("Set-Cookie","academy_session="+token+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200"+secure)])
+
+def password_form(user, error="", status=200):
+    required = user["must_change_password"]
+    title = "请设置新密码" if required else "修改密码"
+    hint = "首次登录或重置密码后，请先修改临时密码。" if required else "修改成功后，所有设备都需要重新登录。"
+    cancel = ('<form action="/logout" method="post"><button class="linkbtn">退出登录</button></form>'
+              if required else '<a class="linkbtn" href="/#/profile">返回个人设置</a>')
+    return reply(status, f"""<!doctype html><html lang="zh-CN">
+    <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>{title}</title><link rel="stylesheet" href="/style.css"></head>
+    <body class="login-screen"><main class="loginpage">
+    <div class="loginintro" aria-hidden="true"></div><section class="loginform">
+    <h2>{title}</h2><p class="footnote">{hint}</p>
+    <form method="post" action="/change-password">
+    <input type="hidden" name="username" autocomplete="username" value="{html.escape(user['id'])}">
+    <label class="field">当前密码<input type="password" autocomplete="current-password" name="current" required autofocus></label>
+    <label class="field">新密码<input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+    <small>{PASSWORD_REQUIREMENTS}</small>
+    <label class="field">确认新密码<input type="password" name="confirmation" autocomplete="new-password" required></label>
+    <p class="error" role="alert">{html.escape(error)}</p>
+    <button type="submit" class="btn primary">保存并重新登录</button></form>{cancel}
+    </section></main></body></html>""", "text/html; charset=utf-8")
+
+
+def password_request(db, user, env):
+    if env["REQUEST_METHOD"] != "POST":
+        return password_form(user)
+    form = parse_qs(data_in(env, 8192).decode(), max_num_fields=4)
+    key = "password-change:" + user["id"]
+    now = time.time()
+    db.execute("DELETE FROM throttle WHERE expires<=?", (now,))
+    attempts = db.execute("SELECT count FROM throttle WHERE key=?", (key,)).fetchone()
+    if attempts and attempts[0] >= 10:
+        return password_form(user, "尝试次数过多，请稍后再试。", 429)
+    try:
+        change_password(db, user, *(form.get(field, [""])[0] for field in ("current","password","confirmation")))
+    except Problem as exc:
+        db.execute("INSERT INTO throttle VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=count+1", (key, now+600))
+        return password_form(user, str(exc), exc.status)
+    db.execute("DELETE FROM throttle WHERE key=?", (key,))
+    db.commit()
+    from bootstrap import clear_initial_password
+    clear_initial_password(CONFIG, user["id"])
+    return redirect("/login", [("Set-Cookie", "academy_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict")])
+
 
 def file_response(env,path,mime,name=None):
     require(path.is_file(),"资源不存在。",404);size=path.stat().st_size;start,end=0,size-1;status=200
@@ -468,6 +514,7 @@ def rendered_asset(db,env,user,path):
 
 EXTRA_COMMANDS = {
     "profile":save_profile,
+    "study-start":start_study,
     "catalog":catalog_command,
     "announcement":operations.save_announcement,
     "discussion":operations.submit_discussion,
@@ -658,6 +705,12 @@ def routes(db,env):
         return redirect("/login")
     if path=="/logout" and method=="POST":
         db.execute("DELETE FROM sessions WHERE token=?",(hashlib.sha256(cookie_token(env).encode()).hexdigest(),));return redirect("/login",[("Set-Cookie","academy_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict")])
+    if path == "/change-password":
+        return password_request(db, u, env)
+    if u["must_change_password"]:
+        if path.startswith("/api/"):
+            raise Problem(403, "请先修改临时密码。")
+        return redirect("/change-password")
     if path in ("/","/index.html") and method!="POST":
         cfg=dumps(dict(site_snapshot(db,u,request_origin(env)), supportsCovers=True, supportsRepublish=True, supportsLargePptx=True,
                        supportsOperations=True, supportsConversion=MEDIA_WORKER,
@@ -667,7 +720,7 @@ def routes(db,env):
         return reply(200,content,"text/html; charset=utf-8")
     if path=="/api/state" and method=="GET":return json_reply(site_snapshot(db,u,request_origin(env)))
     if method=="GET":
-        query = parse_qs(env.get("QUERY_STRING",""),max_num_fields=5)
+        query = parse_qs(env.get("QUERY_STRING",""),max_num_fields=6)
         param = lambda k: query.get(k,[""])[0]
         if path == "/api/profile-avatar":
             row = db.execute("SELECT avatar FROM users WHERE id=?", (u["id"],)).fetchone()
@@ -688,6 +741,7 @@ def routes(db,env):
             data, name = report_export.build_report(
                 db, u, tab=param("tab") or "部门汇总",
                 dept=param("dept"), course=param("course"), task=param("task"),
+                start=param("from"), end=param("to"),
             )
             return reply(
                 200, data,
@@ -716,7 +770,12 @@ def routes(db,env):
     if path.startswith("/api/") and method=="POST":
         require(env.get("CONTENT_TYPE","").split(";")[0]=="application/json","请求格式无效。")
         v=json.loads(data_in(env,6*1024*1024));require(isinstance(v,dict),"请求格式无效。")
-        return json_reply(command(db,u,path[5:],v))
+        response = json_reply(command(db,u,path[5:],v))
+        if path in ("/api/account-password", "/api/account") and v.get("password"):
+            db.commit()
+            from bootstrap import clear_initial_password
+            clear_initial_password(CONFIG, v["id"])
+        return response
     if method!="POST":
         if path[1:] in SAMPLE_POSTERS:
             require(allowed_editor(u) or asset_allowed(db,u,"src",SAMPLE_POSTERS[path[1:]]),"没有该资源的访问权限。",403)
@@ -765,8 +824,9 @@ def main():
     command.add_argument("--import-users", type=Path, metavar="CSV")
     args = p.parse_args()
     CONFIG = args.data.resolve()
+    os.environ["ACADEMY_DATA"] = str(CONFIG)
     if args.list_accounts or args.reset_password:
-        initialize(media_root=CONFIG/"media")
+        initialize(demo=False,seed=False,media_root=CONFIG/"media")
     if args.list_accounts:
         show_accounts()
         return
@@ -784,27 +844,27 @@ def main():
                 sys.exit("两次密码输入不一致，请重新运行重置。")
             salt = secrets.token_hex(16)
             with db:
-                updated = db.execute("UPDATE users SET salt=?,pw=?,revision=revision+1 WHERE id=? AND status!='removed'",
+                updated = db.execute("UPDATE users SET salt=?,pw=?,must_change_password=TRUE,revision=revision+1 WHERE id=? AND status!='removed'",
                                      (salt, pw_hash(pw, salt), row["id"]))
                 if not updated.rowcount:
                     sys.exit("该账号已移除。")
                 db.execute("DELETE FROM sessions WHERE user_id=?", (row["id"],))
-        print("密码已更新，请使用新密码登录。")
+        from bootstrap import clear_initial_password
+        clear_initial_password(CONFIG, row["id"])
+        print("密码已重置，登录后请设置新密码。")
         return
     CONFIG.mkdir(parents=True, exist_ok=True)
     (CONFIG / "media").mkdir(exist_ok=True)
-    first=initialize(media_root=CONFIG/"media")
-    if first:
-        print("首次启动的试点账号，请保存以下初始密码。")
-        for key,name,role,pw in first:print(f"{key:10}  {name}  {role}  {pw}")
+    from bootstrap import bootstrap, write_initial_passwords
+    bootstrap(CONFIG)
     if args.import_users:
         try:
             with closing(database()) as db:
                 with db:
                     db.execute("BEGIN")
                     added,updated=import_users(db,args.import_users)
-            print(f"新增 {len(added)} 人，更新 {updated} 人。新增账号的初始密码如下。")
-            for login,name,role,pw in added:print(f"{login:10}  {name}  {role}  {pw}")
+            write_initial_passwords(CONFIG, added)
+            print(f"新增 {len(added)} 人，更新 {updated} 人。")
         except (Problem,OSError,UnicodeError) as e:sys.exit(str(e))
         return
     with make_server(args.host,args.port,app,server_class=ThreadedServer) as http:

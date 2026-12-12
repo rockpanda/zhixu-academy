@@ -4,11 +4,10 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HOME=/tmp
 RUN apt-get update \
  && apt-get install -y --no-install-recommends poppler-utils ffmpeg libpq5 \
  && rm -rf /var/lib/apt/lists/* \
- && pip install --no-cache-dir gunicorn==27.0.1 "psycopg[binary]==3.2.9"
+ && pip install --no-cache-dir gunicorn==27.0.1 "psycopg[binary]==3.2.9" cryptography==48.0.1
 
 WORKDIR /app
 ENV PYTHONPATH=/app/service ACADEMY_DATA=/data
-ENV DATABASE_URL=postgresql://zhixu:zhixu@postgres:5432/zhixu
 
 FROM runtime-deps AS media-deps
 RUN apt-get update \

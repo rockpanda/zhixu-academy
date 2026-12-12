@@ -9,10 +9,18 @@ import psycopg
 from psycopg import sql as pgsql
 from psycopg.rows import dict_row
 
-DATABASE_URL = os.environ.get(
-    "DATABASE_URL",
-    "postgresql://zhixu:zhixu@127.0.0.1:5432/zhixu",
-)
+def connection_url():
+    if os.environ.get("DATABASE_URL"):
+        return os.environ["DATABASE_URL"]
+    if os.environ.get("ACADEMY_DB_PASSWORD_FILE"):
+        password = Path(os.environ["ACADEMY_DB_PASSWORD_FILE"]).read_text().strip()
+        if not password:
+            raise RuntimeError("数据库密码文件为空。")
+        return psycopg.conninfo.make_conninfo(host="postgres", dbname="zhixu", user="zhixu", password=password)
+    return "postgresql://zhixu@127.0.0.1:5432/zhixu"
+
+
+DATABASE_URL = connection_url()
 # Tests pin an isolated schema so server.app() reuses the same database.
 ACTIVE_SCHEMA = None
 

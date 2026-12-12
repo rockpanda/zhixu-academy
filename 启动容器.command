@@ -16,7 +16,7 @@ has_sqlite_database() {
 
 # PostgreSQL 时代：数据卷以 .academy-volume 标记；仍识别旧 SQLite 以便迁移复制。
 has_database() {
-    [ -f "$1/.academy-volume" ] || has_sqlite_database "$1"
+    [ -f "$1/.academy-volume" ] || [ -f "$1/postgres/PG_VERSION" ] || has_sqlite_database "$1"
 }
 
 source_dir=
@@ -28,7 +28,7 @@ if [ "$#" -ne 0 ]; then
         /*) source_dir=$(physical_dir "$2") || fail "找不到旧数据目录：$2" ;;
         *) fail '请为 --from 使用旧数据目录的绝对路径。' ;;
     esac
-    has_database "$source_dir" || fail "旧数据目录没有有效的 academy.sqlite3：$source_dir"
+    has_database "$source_dir" || fail "旧数据目录没有可识别的数据库：$source_dir"
     explicit_source=$source_dir
 fi
 
@@ -128,13 +128,20 @@ fi
 ensure_images() {
     images=$(docker compose config --images) || return "$?"
     [ -n "$images" ] || fail '未找到应用与转码镜像配置。'
+    build_needed=
     for image in $images; do
         if ! docker image inspect "$image" >/dev/null 2>&1; then
-            docker compose build
-            return "$?"
+            case "$image" in
+                postgres:*) docker compose pull postgres ;;
+                *) build_needed=1 ;;
+            esac
         fi
     done
-    printf '%s\n' '本地已有当前版本的镜像，跳过构建。'
+    if [ -n "$build_needed" ]; then
+        docker compose build
+    else
+        printf '%s\n' '本地已有当前版本的镜像，跳过构建。'
+    fi
 }
 
 printf '应用与转码共用数据目录：%s\n' "$data_dir"
@@ -145,14 +152,30 @@ if [ -n "$source_dir" ] && [ "$source_dir" != "$data_dir" ]; then
         fail "旧 runtime 含 SQLite 日志文件。请确认原服务已停止，再用 --from 指定该目录：$source_dir"
     fi
     printf '将迁移数据库及全部媒体：%s → %s\n' "$source_dir" "$data_dir"
-    # Build first, then stop both writers and copy the whole SQLite and media directory as a unit.
+    # Cold file copy only. Never copy a running PostgreSQL data directory.
     ensure_images
     staging_dir=$(mktemp -d "$(dirname "$data_dir")/.zhixu-academy-migrate.XXXXXX")
     if [ -n "$old_dir" ]; then
         restart_containers=$running_containers
         docker compose stop media-worker academy
     fi
+    pg_id=$(docker compose ps --quiet postgres)
+    if [ -n "$pg_id" ]; then
+        restart_containers="$pg_id $restart_containers"
+        docker compose stop -t 120 postgres
+    fi
+    if [ -d "$source_dir/postgres" ]; then
+        [ -r "$source_dir/postgres" ] && [ -x "$source_dir/postgres" ] ||
+            fail '无法读取源数据库目录，请使用具备冷备份权限的账号。'
+        [ ! -e "$source_dir/postgres/postmaster.pid" ] ||
+            fail '源 PostgreSQL 尚未正常停止，已取消迁移。请核实数据库状态。'
+        if [ -n "$(ls -A "$source_dir/postgres")" ]; then
+            [ -s "$source_dir/postgres/PG_VERSION" ] && [ -s "$source_dir/postgres/global/pg_control" ] ||
+                fail '源 PostgreSQL 数据不完整，拒绝复制。'
+        fi
+    fi
     cp -pR "$source_dir/." "$staging_dir/"
+    [ ! -e "$staging_dir/postgres/postmaster.pid" ] || fail '迁移期间数据库已重新启动，已取消迁移。'
     has_database "$staging_dir" || fail '迁移副本缺少有效数据库。'
     : >"$staging_dir/.academy-volume"
     if [ -d "$data_dir" ]; then rmdir "$data_dir"; fi
@@ -165,10 +188,37 @@ else
     : >"$data_dir/.academy-volume"
 fi
 
+secret_dir="$data_dir/.secrets"
+mkdir -p "$secret_dir"
+chmod 700 "$secret_dir"
+if [ ! -e "$secret_dir/postgres" ]; then
+    # Persist a retry marker before changing the credentials of a pre-existing cluster.
+    if [ -d "$data_dir/postgres" ] && { [ ! -r "$data_dir/postgres" ] || [ -n "$(ls -A "$data_dir/postgres")" ]; }; then
+        : >"$secret_dir/rotate-postgres"
+    fi
+    password=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+    [ "${#password}" = 64 ] || fail '无法生成数据库密码。'
+    printf '%s\n' "$password" >"$secret_dir/postgres.new"
+    unset password
+    mv "$secret_dir/postgres.new" "$secret_dir/postgres"
+fi
+[ -s "$secret_dir/postgres" ] || fail '数据库密码文件为空，请从备份恢复。'
+chmod 600 "$secret_dir/postgres"
 mkdir -p "$data_dir/postgres"
+if [ -f "$secret_dir/rotate-postgres" ]; then
+    docker compose stop media-worker academy
+    docker compose up -d --no-build --pull never --wait postgres
+    # psql encrypts the password client-side. No secret in argv, SQL history or logs.
+    docker compose exec -T postgres sh -ec '
+        pw=$(cat /run/secrets/postgres)
+        printf "%s\n%s\n" "$pw" "$pw" | psql -X -U zhixu -d zhixu -v ON_ERROR_STOP=1 -c "\password zhixu"
+        PGPASSWORD="$pw" psql -X -h 127.0.0.1 -U zhixu -d zhixu -v ON_ERROR_STOP=1 -c "SELECT 1" >/dev/null
+    '
+    rm "$secret_dir/rotate-postgres"
+fi
 docker compose up -d --no-build --pull never --wait
 
 docker compose ps
 printf '知序学堂 %s 已启动 http://%s:%s/\n' "$ACADEMY_VERSION" "${configured_host:-127.0.0.1}" "${configured_port:-8765}"
 printf '首次启动会自动建库。数据目录里的 academy.sqlite3 会在库为空时导入。\n'
-printf '初始密码可运行 docker compose logs academy 查看。\n'
+printf '首次初始化后请安全读取 %s/initial-passwords/admin.txt，登录并修改密码。\n' "$data_dir"
