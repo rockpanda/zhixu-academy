@@ -92,7 +92,7 @@ def reset_account_password(db, actor, data):
 
 
 def save_account(db, actor, data):
-    require(all(isinstance(data[key], str) for key in ("id", "name", "dept", "role") if key in data),
+    require(all(isinstance(data[key], str) for key in ("id", "name", "dept", "role", "jobTitle") if key in data),
             "账号信息格式无效。")
     account = data.get("id", "").strip()
     require(ID.fullmatch(account) and account != "me", "账号限 1–80 位字母、数字、下划线或连字符。")
@@ -113,6 +113,8 @@ def save_account(db, actor, data):
 
     name = data.get("name", old["name"] if old else "").strip()
     department = data.get("dept", old["dept"] if old else "").strip()
+    job_title = data.get("jobTitle", old["job_title"] if old else "").strip()
+    require(len(job_title) <= 40 and all(ch.isprintable() for ch in job_title), "岗位最多填写 40 字。")
     if isinstance(data.get("roles"), list) or (isinstance(data.get("role"), str) and data.get("role")):
         roles = normalize_roles(data.get("roles", data.get("role")))
     elif old:
@@ -164,22 +166,22 @@ def save_account(db, actor, data):
 
     if old is None:
         db.execute(
-            "INSERT INTO users(id,name,dept,role,roles,managed_depts,salt,pw,must_change_password) VALUES(?,?,?,?,?,?,?,?,TRUE)",
-            (account, name, department, role, dumps(roles), dumps(managed), salt, digest),
+            "INSERT INTO users(id,name,dept,role,roles,managed_depts,salt,pw,job_title,must_change_password) VALUES(?,?,?,?,?,?,?,?,?,TRUE)",
+            (account, name, department, role, dumps(roles), dumps(managed), salt, digest, job_title),
         )
         audit(db, actor, "新增账号", account)
     else:
         db.execute(
-            """UPDATE users SET name=?,dept=?,role=?,roles=?,managed_depts=?,status=?,salt=?,pw=?,revision=revision+1
+            """UPDATE users SET name=?,dept=?,role=?,roles=?,managed_depts=?,status=?,salt=?,pw=?,job_title=?,revision=revision+1
             WHERE id=?""",
-            (name, department, role, dumps(roles), dumps(managed), status, salt, digest, account),
+            (name, department, role, dumps(roles), dumps(managed), status, salt, digest, job_title, account),
         )
         previous = load_roles(old)
         if password or (department, roles, managed, status) != (old["dept"], previous, load_managed_depts(old), old["status"]):
             db.execute("DELETE FROM sessions WHERE user_id=?", (account,))
         if status != old["status"]:
             audit(db, actor, {"active": "启用账号", "disabled": "停用账号", "removed": "移除账号"}[status], account)
-        if (name, department, roles, managed) != (old["name"], old["dept"], previous, load_managed_depts(old)):
+        if (name, department, roles, managed, job_title) != (old["name"], old["dept"], previous, load_managed_depts(old), old["job_title"]):
             audit(db, actor, "修改账号", account)
         if password:
             db.execute("UPDATE users SET must_change_password=TRUE WHERE id=?", (account,))

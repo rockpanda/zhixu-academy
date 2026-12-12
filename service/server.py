@@ -32,6 +32,7 @@ import operations
 import report_export
 import sso_dingtalk
 import task_admin
+import task_assign
 import wechat
 from pptx_preview import PreviewError, preview_pptx, read_picture
 
@@ -535,6 +536,10 @@ EXTRA_COMMANDS = {
 }
 
 def command(db,u,name,v):
+    if name == "task-assignment-preview":
+        return task_assign.preview(db, u, v)
+    if name == "task-assignment":
+        return task_assign.create(db, u, v)
     if name == "course-organize":
         return organize_courses(db,u,v)
     if name == "course-trash-settings":
@@ -577,7 +582,9 @@ def command(db,u,name,v):
         db.execute("UPDATE courses SET body=?,rev=rev+1 WHERE id=?", (dumps(course), course["id"]))
         audit(db, u, label, course["id"])
     elif name=="task":
-        require(has(u, ASSIGN),"无权指派任务。",403);_,c=course_row(db,v.get("course"))
+        require(has(u, ASSIGN),"无权指派任务。",403)
+        db.execute("SELECT id FROM courses WHERE id=? FOR UPDATE", (v.get("course"),))
+        _,c=course_row(db,v.get("course"))
         require(can_assign_course(u, c), "课程不在任务指派范围内。", 403)
         require(c["status"]=="已发布","课程尚未发布。");due=dt.date.fromisoformat(v.get("due",""));require(due.isoformat()>=today(),"截止日期已过。")
         require(isinstance(v.get("people"),list) and all(isinstance(p,str) for p in v["people"]),"请选择指派人员。")
@@ -591,17 +598,10 @@ def command(db,u,name,v):
         old=db.execute("SELECT body FROM tasks WHERE id=?",(key,)).fetchone()
         if old:
             require(json.loads(old[0])["creator"]==u["id"],"任务编号冲突。",409);return
-        led = managed_departments(u)
-        source = c.get("dept") if c.get("dept") in led else (led[0] if led else u["dept"])
         title = v.get("title", "")
         require(isinstance(title, str) and len(title.strip()) <= 100, "任务名称最多填写 100 字。")
-        task=dict(id=key,course=c["id"],title=title.strip() or c["title"],courseTitle=c["title"],
-                  due=due.isoformat(),people=ids,source=source,creator=u["id"],late=v.get("late") is True,
-                  state="active",revision=1,createdAt=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
-        db.execute("INSERT INTO tasks VALUES(?,?)",(key,dumps(task)))
-        for p in ids:
-            wechat.task_notice(db, p, "assigned", task, c)
-        audit(db,u,"指派",key)
+        task_assign.write_task(db, u, c, key, ids, dict(due=due.isoformat(), late=v.get("late") is True),
+                               title=title.strip() or c["title"])
     elif name=="remind":
         return task_admin.remind(db, u, v.get("id"))
     elif name=="task-change":
@@ -751,6 +751,8 @@ def routes(db,env):
             return json_reply(catalog_references(db, param("kind"), param("name")))
         if path=="/api/discussions":return json_reply(operations.course_discussions(db,u,course_row(db,param("course"))[1]))
         if path=="/api/quiz":return json_reply(assessment.quiz_view(db,u,course_row(db,param("course"))[1],param("edit")=="1"))
+        if path == "/api/task-assignment-options":
+            return json_reply(task_assign.options(db, u))
         if path == "/api/task-detail":
             return json_reply(task_admin.detail(db, u, param("task")))
         if path == "/api/task-pending.xlsx":

@@ -139,6 +139,10 @@ def initialize(url=None, demo=True, admin_password=None, media_root=None, *, res
             admin_pinned INTEGER NOT NULL DEFAULT 0, deleted_at TEXT
         );
         CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, body TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS assignment_batches (
+            actor TEXT NOT NULL, id TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL,
+            PRIMARY KEY(actor,id)
+        );
         CREATE TABLE IF NOT EXISTS records (
             person TEXT, course TEXT, chapter TEXT, body TEXT, PRIMARY KEY(person,course,chapter)
         );
@@ -268,6 +272,7 @@ def initialize(url=None, demo=True, admin_password=None, media_root=None, *, res
             ALTER TABLE sessions ADD COLUMN IF NOT EXISTS via_sso BOOLEAN NOT NULL DEFAULT FALSE;
             ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT NOT NULL DEFAULT '';
             ALTER TABLE users ADD COLUMN IF NOT EXISTS employee_no TEXT;
+            ALTER TABLE users ADD COLUMN IF NOT EXISTS job_title TEXT NOT NULL DEFAULT '';
             ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar BYTEA;
             ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_revision INTEGER NOT NULL DEFAULT 0;
             CREATE UNIQUE INDEX IF NOT EXISTS users_employee_no ON users (lower(employee_no));
@@ -490,7 +495,8 @@ def access_for(db, row):
 def public_account(row):
     roles = load_roles(row)
     return dict(id=row["id"], name=row["name"], dept=row["dept"], role=primary_role(roles),
-                roles=roles, managedDepts=managed_departments(row), status=row["status"], revision=row["revision"])
+                roles=roles, managedDepts=managed_departments(row), status=row["status"], revision=row["revision"],
+                jobTitle=row.get("job_title", ""))
 
 
 def catalog_manager(u, kind):
@@ -687,20 +693,40 @@ def local_id(u,p):
 def task_open(task):
     return task.get("state", "active") == "active"
 
-def task_completed(task, person, marks):
+def task_completed(task, person, marks, quiz_pass=None):
     if "results" in task:
         return task["results"].get(person, {}).get("state") == "done"
-    return bool(marks) and all(mark.get("done") and (
+    on_time = bool(marks) and all(mark.get("done") and (
         task["late"] or mark.get("completedAt", today()) <= task["due"]
     ) for mark in marks)
+    if not on_time or not task.get("quizRevision"):
+        return on_time
+    return bool(quiz_pass and (task["late"] or quiz_pass <= task["due"]))
 
-def completion(db,person,c,late,due):
-    marks={r["chapter"]:json.loads(r["body"]) for r in db.execute("SELECT chapter,body FROM records WHERE person=? AND course=?",(person,c["id"]))}
-    return task_completed({"late": late, "due": due}, person, [marks.get(ch["id"], {}) for ch in c["chapters"]])
+
+def task_quiz_passes(db, task, people):
+    if not task.get("quizRevision") or not people or "results" in task:
+        return {}
+    return {row["person"]: row["passed_on"] for row in db.execute(
+        """SELECT person,MIN(created) AS passed_on FROM quiz_attempts
+           WHERE course=? AND person=ANY(?) AND quiz_revision>=? AND passed=1 GROUP BY person""",
+        (task["course"], people, task["quizRevision"]))}
+
+
+def completion(db, person, course, late, due):
+    return task_completion(db, person, course, {"late": late, "due": due})
+
+
+def task_completion(db, person, course, task):
+    marks = {row["chapter"]: json.loads(row["body"]) for row in db.execute(
+        "SELECT chapter,body FROM records WHERE person=? AND course=?", (person, course["id"]))}
+    passed = task_quiz_passes(db, task, [person]).get(person)
+    return task_completed(task, person, [marks.get(ch["id"], {}) for ch in course["chapters"]], passed)
+
 
 def snapshot(db,u,reminder_days=(1,3)):
     roster={r["id"]:public_account(r) for r in db.execute(
-        "SELECT id,name,dept,role,roles,managed_depts,status,revision FROM users ORDER BY id"
+        "SELECT id,name,dept,role,roles,managed_depts,status,revision,job_title FROM users ORDER BY id"
     )}
     result=dict(role=u["role"],roles=u["roles"],grants=u["grants"],managedDepts=managed_departments(u),dataScope=u["scope"],permissions=u["permissions"],courses=[],edits={},
                 records={},tasks=[],fav=[],notes={},notices=[],touch={},managedTasks=[],assignable=[],courseStats={})
@@ -771,7 +797,7 @@ def snapshot(db,u,reminder_days=(1,3)):
         result["tasks"].append(item)
         included.update(ids)
         left=(dt.date.fromisoformat(t["due"])-due).days
-        if c and shared(u,c) and task_open(t) and u["id"] in ids and left in reminder_days and not completion(db,u["id"],c,t["late"],t["due"]):
+        if c and shared(u,c) and task_open(t) and u["id"] in ids and left in reminder_days and not task_completion(db,u["id"],c,t):
             from wechat import task_notice
             task_notice(db, u["id"], "due", t, c, left)
     if has(u, REPORT):
@@ -794,6 +820,17 @@ def snapshot(db,u,reminder_days=(1,3)):
             result["records"][":".join([local_id(u,person),c["id"],r["chapter"]])]=m
             if person==u["id"]:result["touch"][c["id"]]=max(result["touch"].get(c["id"],0),m.get("updated",0))
             included.add(person)
+    for task in result["tasks"]:
+        if "completedPeople" in task or not task.get("quizRevision"):
+            continue
+        people_ids = [u["id"] if person == "me" else person for person in task["people"]]
+        passes = task_quiz_passes(db, task, people_ids)
+        chapters = chapter_ids.get(task["course"], ())
+        task["completedPeople"] = [
+            person for person in task["people"] if task_completed(
+                task, person, [result["records"].get(":".join((person, task["course"], ch)), {}) for ch in chapters],
+                passes.get(u["id"] if person == "me" else person))
+        ]
     result["courseStats"] = {
         cid:dict(started=len(people), finished=sum(chapter_ids[cid] == done for done in people.values()))
         for cid,people in aggregate.items()

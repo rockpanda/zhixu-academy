@@ -518,6 +518,7 @@
  }
  function assignment(){
   if(!canAssign())return;
+  if(connected)return openBatchAssignment();
   const courses=S.courses.filter(c=>c.status==='已发布'&&(allAdmin()||c.visible==='全公司'||leadDepts().includes(c.visible)||leadDepts().includes(c.dept)));
   if(!courses.length){toast('请先发布一门课程');return}
   const assignable=S.assignable?new Set(S.assignable):null;
@@ -618,15 +619,17 @@
    }
    chapters.push(...counts);
   }
-  return {cs,ps,pairs,items,chapters}
+  const optionalTask=!!reportTask&&tasks.some(t=>t.required===false);
+  const metricPairs=pairs.filter(pair=>optionalTask||pair.t.required!==false);
+  return {cs,ps,pairs,metricPairs,optionalTask,items,chapters}
  }
  const percent=(n,d)=>d?Math.round(100*n/d)+'%':'—';
- function reportRows(d){const {cs,ps,items,pairs,chapters}=d;
+ function reportRows(d){const {cs,ps,items,metricPairs,optionalTask,chapters}=d;
   if(transient.report==='章节明细')return {heads:['课程','章节','开始人数','完成人数','未完成人数','未完成率'],
    rows:chapters.map(c=>[c.course,c.chapter,c.started,c.finished,c.started-c.finished,percent(c.started-c.finished,c.started)])};
   if(transient.report==='课程明细')return {heads:['课程','已开始人数','完成人数','课程完成率','学习分钟'],rows:cs.filter(c=>items.some(i=>i.c===c)).map(c=>{const s=items.filter(i=>i.c===c),done=s.filter(i=>i.pct===100).length,beg=s.filter(i=>i.started).length;return [c.title,beg,done,percent(done,beg),Math.round(s.reduce((n,i)=>n+i.sec,0)/6)/10]})};
-  if(transient.report==='人员明细')return {heads:['姓名','部门','课程','学习进度','必修任务完成 / 指派','学习分钟'],rows:items.map(i=>{const ts=pairs.filter(x=>x.c===i.c&&x.p===i.p);return [i.p[1],i.p[2],i.c.title,i.pct+'%',ts.length?ts.filter(x=>x.done).length+' / '+ts.length:'选修',Math.round(i.sec/6)/10]})};
-  return {heads:['部门','指派人次','完成人次','必修完成率','逾期未完成人次'],rows:[...new Set(ps.map(p=>p[2]))].map(dept=>{const ts=pairs.filter(x=>x.p[2]===dept),done=ts.filter(x=>x.done).length;return [dept,ts.length,done,percent(done,ts.length),ts.filter(x=>!x.done&&(!x.t.state||x.t.state==='active')&&days(x.t)<0).length]})}
+  if(transient.report==='人员明细')return {heads:['姓名','部门','课程','学习进度',optionalTask?'任务完成 / 指派':'必修任务完成 / 指派','学习分钟'],rows:items.map(i=>{const ts=metricPairs.filter(x=>x.c===i.c&&x.p===i.p);return [i.p[1],i.p[2],i.c.title,i.pct+'%',ts.length?ts.filter(x=>x.done).length+' / '+ts.length:'选修',Math.round(i.sec/6)/10]})};
+  return {heads:['部门','指派人次','完成人次',optionalTask?'任务完成率':'必修完成率','逾期未完成人次'],rows:[...new Set(ps.map(p=>p[2]))].map(dept=>{const ts=metricPairs.filter(x=>x.p[2]===dept),done=ts.filter(x=>x.done).length;return [dept,ts.length,done,percent(done,ts.length),ts.filter(x=>!x.done&&(!x.t.state||x.t.state==='active')&&days(x.t)<0).length]})}
  }
  function reportFilters(people) {
   const courses=reportable(), courseIds=new Set(courses.map(c=>c.id)), personIds=new Set(people.map(p=>p[0]));
@@ -656,11 +659,11 @@
  }
 
  function reportView(){
-  const data=reportData(), report=reportRows(data), tasks=data.pairs;
+  const data=reportData(), report=reportRows(data), tasks=data.metricPairs;
   const page=sliceList('report',report.rows,10);
   const stats=[
    ['学习人数',new Set(data.items.filter(i=>i.started).map(i=>i.p[0])).size],
-   ['必修完成率',percent(tasks.filter(t=>t.done).length,tasks.length)],
+   [data.optionalTask?'任务完成率':'必修完成率',percent(tasks.filter(t=>t.done).length,tasks.length)],
    ['已完成课程人次',data.items.filter(i=>i.pct===100).length],
    ['累计学习分钟',Math.round(data.items.reduce((n,i)=>n+i.sec,0)/6)/10]
   ];
@@ -678,7 +681,7 @@
    <div class="stats">${stats.map(([label,value])=>`<div class="stat"><small>${label}</small><strong>${value}</strong></div>`).join('')}</div>
    <div class="report-body">
     <section class="panel pad report-dept-panel">
-     <h2>部门任务完成率</h2>
+     <h2>${data.optionalTask?'部门任务完成率':'部门必修任务完成率'}</h2>
      <div class="report-dept-bars">${departments||'<p class="footnote">当前范围暂无部门数据。</p>'}</div>
      ${deptPage.footer}
      <p class="footnote">按指派人次统计。一个人在两项任务中分别计数，未获指派显示为「—」。</p>

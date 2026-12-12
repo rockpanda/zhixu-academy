@@ -298,23 +298,26 @@
    const label=closed?'已结束':done?'已完成':remaining(task);
    const tone=closed?'neutral':done?'success':days(task)<=2?'amber':'';
    const pct=closed?(task.myTaskProgress??0):progress(c);
+   const missed=!closed&&days(task)<0&&!task.late&&!done;
+   const quizPending=task.quizRevision&&!closed&&!done&&!missed&&pct===100;
    return `<div class="row"><span class="badgeicon">${ic('task')}</span>
     <div class="grow"><h3>${esc(title)} ${chip(label,tone)}</h3>
-     <p>${title!==c.title?`${esc(c.title)} · `:''}${esc(task.source)} 指派 · ${esc(task.due)} 截止 · ${closed?'结束时进度':'进度'} ${pct}%</p>
-     ${!closed&&days(task)<0&&!task.late&&!done?'<p class="urgenttxt">仍可学习，本任务已停止计入完成。</p>':''}
-    </div>${linkBtn(closed?'查看课程':done?'复习课程':'去学习',courseLink(c))}</div>`;
+     <p>${title!==c.title?`${esc(c.title)} · `:''}${task.required===false?'选修':'必修'} · ${esc(task.source)} 指派 · ${esc(task.due)} 截止 · ${closed?'结束时进度':'进度'} ${pct}%</p>
+     ${task.quizRevision?'<p>完成全部章节并通过课程测验</p>':''}
+     ${missed?'<p class="urgenttxt">仍可学习，本任务已停止计入完成。</p>':''}
+    </div>${quizPending?btn('去测验','quiz-open','task',false,`data-id="${esc(c.id)}"`):linkBtn(closed?'查看课程':done?'复习课程':'去学习',courseLink(c))}</div>`;
   }).join('');
-  return cardHead('学习任务','按截止时间安排必修课程。')+
+  return cardHead('学习任务','按截止时间安排已指派的课程。')+
    `<div class="tabbar">${tabs.map(label=>`<button class="tab ${label===tab?'sel':''}" data-act="task-tab" data-val="${label}">${label} (${groups[label].length})</button>`).join('')}</div>
     <div class="panel pad">${entries||empty('当前没有此状态的学习任务。')}</div>`;
  }
  function detailView(id){const c=course(id);if(!visible(c))return empty(c?.status==='已下架'?'该课程已下架。':'该课程暂不可访问。',linkBtn('返回课程中心',href('courses')));
- const t=myTask(c),pc=progress(c);return cardHead(c.title,`${c.category} · ${c.dept} 发布`,linkBtn('课程中心',href('courses'),'back'))+`<div class="split"><div class="panel pad"><div class="detailhead"><div class="detailart">${courseArt(c)}</div><div class="grow">${chip(t?'必修课程':'选修课程')}<h2>课程概览</h2><p>${esc(c.intro)}</p><p class="footnote">${esc(c.author)} 主讲 · ${c.chapters.length} 个章节 · ${S.courseStats?.[c.id]?.started??people.filter(p=>learnt(c,p[0])).length} 人已开始</p>
+ const t=courseTask(c),pc=progress(c);return cardHead(c.title,`${c.category} · ${c.dept} 发布`,linkBtn('课程中心',href('courses'),'back'))+`<div class="split"><div class="panel pad"><div class="detailhead"><div class="detailart">${courseArt(c)}</div><div class="grow">${chip(myTask(c)?'必修课程':'选修课程')}<h2>课程概览</h2><p>${esc(c.intro)}</p><p class="footnote">${esc(c.author)} 主讲 · ${c.chapters.length} 个章节 · ${S.courseStats?.[c.id]?.started??people.filter(p=>learnt(c,p[0])).length} 人已开始</p>
  ${c.tags?.length?`<div class="chips">${c.tags.map(t=>chip(t,'neutral')).join('')}</div>`:''}</div></div><div class="tabbar tabsection">${['课程介绍','章节目录'].map(v=>`<button class="tab ${transient.detailTab===v?'sel':''}" data-act="detail-tab" data-val="${v}">${v}</button>`).join('')}</div>${transient.detailTab==='课程介绍'?`<h3>你将学到</h3><ul class="listplain">${c.chapters.map(ch=>`<li>${esc(ch.title)}</li>`).join('')}</ul><p class="prompt">视频需观看 ${c.threshold}% 的有效片段。课件需逐页阅读，每页至少停留 ${c.dwell} 秒。全部章节达标后，课程自动完成。</p>`:c.chapters.map((ch,i)=>`<a class="row" href="${href('learn',id,ch.id)}"><span class="tileicon">${ic(ch.kind==='video'?'video':'ppt')}</span><div class="grow"><b>${i+1}. ${esc(ch.title)}</b><p>${ch.kind==='video'?'视频 · '+time(ch.duration||0):'课件 · '+ch.slides.length+' 页'}</p></div>${chip(mark(id,ch.id).done?'已完成':'去学习',mark(id,ch.id).done?'success':'neutral')}</a>`).join('')}</div><aside class="panel pad sticky course-detail-progress">
    <div class="course-progress-heading"><h2>学习进度</h2><strong>${pc}%</strong></div>
    <div class="track" role="progressbar" aria-label="课程学习进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pc}"><i style="width:${pc}%"></i></div>
    <div class="course-progress-task">${t?`<p class="footnote">${esc(t.source)} 指派 · ${esc(t.due)} 截止</p>
-    <p class="footnote">${taskDone(t)?'任务已完成':remaining(t)}</p>`:'<p class="footnote">自主选修 · 无截止日期</p>'}</div>
+    <p class="footnote">${taskDone(t)?'任务已完成':remaining(t)}${t.quizRevision?' · 需通过测验':''}</p>`:'<p class="footnote">自主选修 · 无截止日期</p>'}</div>
    ${linkBtn(pc===100?'复习课程':learnt(c)?'继续学习':'开始学习',learnLink(c),'play',true)}
    ${platformEnabled()?`<div class="actions course-social-actions">${btn('课程测验','quiz-open','task',false,`data-id="${esc(id)}"`)}</div>`:''}
   </aside></div>`}

@@ -23,7 +23,7 @@
   const users = S.accounts.filter(u =>
    (!role || (role==='普通用户'?(u.roles||[u.role]).every(item=>item==='普通用户'):(u.roles||[u.role]).includes(role))) && (!dept || u.dept===dept) &&
    (!status || (status==='current' ? u.status!=='removed' : u.status===status)) &&
-   (!query.trim() || [u.name,u.id].some(value=>value.toLowerCase().includes(query.trim().toLowerCase())))
+   (!query.trim() || [u.name,u.id,u.jobTitle||''].some(value=>value.toLowerCase().includes(query.trim().toLowerCase())))
   );
   const page = sliceList('users',users,12,'人');
   const deptChoices=[['', '所属部门'],...depts.map(d=>[d,d])];
@@ -44,7 +44,7 @@
    ].join('');
    const name=`<strong>${esc(u.name)}</strong>${self?' <small class="meta">当前账号</small>':''}
     <small class="account-id">${esc(u.id)}</small>`;
-   const department=esc(u.dept)+((u.roles||[]).some(departmentScopedRole)?
+   const department=esc(u.dept)+(u.jobTitle?`<small class="account-id">${esc(u.jobTitle)}</small>`:'')+((u.roles||[]).some(departmentScopedRole)?
      `<small class="account-id">管辖 ${esc((u.managedDepts||[u.dept]).join('、'))}</small>`:'');
    return `<tr role="row">
     ${listCell('',name)}${listCell('所属部门',department)}
@@ -63,7 +63,7 @@
     ${sectionHead(`用户列表 <span class="count">${users.length}</span>`)}
     <div class="list-toolbar-actions">
      <div class="list-search">
-      <input name="query" value="${esc(query)}" placeholder="搜索姓名或账号" aria-label="搜索姓名或账号">
+      <input name="query" value="${esc(query)}" placeholder="搜索姓名、账号或岗位" aria-label="搜索姓名、账号或岗位">
      </div>
      ${btn('新增用户','account-add','plus',true)}
     </div>
@@ -81,6 +81,7 @@
     <label class="field">登录账号<input name="id" maxlength="80" pattern="[a-zA-Z0-9_\\-]{1,80}" value="${esc(user?.id)}" autocomplete="off" ${user?'readonly':'required autofocus'}></label>
     <label class="field">姓名<input name="name" maxlength="30" required value="${esc(user?.name)}" ${user?'autofocus':''}></label>
     <label class="field">所属部门<select name="dept" required>${departmentOptions}</select></label>
+    <label class="field">岗位<input name="jobTitle" maxlength="40" value="${esc(user?.jobTitle)}" placeholder="用于按岗位指派"></label>
    </div>
    <fieldset class="permission-options choice-grid">
     <legend>角色</legend>

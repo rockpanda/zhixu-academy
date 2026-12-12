@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from math import floor
 from xml.sax.saxutils import escape
 
-from model import REPORT, audit, can_report, dumps, has, permission_covers_person, require, task_completed, task_open, today
+from model import REPORT, audit, can_report, dumps, has, permission_covers_person, require, task_completed, task_open, task_quiz_passes, today
 
 
 def _xml(text):
@@ -157,13 +157,15 @@ def build_report(db, user, tab="部门汇总", dept="", course="", task="", star
         c = next((x for x in courses if x["id"] == t.get("course")), None)
         if not c:
             continue
-        for person_id in t.get("people") or []:
+        roster = [person for person in t["people"] if person in allowed_people]
+        passes = task_quiz_passes(db, t, roster)
+        for person_id in roster:
             person = next((p for p in people if p[0] == person_id), None)
             if not person:
                 continue
             # Task eligibility uses the deadline and historical completion, even outside the study window.
             marks = [all_records.get((person_id, c["id"], ch["id"]), {}) for ch in c["chapters"]]
-            done = task_completed(t, person_id, marks)
+            done = task_completed(t, person_id, marks, passes.get(person_id))
             pairs.append({"p": person, "c": c, "t": t, "done": done})
 
     items = []
@@ -186,6 +188,10 @@ def build_report(db, user, tab="部门汇总", dept="", course="", task="", star
                 items.append({"c": c, "p": p, "pct": pct, "sec": sec, "started": started})
         chapters.extend(counts)
 
+    optional_task = bool(task and any(t.get("required") is False for t in tasks))
+    metric_pairs = [pair for pair in pairs if optional_task or pair["t"].get("required", True)]
+    completion_label = "任务完成率" if optional_task else "必修完成率"
+    person_label = "任务完成 / 指派" if optional_task else "必修任务完成 / 指派"
     if tab == "章节明细":
         heads = ["课程", "章节", "开始人数", "完成人数", "未完成人数", "未完成率"]
         rows = [
@@ -204,20 +210,20 @@ def build_report(db, user, tab="部门汇总", dept="", course="", task="", star
             done = sum(1 for i in subset if i["pct"] == 100)
             rows.append([c["title"], begun, done, _percent(done, begun), floor(sum(i["sec"] for i in subset) / 6 + 0.5) / 10])
     elif tab == "人员明细":
-        heads = ["姓名", "部门", "课程", "学习进度", "必修任务完成 / 指派", "学习分钟"]
+        heads = ["姓名", "部门", "课程", "学习进度", person_label, "学习分钟"]
         rows = []
         for i in items:
-            ts = [x for x in pairs if x["c"]["id"] == i["c"]["id"] and x["p"][0] == i["p"][0]]
+            ts = [x for x in metric_pairs if x["c"]["id"] == i["c"]["id"] and x["p"][0] == i["p"][0]]
             rows.append([
                 i["p"][1], i["p"][2], i["c"]["title"], f'{i["pct"]}%',
                 f'{sum(1 for x in ts if x["done"])} / {len(ts)}' if ts else "选修",
                 floor(i["sec"] / 6 + 0.5) / 10,
             ])
     else:
-        heads = ["部门", "指派人次", "完成人次", "必修完成率", "逾期未完成人次"]
+        heads = ["部门", "指派人次", "完成人次", completion_label, "逾期未完成人次"]
         rows = []
         for department in sorted({p[2] for p in people}):
-            ts = [x for x in pairs if x["p"][2] == department]
+            ts = [x for x in metric_pairs if x["p"][2] == department]
             done = sum(1 for x in ts if x["done"])
             overdue = sum(1 for x in ts if not x["done"] and task_open(x["t"]) and x["t"].get("due", "9999") < today())
             rows.append([department, len(ts), done, _percent(done, len(ts)), overdue])

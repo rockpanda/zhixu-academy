@@ -2,7 +2,7 @@
 import json
 
 from model import (ID, PUBLISH, audit, completion, course_row, dumps, has, owns_scope, require, shared,
-                   today)
+                   task_open, today)
 from operations import text
 
 
@@ -13,9 +13,15 @@ def quiz_row(db, course):
 def save_quiz(db, user, data):
     _, course = course_row(db,data.get("course"))
     require(owns_scope(user,course) and has(user,PUBLISH), "无权维护该课程测验。",403)
+    db.execute("SELECT id FROM courses WHERE id=? FOR UPDATE", (course["id"],))
     row = quiz_row(db,course["id"])
     require(data.get("revision") == (row["revision"] if row else 0),"测验已更新，请刷新。",409)
     enabled = data.get("enabled") is True
+    if row and not enabled and json.loads(row["body"]).get("enabled"):
+        assigned = (json.loads(r["body"]) for r in db.execute(
+            "SELECT body FROM tasks WHERE body::jsonb->>'course'=?", (course["id"],)))
+        require(not any(task_open(task) and task.get("quizRevision") for task in assigned),
+                "仍有进行中的任务要求通过该测验。请先结束任务。", 409)
     mark = data.get("passing")
     attempts = data.get("maxAttempts")
     require(type(mark) is int and 1<=mark<=100 and type(attempts) is int and 1<=attempts<=50,

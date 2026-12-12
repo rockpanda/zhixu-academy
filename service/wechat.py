@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from cryptography.fernet import Fernet, InvalidToken
 
 import weixin
-from model import Problem, access_for, completion, dumps, notify, require, shared, task_open, today
+from model import Problem, access_for, dumps, notify, require, shared, task_completion, task_open, today
 
 KEY = ".secrets/wechat.key"
 ENABLED = os.environ.get("ACADEMY_WECHAT_NOTICES") == "1"
@@ -226,7 +226,7 @@ def schedule_due(db):
         if not task_open(task):
             continue
         for user in db.execute("SELECT * FROM users WHERE id=ANY(?) AND status='active'", (task["people"],)):
-            if shared(access_for(db, user), course) and not completion(db, user["id"], course, task["late"], task["due"]):
+            if shared(access_for(db, user), course) and not task_completion(db, user["id"], course, task):
                 task_notice(db, user["id"], "due", task, course, dates[task["due"]])
 
 
@@ -246,7 +246,7 @@ def applicable(db, row):
     if not course_row or not user:
         return False
     course = json.loads(course_row["body"])
-    return shared(access_for(db, user), course) and not completion(db, row["person"], course, task["late"], task["due"])
+    return shared(access_for(db, user), course) and not task_completion(db, row["person"], course, task)
 
 
 def message(row):

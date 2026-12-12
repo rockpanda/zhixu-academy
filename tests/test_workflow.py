@@ -220,6 +220,94 @@ class PilotWorkflow(unittest.TestCase):
             with self.assertRaises(weixin.WeixinError):
                 weixin.trusted_origin(origin)
 
+    def test_batch_assignment_preview_scope_deduplication_and_replay(self):
+        from contextlib import closing
+        from model import database
+
+        for person in ("admin", "manager", "student", "engineer"):
+            self.login(person)
+        state = self.state("admin")
+        for account in ("student", "engineer"):
+            user = next(row for row in state["accounts"] if row["id"] == account)
+            self.post("admin", "account", dict(id=account, revision=user["revision"], jobTitle="顾问"))
+            self.login(account)
+        with closing(database()) as db, db:
+            course = json.loads(db.execute("SELECT body FROM courses WHERE id='ops'").fetchone()[0])
+            db.execute("UPDATE courses SET body=? WHERE id='ops'", (json.dumps(dict(course, visible="解决方案部")),))
+
+        status, _, body = self.req("/api/task-assignment-options", "manager")
+        self.assertEqual(status, 200)
+        options = json.loads(body)
+        self.assertNotIn("engineer", [person["id"] for person in options["people"]])
+        self.assertIn("顾问", [person["jobTitle"] for person in options["people"]])
+        self.assertEqual(self.req("/api/task-assignment-options", "student")[0], 403)
+        self.post("student", "task-assignment-preview", {}, 403)
+        selection = dict(courses=["ops", "cloud", "cloud"], departments=["解决方案部"], jobs=["顾问"],
+                         people=["student", "engineer", "student"], title="顾问入门", due=today(),
+                         required=False, late=False)
+        self.post("manager", "task-assignment-preview", selection, 409)
+        preview = self.post("admin", "task-assignment-preview", selection)
+        self.assertEqual((preview["selectedPeople"], preview["people"], preview["assignments"]), (2, 2, 2))
+        counts = {item["id"]: (item["assigned"], item["duplicate"], item["unavailable"]) for item in preview["courses"]}
+        self.assertEqual(counts, {"cloud": (2, 0, 0), "ops": (0, 1, 1)})
+        request = dict(selection, token=preview["token"], id="test-batch")
+        self.post("admin", "task-assignment", dict(request, late=True), 409)
+        outcome = self.post("admin", "task-assignment", request)
+        self.assertEqual(self.post("admin", "task-assignment", request), outcome)
+        task_id, = outcome["tasks"]
+        student = self.state("student")
+        task = next(item for item in student["tasks"] if item["id"] == task_id)
+        self.assertEqual((task["course"], task["required"], task["late"]), ("cloud", False, False))
+        self.assertEqual(len([notice for notice in student["notices"] if "顾问入门" in notice["body"]]), 1)
+        self.post("admin", "task-assignment", dict(request, id="stale-batch"), 409)
+        self.assertEqual(self.post("admin", "task-assignment-preview", selection)["assignments"], 0)
+
+    def test_quiz_task_progress_reporting_and_reminders_share_completion_rule(self):
+        from contextlib import closing
+        from datetime import date, timedelta
+        from model import database
+        import xml.etree.ElementTree as ET
+
+        for person in ("admin", "student"):
+            self.login(person)
+        selection = dict(courses=["cloud"], people=["student"], title="课后测验任务", criterion="quiz",
+                         required=False, late=False, due=(date.fromisoformat(today()) + timedelta(days=1)).isoformat())
+        self.post("admin", "task-assignment-preview", selection, 409)
+        quiz = dict(course="cloud", revision=0, passing=80, maxAttempts=3, enabled=True,
+                    questions=[dict(type="boolean", prompt="完成课程", options=["正确", "错误"], answers=[0])])
+        self.post("admin", "quiz", quiz)
+        preview = self.post("admin", "task-assignment-preview", selection)
+        key, = self.post("admin", "task-assignment", dict(selection, token=preview["token"], id="quiz-batch"))["tasks"]
+        self.post("admin", "quiz", dict(quiz, revision=1, enabled=False), 409)
+        route = "/api/task-detail?task=" + key
+        with closing(database()) as db, db:
+            course = json.loads(db.execute("SELECT body FROM courses WHERE id='cloud'").fetchone()[0])
+            for chapter in course["chapters"]:
+                db.execute("INSERT INTO records VALUES(?,?,?,?)",
+                           ("student", "cloud", chapter["id"], json.dumps(dict(done=True, completedAt=today()))))
+        detail = lambda: json.loads(self.req(route, "admin")[2])
+        self.assertEqual((detail()["people"][0]["state"], detail()["people"][0]["percent"]), ("started", 100))
+        self.post("student", "take-quiz", dict(course="cloud", revision=1, attempt="failed-quiz", answers=[[1]]))
+        self.assertEqual(detail()["people"][0]["state"], "started")
+        self.post("admin", "remind", dict(id=key))
+        self.post("student", "take-quiz", dict(course="cloud", revision=1, attempt="passed-quiz", answers=[[0]]))
+        self.assertEqual(detail()["people"][0]["state"], "done")
+        self.assertEqual(next(t for t in self.state("student")["tasks"] if t["id"] == key)["completedPeople"], ["me"])
+
+        for path, expected in (("/api/report.xlsx?course=cloud", ["0", "0", "—"]),
+                               ("/api/report.xlsx?task=" + key, ["1", "1", "100%"])):
+            status, _, body = self.req(path, "admin")
+            self.assertEqual(status, 200)
+            with ZipFile(io.BytesIO(body)) as workbook:
+                sheet = ET.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+            rows = [[next(cell.itertext()) for cell in row] for row in sheet.findall(".//{*}row")]
+            self.assertEqual(next(row for row in rows[1:] if row[0] == "解决方案部")[1:4], expected)
+
+        with closing(database()) as db, db:
+            db.execute("UPDATE quiz_attempts SET created=? WHERE id='passed-quiz'",
+                       ((date.fromisoformat(selection["due"]) + timedelta(days=1)).isoformat(),))
+        self.assertEqual(detail()["people"][0]["state"], "started")
+
     def test_task_roster_and_export_respect_permissions(self):
         from contextlib import closing
         from model import database
@@ -917,7 +1005,7 @@ class PilotWorkflow(unittest.TestCase):
         def account():
             return next(a for a in self.state("admin")["accounts"] if a["id"] == key)
 
-        self.assertEqual(set(account()), {"id", "name", "dept", "role", "roles", "managedDepts", "status", "revision"})
+        self.assertEqual(set(account()), {"id", "name", "dept", "role", "roles", "managedDepts", "status", "revision", "jobTitle"})
         self.assertEqual(account()["roles"], ["普通用户"])
         self.assertEqual(account()["managedDepts"], ["解决方案部"])
         self.creds[key] = original

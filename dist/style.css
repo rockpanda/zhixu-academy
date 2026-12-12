@@ -4381,3 +4381,37 @@ dialog:has(.library-pick-list) .dialogbody {
   .task-date-filters { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); }
   .task-date-filters input { width: 100%; padding-inline: 8px; }
 }
+
+/* Batch assignment form */
+dialog:has(#batch-assign-form) { width: min(740px, calc(100% - 28px)); }
+.batch-fields, .batch-choices { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.batch-columns { display: grid; gap: 12px; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.batch-choices legend { padding: 0; margin-bottom: 6px; font-weight: 650; font-size: 13px; }
+.batch-search { margin: 0 0 6px; width: 100%; }
+.batch-choices-list {
+ max-height: 142px; overflow: auto; overscroll-behavior: contain;
+ border: 1px solid var(--line); border-radius: 10px; background: #fff;
+}
+.batch-choices-list:empty { display: none; }
+.batch-choice { display: flex; align-items: flex-start; gap: 8px; padding: 6px 9px; font-size: 13px; overflow-wrap: anywhere; }
+.batch-choice[hidden] { display: none; }
+.batch-choice:hover, .batch-choice:has(input:checked) { background: rgba(252,79,6,.07); }
+.batch-choice input { flex: none; accent-color: #fc4f06; }
+.batch-choice small { display: block; }
+.batch-empty { padding: 6px 0; }
+.batch-audience { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; }
+.batch-audience summary { cursor: pointer; font-size: 13px; font-weight: 650; }
+.batch-audience .batch-columns { margin-top: 8px; }
+.batch-rules { gap: 8px 12px; margin-top: 12px; }
+.batch-rules .field { margin: 0; }
+.batch-checks { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 14px; }
+.batch-preview { margin-top: 12px; padding: 10px 12px; background: rgba(252,79,6,.07); border-radius: 10px; }
+.batch-preview ul { list-style: none; padding: 0; margin: 6px 0; max-height: 135px; overflow: auto; }
+.batch-preview li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 4px 0; }
+.batch-error { margin-top: 8px; }
+.batch-actions { margin-top: 12px; justify-content: flex-end; }
+.batch-selection { margin-right: auto; }
+@media (max-width: 560px) {
+ .batch-columns, .batch-rules { grid-template-columns: minmax(0,1fr); }
+ .batch-selection { flex-basis: 100%; }
+}

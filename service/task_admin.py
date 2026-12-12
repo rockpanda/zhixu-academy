@@ -5,7 +5,7 @@ from datetime import date, datetime, timezone
 import wechat
 from model import (
     audit, can_manage_task, dumps, notify, require, shared, task_completed,
-    task_open, today,
+    task_open, task_quiz_passes, today,
 )
 from operations import settings
 from report_export import workbook_bytes
@@ -58,12 +58,13 @@ def task_results(db, task, course):
                           (task["course"], task["people"])):
         records.setdefault(row["person"], {})[row["chapter"]] = json.loads(row["body"])
     dwell = settings(db)["dwell"] or 1
+    passes = task_quiz_passes(db, task, task["people"])
     chapters = course["chapters"]
     results = {}
     for person in task["people"]:
         by_chapter = records.get(person, {})
         marks = [by_chapter.get(c["id"], {}) for c in chapters]
-        complete = task_completed(task, person, marks)
+        complete = task_completed(task, person, marks, passes.get(person))
         percent = int(100 * sum(chapter_fraction(ch, mark, dwell) for ch, mark in zip(chapters, marks)) / len(chapters)) if chapters else 0
         results[person] = {"state": "done" if complete else "started" if any(marks) else "new", "percent": percent}
     return results

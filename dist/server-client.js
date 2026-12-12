@@ -132,8 +132,6 @@
   window.addEventListener('hashchange',()=>{const seq=++refreshSeq;const route=current()[0];if(['editor','learn'].includes(route))return;setTimeout(async()=>{try{await studyQueue;const s=await requestJson('/api/state');if(seq!==refreshSeq||dlg.open||document.querySelector('#profile-form[data-dirty], #role-form[data-dirty], #login-copy-form[data-dirty]')||['learn','editor'].includes(current()[0]))return;applySnapshot(s);render()}catch(e){toast(e.message)}},0)});
   window.addEventListener('online',retryStudy);
   setInterval(retryStudy,15000);
-  document.addEventListener('submit',async e=>{const form=e.target;if(form.id!=='assign-form')return;e.preventDefault();e.stopImmediatePropagation();if(locked)return;locked=true;
-   try{const fd=new FormData(form);const args={id:form.dataset.requestId||(form.dataset.requestId=uid()),course:fd.get('course'),title:fd.get('title')||'',people:fd.getAll('people'),due:fd.get('due'),late:fd.has('late')};await post('task',args);await updateServerView();toast('学习任务已指派，站内通知已送达')}catch(err){toast(err.message)}finally{locked=false}},true);
   document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act;
    if(!['logout','publish','save-draft','confirm-unpublish','republish','publish-reviewed','apply-course-operation','remind','toggle-featured','read','read-all'].includes(a))return;
    e.preventDefault();e.stopImmediatePropagation();if(locked)return;locked=true;

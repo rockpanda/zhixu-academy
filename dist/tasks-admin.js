@@ -48,7 +48,8 @@ function assignView() {
   const ratio=task.people.length?Math.round(100*finished/task.people.length):0;
   const title=assignmentTitle(task);
   const courseName=course(task.course)?.title||task.courseTitle;
-  const taskLink=`<a class="assignment-name" href="${href('assign',task.id)}">${esc(title)}</a>${courseName&&title!==courseName?`<small>${esc(courseName)}</small>`:''}`;
+  const rules=[task.required===false?'选修':'必修',task.quizRevision?'需通过测验':''].filter(Boolean).join(' · ');
+  const taskLink=`<a class="assignment-name" href="${href('assign',task.id)}">${esc(title)}</a>${courseName&&title!==courseName?`<small>${esc(courseName)}</small>`:''}<small>${rules}</small>`;
   const audience=`<strong>${task.people.length} 人</strong>${deptLabel?`<small title="${esc(departments.join('、'))}">${esc(deptLabel)}</small>`:''}`;
   const movement=`<span class="deadline ${phase}">${esc(task.due)}</span>`;
   return `<tr role="row">
@@ -128,7 +129,7 @@ function renderTaskDetail(panel,task) {
  const rows=page.items.map(person=>`<tr role="row">
   ${listCell('',`<strong>${esc(person.name)}</strong>`)}
   ${listCell('部门',esc(person.dept||'—'))}
-  ${listCell('学习进度',bar(person.percent)+(person.state==='started'&&person.percent===100?'<small>未达到任务期限要求</small>':''))}
+  ${listCell('学习进度',bar(person.percent)+(person.state==='started'&&person.percent===100?`<small>${task.quizRevision?'未达到测验或截止日期要求':'未达到任务期限要求'}</small>`:''))}
   ${listCell('',person.available?chip('可学习','success'):chip('当前不可学习','neutral'))}
  </tr>`).join('');
  const last=task.remindedAt?new Date(task.remindedAt).toLocaleString('zh-CN',{
@@ -137,7 +138,7 @@ function renderTaskDetail(panel,task) {
  panel.innerHTML=`<section class="panel pad task-summary">
    <div class="task-summary-head">
     <div><div class="actions"><h2>任务概况</h2>${phaseChip(phase)}</div>
-     <p class="footnote">${esc(task.source)} 指派 · ${esc(task.due)} 截止 · ${task.late?'允许逾期完成':'逾期完成不计入任务'}</p>
+     <p class="footnote">${task.required===false?'选修':'必修'} · ${task.quizRevision?'需通过测验 · ':''}${esc(task.source)} 指派 · ${esc(task.due)} 截止 · ${task.late?'允许逾期完成':'逾期完成不计入任务'}</p>
      ${last?`<p class="footnote">上次催办 ${esc(last)}</p>`:''}
      ${!taskOpen(task)?'<p class="footnote">以下为任务关闭时保留的进度。</p>':''}
     </div>

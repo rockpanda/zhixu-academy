@@ -161,7 +161,11 @@
  const days=t=>Math.round((Date.parse(t.due+'T00:00:00Z')-Date.parse(day()+'T00:00:00Z'))/86400000);
  const remaining=t=>days(t)<0?`逾期 ${-days(t)} 天`:days(t)===0?'今日截止':`剩余 ${days(t)} 天`;
  const taskDone=(t,p='me')=>{if(t.completedPeople)return t.completedPeople.includes(p);const c=course(t.course);if(!c||progress(c,p)<100)return false;const finished=c.chapters.map(ch=>mark(c.id,ch.id,p).completedAt||day()).sort().at(-1);return t.late||finished<=t.due};
- const myTask=c=>mine().find(t=>taskOpen(t)&&t.course===c.id&&!taskDone(t))||mine().find(t=>taskOpen(t)&&t.course===c.id);
+ const courseTask=(c,requiredOnly=false)=>{
+  const tasks=mine().filter(t=>taskOpen(t)&&t.course===c.id&&(!requiredOnly||t.required!==false));
+  return tasks.find(t=>!taskDone(t))||tasks[0];
+ };
+ const myTask=c=>courseTask(c,true);
  const notice=(title,body)=>S.notices.unshift({id:uid(),title,body,read:false,date:day()});
  let transient={hero:0,rec:'全部',group:'进行中',task:'待完成',q:'',cat:'',tag:'',st:'',required:'',dept:'',sort:'最新发布',learnTab:'笔记',detailTab:'课程介绍',report:'部门汇总',reportDept:'',reportCourse:'',reportTask:'',steps:0};
  let cleanup=()=>{},timer;
