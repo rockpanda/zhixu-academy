@@ -10,6 +10,12 @@
  function listCell(label,content,attrs=''){
   return `<td role="cell" ${attrs}>${label?`<span class="mobile-cell-label" aria-hidden="true">${esc(label)}</span>`:''}<div class="mobile-cell-content">${content}</div></td>`;
  }
+ // A record keeps one full-width title, labelled details and an optional action.
+ function recordTable(head,rows,withActions=false){
+  const body=rows.map(row=>`<tr role="row">${row.map((value,i)=>
+   listCell(i===0||withActions&&i===head.length-1?'':head[i],value)).join('')}</tr>`).join('');
+  return table(head,body,'mobile-records'+(withActions?' has-actions':''));
+ }
  function newDraft(){return {id:uid(),art:'cloud',title:'',category:subjects.includes('技术研发')?'技术研发':subjects[0],author:displayName,owner:'me',dept:myDept,intro:'',chapters:[],tags:[],visible:'全公司',threshold:S.siteSettings?.threshold||90,dwell:S.siteSettings?.dwell||2,download:false,status:'草稿',date:day(),version:0}}
  function courseStatus(course,includeRevision=true) {
   const tone=course.status==='待审核'?'amber':course.status==='已发布'?'success':'neutral';
@@ -128,13 +134,12 @@
   if(!courses.length)return empty('回收站暂无课程。');
   const page=sliceList('course-trash',courses,12,'门');
   const when=new Intl.DateTimeFormat('zh-CN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Shanghai'});
-  const rows=page.items.map(c=>`<tr>
-   <td><b>${esc(c.title)}</b></td>
-   <td>${esc(c.dept)}</td><td>${courseStatus(c)}</td><td>${esc(when.format(new Date(c.deletedAt)))}</td>
-   <td>${rowActions(c.title,`${btn('恢复','apply-course-operation','',false,`data-operation="restore" data-id="${esc(c.id)}"`)}
-    ${canPurgeCourses()?btn('永久删除','course-purge','trash',false,`data-id="${esc(c.id)}" data-danger`):''}`)}</td>
-  </tr>`).join('');
-  return `<section class="panel pad">${table(['课程名称','发布部门','原状态','删除时间','操作'],rows)}${page.footer}</section>`;
+  const rows=page.items.map(c=>[
+   `<b>${esc(c.title)}</b>`,esc(c.dept),courseStatus(c),esc(when.format(new Date(c.deletedAt))),
+   rowActions(c.title,btn('恢复','apply-course-operation','',false,`data-operation="restore" data-id="${esc(c.id)}"`)+
+    (canPurgeCourses()?btn('永久删除','course-purge','trash',false,`data-id="${esc(c.id)}" data-danger`):''))
+  ]);
+  return `<section class="panel pad">${recordTable(['课程名称','发布部门','原状态','删除时间','操作'],rows,true)}${page.footer}</section>`;
  }
 
  function confirmCourseDelete(c) {
@@ -538,7 +543,7 @@
       <span id="assignee-summary">请选择人员</span>${ic('down')}
      </summary>
      <div class="assignee-options">
-      <div class="filter-query">${ic('search')}<input type="search" aria-label="搜索指派人员" placeholder="搜索姓名、账号或部门" autocomplete="off"></div>
+      ${uiSearch({placeholder:'搜索姓名、账号或部门',label:'搜索指派人员',autocomplete:'off'})}
       <div class="assignee-list">${options.map(([id,name,dept])=>`<label class="check assignee-option">
        <input type="checkbox" name="people" value="${esc(id)}"><span>${esc(name)} · ${esc(dept)}</span></label>`).join('')}</div>
       <p class="meta assignee-empty" role="status" ${options.length?'hidden':''}>暂无可指派人员</p>
@@ -553,7 +558,6 @@
   const department=form.querySelector('#assign-dept');
   const summary=form.querySelector('#assignee-summary');
   const search=form.querySelector('input[type=search]');
-  search.addEventListener('keydown',e=>{if(e.key==='Enter')e.preventDefault()});
   const list=form.querySelector('.assignee-list');
   const emptyResult=form.querySelector('.assignee-empty');
   const rows=[...list.querySelectorAll('.assignee-option')].map((row,index)=>{
@@ -573,7 +577,7 @@
    department.value='';
    updateSummary();
   });
-  search.addEventListener('input',()=>{
+  const filterAssignees=()=>{
    const terms=search.value.toLowerCase().trim().split(/\s+/);
    let matches=0;
    for(const {row,keywords} of rows){
@@ -583,7 +587,9 @@
    emptyResult.textContent=rows.length?'未找到匹配人员':'暂无可指派人员';
    emptyResult.hidden=matches>0;
    list.scrollTop=0;
-  });
+  };
+  search.addEventListener('input',event=>{if(!event.isComposing)filterAssignees();});
+  search.addEventListener('compositionend',filterAssignees);
   search.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.isComposing)event.preventDefault()});
  }
  function reportData(filters=transient){
@@ -645,21 +651,23 @@
   const filters=[
    ['reportDept','报表部门','全部部门',departments.map(dept=>[dept,dept])],
    ['reportCourse','报表课程','全部课程',courses.map(c=>[c.id,c.title])],
-   ['reportTask','报表任务','全部任务',tasks.map(task=>[task.id,course(task.course).title+' · '+task.due])]
+   ['reportTask','报表任务','全部任务',tasks.map(task=>[task.id,assignmentTitle(task)+' · '+task.due])]
   ];
   const selects=filters.map(([key,label,placeholder,options])=>`<select aria-label="${label}" data-rfilter="${key}" data-active="${Boolean(transient[key])}">
-   ${opt('',transient[key],placeholder)}${options.map(([id,name])=>opt(id,transient[key],name)).join('')}</select>`).join('');
+   ${opt('',transient[key],placeholder)}${options.map(([id,name])=>opt(id,transient[key],name)).join('')}</select>`);
   const selected=filters.map(([key,,,options])=>[key,options.find(([id])=>id===transient[key])?.[1]]);
   selected.push(['date',reportDateLabel()]);
   return `<div class="panel filterbar report-filterbar" role="group" aria-label="报表筛选">
    <div class="report-filter-main">
-    <div class="filter-options">${selects}</div>
+    <div class="filter-options">${selects[0]}</div>
     ${dateRangeControl('report-range',transient.reportFrom,transient.reportTo)}
+    <button type="button" class="btn" data-act="report-toggle-filters" aria-expanded="${!!transient.reportAdvanced}" aria-controls="report-advanced">${ic('filter')}更多筛选</button>
     <div class="report-toolbar-actions">
-     ${action('重置','reset-report-filters')}
+     ${selected.some(([,label])=>label)?action('重置','reset-report-filters'):''}
      ${btn('导出 Excel','export','download',true)}
     </div>
    </div>
+   <div class="filter-options" id="report-advanced" ${transient.reportAdvanced?'':'hidden'}>${selects.slice(1).join('')}</div>
    <p class="footnote report-date-hint">日期按章节最近一次学习记录及任务截止日期筛选。</p>
   </div>${filterTags(selected,'clear-report-filter')}`;
  }
@@ -682,7 +690,10 @@
   const departments=deptPage.items.map(({dept,assigned,completed,rate})=>`<div class="barrow"><span>${esc(dept)}</span>
     <span class="track"><i style="width:${assigned?100*completed/assigned:0}%"></i></span>
     <b>${rate}</b></div>`).join('');
-  const rows=page.items.map(row=>`<tr role="row">${row.map((value,i)=>listCell(i?report.heads[i]:'',esc(value))).join('')}</tr>`).join('');
+  const rows=page.items.map(row=>`<tr role="row">${row.map((value,i)=>{
+   const text=String(value);
+   return listCell(i?report.heads[i]:'',esc(value),text.length>18?`title="${esc(value)}"`:'');
+  }).join('')}</tr>`).join('');
   return cardHead('学习报表','汇总当前可见范围内的学习记录和任务完成情况。')+`
    ${reportFilters(data.ps)}
    <div class="stats">${stats.map(([label,value,unit])=>`<div class="stat"><small>${label}</small><strong>${value}${unit?` <span class="report-stat-unit">${unit}</span>`:''}</strong></div>`).join('')}</div>

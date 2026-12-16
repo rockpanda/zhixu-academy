@@ -25,9 +25,9 @@
  const canSetCatalog=()=>platformEnabled()&&courseCatalogKinds().length>0;
  const canManageDepartments=()=>platformEnabled()&&(S.catalogKinds||[]).includes('department');
  const panel=(title,html)=>`<section class="panel pad platform-section">${sectionHead(title)}${html}</section>`;
- const platformForm=(op,fields,label='保存',danger=false)=>`<form class="platform-form" data-operation="${op}">
+ const platformForm=(op,fields,label='保存',danger=false,cancelable=true)=>`<form class="platform-form" data-operation="${op}">
   ${fields}<p class="error" role="alert" hidden></p>
-  <div class="actions account-form-actions">${btn('取消','close')}<button class="btn ${danger?'danger':'primary'}">${label}</button></div></form>`;
+  <div class="actions account-form-actions">${cancelable?btn('取消','close'):''}<button class="btn ${danger?'danger':'primary'}">${label}</button></div></form>`;
  const hiddenValue=(name,value)=>`<input type="hidden" name="${name}" value="${esc(value)}">`;
  const identity=item=>hiddenValue('id',item?.id||uid())+(item?.revision?hiddenValue('revision',item.revision):'');
  const fieldText=(name,label,value='',max=80)=>`<label class="field">${label}<input name="${name}" maxlength="${max}" value="${esc(value)}" required></label>`;
@@ -111,14 +111,15 @@
 
  function operationsView(){
   const page=sliceList('announcements',S.announcements||[]);
-  const rows=page.items.map(item=>`<tr><td><strong>${esc(item.title)}</strong></td>
-   <td>${esc(item.audience)}</td><td>${chip(item.published?'已发布':'草稿',item.published?'success':'neutral')} ${item.pinned?chip('置顶'):''}</td>
-   <td>${esc(item.updated)}</td><td>${rowActions(item.title,`
-   ${btn('编辑','bulletin-edit','edit',false,`data-id="${esc(item.id)}"`)}
-   ${btn('删除','bulletin-remove','trash',false,`data-id="${esc(item.id)}" data-danger`)}
-   `)}</td></tr>`).join('');
+  const rows=page.items.map(item=>[
+   `<strong>${esc(item.title)}</strong>`,esc(item.audience),
+   chip(item.published?'已发布':'草稿',item.published?'success':'neutral')+(item.pinned?' '+chip('置顶'):''),
+   esc(item.updated),rowActions(item.title,
+    btn('编辑','bulletin-edit','edit',false,`data-id="${esc(item.id)}"`)+
+    btn('删除','bulletin-remove','trash',false,`data-id="${esc(item.id)}" data-danger`))
+  ]);
   return cardHead('运营管理','向学员发布公告。',btn('新建公告','bulletin-new','plus',true))+
-   panel('公告',rows?table(['标题','受众','状态','更新时间','操作'],rows)+page.footer:empty('暂无公告。'));
+   panel('公告',rows.length?recordTable(['标题','受众','状态','更新时间','操作'],rows,true)+page.footer:empty('暂无公告。'));
  }
 
  function auditLogView(){
@@ -126,7 +127,18 @@
    panel('操作记录','<div data-platform-load="audit" aria-live="polite">正在加载…</div>');
  }
 
- function siteSettingsView(){
+ function siteSettingsView(section){
+  const hasRules=!!S.siteSettings, hasLogin=!!S.loginCopy;
+  const active=section==='login'&&hasLogin?'login':hasRules?'rules':'login';
+  const tabs=[
+   hasRules?['rules','学习规则',href('site-settings')]:null,
+   hasLogin?['login','登录页',href('login-copy')]:null,
+  ].filter(Boolean);
+  const tabbar=tabs.length>1?`<nav class="tabbar platform-tabs" aria-label="全站设置">${tabs.map(([key,label,url])=>
+   `<a class="tab ${key===active?'sel':''}" href="${url}" ${key===active?'aria-current="page"':''}>${label}</a>`).join('')}</nav>`:'';
+  if(active==='login'){
+   return cardHead('全站设置','配置登录页标题、欢迎语与展示图片。')+tabbar+loginCopyView();
+  }
   const s=S.siteSettings||{};
   const reminder=(s.reminderDays||[3,1]).join(',');
   const fields=hiddenValue('revision',s.revision||1)+
@@ -136,9 +148,8 @@
     </div>
     <label class="field">任务催办提前天数（逗号分隔）<input name="reminderDays" value="${esc(reminder)}" placeholder="3,1" required></label>
     <label class="field">课程回收站保留天数<select name="courseTrashRetentionDays">${[0,7,30,90].map(d=>opt(d,s.courseTrashRetentionDays||0,d?d+' 天':'关闭自动清理')).join('')}</select></label>`;
-  return cardHead('全站设置','学习规则对全部课程生效。登录页文案和图片也在这里配置。')+
-   panel('学习规则',platformForm('site-settings',fields,'保存全站设置'))+
-   (S.loginCopy?loginCopyView():'');
+  return cardHead('全站设置','配置全站通用的视频、课件、任务催办与回收站规则。')+tabbar+
+   panel('学习规则',platformForm('site-settings',fields,'保存学习规则',false,false));
  }
  let dingtalkRemote=null;
  let dingtalkSecretDraft='';
@@ -220,18 +231,16 @@
   }
   const header=btn('新建路径','path-edit','plus',true);
   const page=sliceList('paths',items,10);
-  const rows=page.items.map(item=>{
-   const count=(item.courseIds||[]).length;
-   return `<tr><td><a href="${href('path-admin',item.id)}"><strong>${esc(item.title)}</strong></a></td>
-    <td>${esc(item.audience)}</td><td>${count} 门</td>
-    <td>${chip(item.published?'已发布':'草稿',item.published?'success':'neutral')}</td>
-    <td>${manage?rowActions(item.title,
-     btn('编辑','path-edit','edit',false,`data-id="${esc(item.id)}"`)+
-     btn(item.published?'取消发布':'发布','path-publish',item.published?'x':'check',false,`data-id="${esc(item.id)}"`)+
-     btn('删除','path-remove','trash',false,`data-id="${esc(item.id)}" data-danger`)):linkBtn('查看',href('paths',item.id))}</td></tr>`;
-  }).join('');
+  const rows=page.items.map(item=>[
+   `<a href="${href('path-admin',item.id)}"><strong>${esc(item.title)}</strong></a>`,
+   esc(item.audience),`${(item.courseIds||[]).length} 门`,chip(item.published?'已发布':'草稿',item.published?'success':'neutral'),
+   rowActions(item.title,
+    btn('编辑','path-edit','edit',false,`data-id="${esc(item.id)}"`)+
+    btn(item.published?'取消发布':'发布','path-publish',item.published?'x':'check',false,`data-id="${esc(item.id)}"`)+
+    btn('删除','path-remove','trash',false,`data-id="${esc(item.id)}" data-danger`))
+  ]);
   return cardHead('学习路径','按岗位或主题串联多门课程。',header)+
-   `<section class="panel pad">${rows?table(['名称','可见范围','课程数','状态','操作'],rows)+page.footer:empty('暂无学习路径。')}</section>`;
+   `<section class="panel pad">${rows.length?recordTable(['名称','可见范围','课程数','状态','操作'],rows,true)+page.footer:empty('暂无学习路径。')}</section>`;
  }
 
  function pathDialog(item,removing=false){
@@ -241,16 +250,15 @@
     confirmationImpact(current.title,'删除后学员将无法再看到该路径。'),'确认删除',true));
    return;
   }
-  const selected=new Set(current.courseIds||[]);
-  const options=S.courses.filter(c=>c.status==='已发布').map(c=>
-   `<label class="check"><input type="checkbox" name="courseIds" value="${esc(c.id)}" ${selected.has(c.id)?'checked':''}>${esc(c.title)}</label>`).join('');
+  const courses=S.courses.filter(c=>c.status==='已发布').map(c=>({id:c.id,label:c.title,detail:c.dept}));
   modal(item?'编辑学习路径':'新建学习路径',platformForm('path',identity(current)+
    fieldText('title','路径名称',current.title,80)+
    fieldArea('intro','简介',current.intro||'',500,false)+
    audienceField(current.audience)+
    hiddenValue('published',current.published?'1':'')+
-   `<fieldset class="permission-options"><legend>包含课程（按勾选顺序）</legend>${options||'<p class="footnote">暂无已发布课程。</p>'}</fieldset>`,
+   uiChoiceList({name:'courseIds',legend:'包含课程（按勾选顺序）',items:courses,searchable:true,selected:current.courseIds||[],emptyText:'暂无已发布课程。'}),
    '保存路径'));
+  bindUiChoiceSearch(dlg);
  }
 
  function bulletinDialog(item,remove){
@@ -299,9 +307,7 @@
  }
  function libraryTools(){
   return `<div class="library-toolbar-actions">
-    <div class="filterbar library-filters">
-     <input name="q" value="${esc(libraryQuery.q)}" placeholder="搜索文件名" aria-label="搜索文件名">
-    </div>
+    ${uiSearch({cls:'library-filters',name:'q',value:libraryQuery.q,placeholder:'搜索文件名',label:'搜索文件名'})}
     ${libraryCanManage?btn('管理分类','library-categories','folder'):''}
     ${btn('批量上传','library-upload-pick','plus',true)}
    </div>`;
@@ -343,7 +349,7 @@
   }else if(queued)parts.push(`${queued} 个课件在排队，会按顺序处理。一次只转换一个文件。`);
   if(failed)parts.push(`${failed} 个转换失败，可点该行的「重试」。`);
   const action=working?btn('重新排队','queue-resource','',false,`data-id="${esc(working.id)}" data-name="${esc(working.filename)}" data-requeue="1"`):'';
-  return `<div class="library-conversion-note"><p>${esc(parts.join(''))}</p>${action}</div>`;
+  return uiBanner(`<p>${esc(parts.join(''))}</p>${action}`,{cls:'library-conversion-note'});
  }
  function libraryTime(value){
   const date=new Date(value);
@@ -451,7 +457,9 @@
   }finally{uploading=false;}
  }
  function auditTable(items){
-  return items.length?table(['时间','操作者','操作','对象'],items.map(row=>`<tr><td>${esc(new Date(row.created).toLocaleString('zh-CN'))}</td><td>${esc(row.actor)}</td><td>${esc(row.action)}</td><td>${esc(row.object)}</td></tr>`).join('')):empty('暂无操作记录。');
+  return items.length?recordTable(['时间','操作者','操作','对象'],items.map(row=>[
+   esc(new Date(row.created).toLocaleString('zh-CN')),esc(row.actor),esc(row.action),esc(row.object)
+  ])):empty('暂无操作记录。');
  }
  async function loadAuditPage(target) {
   const requested=listPages.get('audit')||1;
@@ -968,12 +976,17 @@
    }catch(err){toast(err.message);}
   });
 
-  document.addEventListener('input',e=>{
-   if(!e.target.closest('.library-filters')||e.target.name!=='q')return;
-   libraryQuery.q=e.target.value;
+  const applyLibrarySearch=target=>{
+   if(!target?.closest?.('.library-filters')||target.name!=='q')return;
+   libraryQuery.q=target.value;
    listPages.set('library',1);
    refreshLibraryPage?.();
+  };
+  document.addEventListener('input',e=>{
+   if(e.isComposing)return;
+   applyLibrarySearch(e.target);
   });
+  document.addEventListener('compositionend',e=>applyLibrarySearch(e.target));
   document.addEventListener('change',e=>{
    const type=e.target.closest?.('[data-question-type]');
    if(type){tuneQuizQuestion(type.closest('.quiz-question'));return;}

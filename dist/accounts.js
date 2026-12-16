@@ -63,9 +63,7 @@
    `<section class="panel pad accounts-panel list-panel">
     ${sectionHead(`用户列表 <span class="count">${users.length}</span>`)}
     <div class="list-toolbar-actions">
-     <div class="list-search">
-      <input name="query" value="${esc(query)}" placeholder="搜索姓名、账号或岗位" aria-label="搜索姓名、账号或岗位">
-     </div>
+     ${uiSearch({cls:'list-search',name:'query',value:query,placeholder:'搜索姓名、账号或岗位',label:'搜索姓名、账号或岗位'})}
      ${btn('新增用户','account-add','plus',true)}
     </div>
     <div class="list-table">${list}${page.footer}</div>
@@ -212,10 +210,10 @@
 
    const imageInput = 'image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp';
    const sceneCard = (name, title, note, custom, preview) => `<section class="login-asset-card">
-    <button type="button" class="login-scene-frame" data-act="login-scene-preview" data-title="${esc(title)}" data-src="${esc(preview.src)}">${preview.html}</button>
+    ${preview.src?`<button type="button" class="login-scene-frame" data-act="login-scene-preview" aria-label="预览${esc(title)}" data-title="${esc(title)}" data-src="${esc(preview.src)}">${preview.html}</button>`:`<div class="login-scene-frame">${preview.html}</div>`}
     <div>
      <h3>${title}</h3>
-     <p class="footnote">${note}支持 PNG、JPG、WebP，最大 1 MB。点击图片可以看全图。</p>
+     <p class="footnote">${note}支持 PNG、JPG、WebP，最大 1 MB。${preview.src?'点击图片可以看全图。':''}</p>
      <label class="btn">选择图片<input type="file" name="${name}File" accept="${imageInput}" hidden></label>
      ${custom?`<label class="check"><input name="reset${name[0].toUpperCase()}${name.slice(1)}" type="checkbox">恢复默认</label>`:''}
     </div>
@@ -282,9 +280,7 @@ ${logoControls}
     render();
    }
   });
-  document.addEventListener('input', e => {
-   const input=e.target.closest('.accounts-panel .list-search input');
-   if(!input)return;
+  const applyAccountSearch = input => {
    const caret=input.selectionStart;
    accountFilters={...accountFilters,query:input.value};
    listPages.delete('users');
@@ -294,6 +290,15 @@ ${logoControls}
    next.focus();
    const pos=Math.min(caret??next.value.length,next.value.length);
    next.setSelectionRange(pos,pos);
+  };
+  document.addEventListener('input', e => {
+   const input=e.target.closest('.accounts-panel .list-search input');
+   if(!input||e.isComposing)return;
+   applyAccountSearch(input);
+  });
+  document.addEventListener('compositionend', e => {
+   const input=e.target.closest('.accounts-panel .list-search input');
+   if(input)applyAccountSearch(input);
   });
   document.addEventListener('input', e => {
    const form = e.target.closest('#role-form, #login-copy-form');

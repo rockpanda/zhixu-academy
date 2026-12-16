@@ -56,7 +56,7 @@ function assignView() {
    ${listCell('',taskLink)}${listCell('指派对象',audience)}${listCell('截止日期',movement)}
    ${listCell('完成进度',bar(ratio)+`<small>${finished} / ${task.people.length} 人完成</small>`)}
    ${listCell('',phaseChip(phase))}
-   ${listCell('',rowActions(title,btn('查看详情','track','chart',false,`data-id="${esc(task.id)}"`)))}
+   ${listCell('',linkBtn('查看详情',href('assign',task.id)))}
   </tr>`;
  }).join('');
  const {query,phase,course:courseFilter,from,to}=taskFilters;
@@ -65,13 +65,12 @@ function assignView() {
   ['date',from&&to?`截止 ${from} 至 ${to}`:'']
  ];
  const hasFilters=Boolean(query||phase||courseFilter||from||to);
+ const advancedCount=Number(Boolean(courseFilter))+Number(Boolean(from&&to));
  const toolbar=`<form id="task-filters" class="panel filterbar task-filterbar" aria-label="任务筛选">
-  <div class="filter-query task-search">${ic('search')}<input type="search" aria-label="搜索任务或课程" name="query" placeholder="搜索任务或课程" value="${esc(query)}">
-   <button type="submit" class="linkbtn">搜索</button>
-  </div>
+  ${uiSearch({cls:'task-search',name:'query',value:query,placeholder:'搜索任务或课程',label:'搜索任务或课程',autocomplete:'off'})}
   <select name="phase" aria-label="任务状态" data-active="${Boolean(phase)}">${taskPhases.map(([key,label])=>opt(key,phase,label)).join('')}</select>
   <button class="btn task-filter-toggle" type="button" data-act="task-toggle-filters"
-   aria-expanded="${taskAdvanced}" aria-controls="task-advanced-filters">${ic('filter')}更多筛选</button>
+   data-active="${advancedCount>0}" aria-expanded="${taskAdvanced}" aria-controls="task-advanced-filters">${ic('filter')}更多筛选${advancedCount?` (${advancedCount})`:''}</button>
   ${hasFilters?action('清除筛选','task-reset-filters'):''}
   <div id="task-advanced-filters" class="task-advanced-filters" ${taskAdvanced?'':'hidden'}>
    <select name="course" aria-label="任务课程" data-active="${Boolean(courseFilter)}">${opt('',courseFilter,'全部课程')}${courses.map(([key,title])=>opt(key,courseFilter,title)).join('')}</select>
@@ -79,7 +78,7 @@ function assignView() {
   </div>
  </form>${filterTags(advancedTags,'task-remove-filter')}`;
  return cardHead('任务管理','查看指派进度、管理截止日期和催办未完成人员。',`<div class="actions">
-  ${connected?btn('入职包','onboarding-packs','book'):''}${btn('指派任务','assign-new','plus',true)}
+  ${connected?btn('入职包','onboarding-packs','book'):''}${source.length?btn('指派任务','assign-new','plus',true):''}
  </div>`)+
   (source.length?toolbar:'')+`<section class="panel pad assignment-list">${sectionHead(`已指派任务 <span class="count">${list.length}</span>`)}
    ${rows?table(['任务 / 课程','指派对象','截止日期','完成进度','状态','操作'],rows,'mobile-assignments')+page.footer:
@@ -88,19 +87,19 @@ function assignView() {
   </section>`;
 }
 
-function changeTaskFilters(values,focus) {
+function changeTaskFilters(values,focus,caret=null) {
  const form=document.querySelector('#task-filters');
  if(form)taskFilters.query=form.elements.query.value.trim();
  Object.assign(taskFilters,values);
  listPages.delete('assignments');
  render();
- focusSelect(document.querySelector(focus));
-}
-
-function track(task) {
- if(!task||!canAssign()||!scopedTasks().includes(task))return;
- rosterTab='done';loadedTask=null;listPages.delete('task-roster');
- go('assign',task.id);
+ const target=document.querySelector(focus);
+ if(!target)return;
+ if(caret!==null&&typeof target.setSelectionRange==='function'){
+  target.focus({preventScroll:true});
+  const pos=Math.min(caret,target.value.length);
+  target.setSelectionRange(pos,pos);
+ }else focusSelect(target);
 }
 
 function taskDetailView(id) {
@@ -114,6 +113,11 @@ function taskDetailView(id) {
 function mountTaskDetail(main,id) {
  const panel=main.querySelector('#task-detail');
  if(!panel)return;
+ if(loadedTask?.id!==id){
+  loadedTask=null;
+  rosterTab='done';
+  listPages.delete('task-roster');
+ }
  const task=scopedTasks().find(t=>t.id===id);
  if(!connected){
   const c=course(task.course);

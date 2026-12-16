@@ -160,7 +160,7 @@
   const inbox=canPublish()||canAssign()?`<section class="panel pad overview-inbox">
    ${sectionHead('待处理事项',`<span class="count">${due.length+pending.length}</span>`)}
    ${[...overdueRows.slice(0,3),...reviewRows.slice(0,3)].join('')||'<p class="overview-empty">暂无逾期任务或待审核课程。</p>'}
-   ${extra.length?`<details class="overview-more"><summary>查看其余 ${extra.length} 项待办</summary>${extra.join('')}</details>`:''}
+   ${extra.length?uiDisclosure(`查看其余 ${extra.length} 项待办`,extra.join(''),{cls:'overview-more'}):''}
   </section>`:'';
   const ranking=report?`<section class="panel pad overview-ranking">
    ${sectionHead('部门必修完成率',`<a class="linkbtn" href="${href('reports')}">学习报表 ${ic('chevr')}</a>`)}
@@ -242,7 +242,7 @@
   `
  }
  function catalogView(){const all=S.courses.filter(visible),f=transient;
- const db=all.filter(c=>(!f.q||[c.title,c.author,c.category,...c.tags||[]].some(v=>v.toLowerCase().includes(f.q.toLowerCase())))&&(!f.cat||c.category===f.cat)&&(!f.tag||c.tags?.includes(f.tag))&&(!f.dept||c.dept===f.dept)&&(!f.required||(myTask(c)?'必修':'选修')===f.required)&&(!f.st||f.st===(progress(c)===100?'已完成':learnt(c)?'进行中':'未开始')));
+ const db=all.filter(c=>(!f.q||[c.title,c.author,c.category,...c.tags||[]].some(v=>v.toLowerCase().includes(f.q.toLowerCase())))&&(!f.cat||c.category===f.cat)&&(!f.tag||c.tags?.includes(f.tag))&&(!f.dept||c.dept===f.dept)&&(!f.required||(myTask(c)?'必修':'选修')===f.required)&&(!f.st||f.st===(progress(c)===100?'已完成':hasLearningActivity(c)?'进行中':'未开始')));
  const popularity=c=>S.courseStats?.[c.id]?.started??people.filter(p=>learnt(c,p[0])).length,rate=c=>(S.courseStats?.[c.id]?.finished??people.filter(p=>progress(c,p[0])===100).length)/Math.max(1,popularity(c));
  db.sort((a,b)=>f.sort==='最热学习'?popularity(b)-popularity(a):f.sort==='完成率'?rate(b)-rate(a):b.date.localeCompare(a.date));
  const select=(key,label,options)=>`<label class="catalog-filter-field"><span>${label}</span>
@@ -270,12 +270,9 @@
    </details>
    <div class="course-sort"><select data-filter="sort" aria-label="课程排序" data-sort-icon>${['最新发布','最热学习','完成率'].map(v=>opt(v,f.sort)).join('')}</select></div>
    ${f.cat||filters||f.sort!=='最新发布'?action('重置','reset-filters'):''}
-   <div class="filter-query catalog-search">
-    ${ic('search')}<input type="search" aria-label="搜索课程名称或讲师" name="query" value="${esc(f.q)}" placeholder="搜索课程或讲师">
-    <button type="submit" class="linkbtn">搜索</button>
-   </div>
+   ${uiSearch({cls:'catalog-search',name:'query',value:f.q,placeholder:'搜索课程或讲师',label:'搜索课程名称或讲师',submitText:'搜索'})}
   </div>
- </form></div>${filters}`+(db.length?`<div class="coursegrid catalog-grid">${db.map(c=>courseCard(c)).join('')}</div>`:empty('没有找到符合条件的课程。',btn('清除筛选','reset-filters')))
+ </form></div>${filters}`+(db.length?`<div class="coursegrid catalog-grid">${db.map(c=>courseCard(c)).join('')}</div>`:empty(all.length?'没有找到符合条件的课程，请调整筛选。':'暂无可学习的课程。'))
  }
  function myView(){const list=S.courses.filter(visible),tab=transient.group;const group={'进行中':list.filter(c=>hasLearningActivity(c)&&progress(c)<100),'已完成':list.filter(c=>progress(c)===100),'必修任务':list.filter(myTask)};return cardHead('我的学习','查看学习进度和必修课程。')+`<div class="tabbar">${Object.keys(group).map(s=>`<button class="tab ${s===tab?'sel':''}" data-act="group" data-val="${s}">${s} (${group[s].length})</button>`).join('')}</div>`+(group[tab].length?`<div class="coursegrid catalog-grid">${group[tab].map(c=>courseCard(c,{showProgress:true})).join('')}</div>`:empty('这里还没有课程。',linkBtn('浏览课程',href('courses'))))}
  function taskView(){
@@ -312,7 +309,7 @@
    <div class="track" role="progressbar" aria-label="课程学习进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pc}"><i style="width:${pc}%"></i></div>
    <div class="course-progress-task">${t?`<p class="footnote">${esc(t.source)} 指派 · ${esc(t.due)} 截止</p>
     <p class="footnote">${taskDone(t)?'任务已完成':remaining(t)}${t.quizRevision?' · 需通过测验':''}</p>`:'<p class="footnote">自主选修 · 无截止日期</p>'}</div>
-   ${linkBtn(pc===100?'复习课程':learnt(c)?'继续学习':'开始学习',learnLink(c),'play',true)}
+   ${linkBtn(pc===100?'复习课程':hasLearningActivity(c)?'继续学习':'开始学习',learnLink(c),'play',true)}
    ${platformEnabled()?`<div class="actions course-social-actions">${btn('课程测验','quiz-open','task',false,`data-id="${esc(id)}"`)}</div>`:''}
   </aside></div>`}
  const watermarkTime=new Intl.DateTimeFormat('zh-CN',{

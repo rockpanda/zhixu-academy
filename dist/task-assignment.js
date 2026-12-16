@@ -1,17 +1,5 @@
 function assignmentChoices(name, label, choices, searchable = false, selected = []) {
- const options = choices.map(({id, label: title, detail, keywords = ''}) =>
-  `<label class="batch-choice" data-choice="${esc([title,detail,keywords].filter(Boolean).join(' ').toLowerCase())}">
-    <input type="checkbox" name="${name}" value="${esc(id)}"${selected.includes(id)?' checked':''}>
-    <span>${esc(title)}${detail ? `<small>${esc(detail)}</small>` : ''}</span>
-   </label>`).join('');
- return `<fieldset class="batch-choices">
-  <legend>${label}</legend>
-  ${searchable && choices.length ? `<label class="filter-query batch-search">${ic('search')}
-    <input type="search" placeholder="搜索${label}" aria-label="搜索${label}" autocomplete="off">
-   </label>` : ''}
-  <div class="batch-choices-list">${options}</div>
-  <p class="footnote batch-empty" ${choices.length ? 'hidden' : ''}>${choices.length ? '没有匹配项' : '暂无可选项'}</p>
- </fieldset>`;
+ return uiChoiceList({name, legend: label, items: choices, searchable, selected});
 }
 
 function assignmentCourseOptions(courses) {
@@ -19,18 +7,7 @@ function assignmentCourseOptions(courses) {
 }
 
 function bindAssignmentSearch(scope) {
- for (const search of scope.querySelectorAll('input[type=search]')) {
-  const block = search.closest('fieldset');
-  const rows = [...block.querySelectorAll('[data-choice]')];
-  search.addEventListener('input', () => {
-   const words = search.value.trim().toLowerCase().split(/\s+/);
-   for (const row of rows) row.hidden = !words.every(word => row.dataset.choice.includes(word));
-   block.querySelector('.batch-empty').hidden = rows.some(row => !row.hidden);
-  });
-  search.addEventListener('keydown', e => {
-   if (e.key === 'Enter' && !e.isComposing) e.preventDefault();
-  });
- }
+ bindUiChoiceSearch(scope);
 }
 
 function assignmentPreviewMarkup(summary) {
@@ -65,14 +42,12 @@ async function openBatchAssignment({pack, personId} = {}) {
   modal(heading, '<p class="footnote">课程或人员的可指派范围已变化，请返回入职包重新选择。</p>');
   return;
  }
- const coursePicker=pack?`<div class="onboard-pack-courses">
-   <strong>${esc(pack.title)}</strong>
-   <ul>${pack.courses.map(c=>`<li>${esc(c.title)}<input type="hidden" name="courses" value="${esc(c.id)}"></li>`).join('')}</ul>
- </div>`:assignmentChoices('courses','课程',assignmentCourseOptions(courses),true);
- const peoplePicker=recipient?`<div class="onboard-pack-recipient">
-   <strong>${esc(recipient.name)}</strong><p class="footnote">${esc(recipient.dept)} · ${esc(recipient.id)}</p>
-   <input type="hidden" name="people" value="${esc(recipient.id)}">
- </div>`:assignmentChoices('people','手选人员',roster.map(p=>({
+ const coursePicker=pack?uiSurface(`<strong>${esc(pack.title)}</strong>
+   <ul>${pack.courses.map(c=>`<li>${esc(c.title)}<input type="hidden" name="courses" value="${esc(c.id)}"></li>`).join('')}</ul>`,{cls:'onboard-pack-courses'})
+  :assignmentChoices('courses','课程',assignmentCourseOptions(courses),true);
+ const peoplePicker=recipient?uiSurface(`<strong>${esc(recipient.name)}</strong><p class="footnote">${esc(recipient.dept)} · ${esc(recipient.id)}</p>
+   <input type="hidden" name="people" value="${esc(recipient.id)}">`,{cls:'onboard-pack-recipient'})
+  :assignmentChoices('people','手选人员',roster.map(p=>({
    id:p.id,label:p.name,detail:[p.dept,p.jobTitle].filter(Boolean).join(' · '),keywords:p.id
  })),true);
  const values = key => [...new Set(roster.map(person => person[key]).filter(Boolean))].sort()
@@ -83,31 +58,24 @@ async function openBatchAssignment({pack, personId} = {}) {
     ${coursePicker}
     ${peoplePicker}
    </div>
-   ${recipient?'':`<details class="batch-audience">
-    <summary>按部门和岗位选人 ${ic('down')}</summary>
-    <p class="footnote">同时选择部门和岗位时，匹配所选部门内的所选岗位，再合并手选人员。</p>
+   ${recipient?'':uiDisclosure('按部门和岗位选人',`<p class="footnote">同时选择部门和岗位时，匹配所选部门内的所选岗位，再合并手选人员。</p>
     <div class="batch-columns">
      ${assignmentChoices('departments','部门',values('dept'),true)}
      ${assignmentChoices('jobs','岗位',values('jobTitle'),true)}
-    </div>
-   </details>`}
+    </div>`,{cls:'batch-audience'})}
    <div class="formgrid batch-rules">
     <label class="field">任务名称<input name="title" maxlength="100" value="${esc(pack?.title || '')}" placeholder="默认使用课程名称"></label>
     <label class="field">截止日期<input type="date" name="due" min="${day()}" value="${day(pack?.days ?? 7)}" required></label>
     <label class="field">完成标准<select name="criterion"><option value="study">完成全部章节</option><option value="quiz">完成全部章节并通过测验</option></select></label>
     <div class="batch-checks">
-     <label class="check"><input type="checkbox" name="required" checked>必修任务</label>
-     <label class="check"><input type="checkbox" name="late" checked>逾期完成仍计入任务</label>
+     ${uiCheck('required','必修任务',{checked:true})}
+     ${uiCheck('late','逾期完成仍计入任务',{checked:true})}
     </div>
    </div>
   </fieldset>
-  <div class="batch-preview" role="status" aria-live="polite" hidden></div>
+  ${uiBanner('',{cls:'batch-preview',hidden:true,attrs:'aria-live="polite"'})}
   <p class="error batch-error" role="alert" hidden></p>
-  <div class="actions batch-actions">
-   <p class="footnote batch-selection" aria-live="polite"></p>
-   <button class="btn primary" type="button" data-preview>预览人数</button>
-   <button class="btn primary" type="submit" disabled hidden>确认指派</button>
-  </div>
+  ${uiDialogFooter(`${pack?'<button class="btn" type="button" data-pack-back>返回</button>':btn('取消','close')}<button class="btn primary" type="button" data-preview>预览人数</button><button class="btn primary" type="submit" disabled hidden>确认指派</button>`,{summaryCls:'batch-selection',cls:'batch-actions'})}
  </form>`);
  const form = dlg.querySelector('#batch-assign-form');
  const fields = form.querySelector('.batch-fields');
@@ -116,6 +84,10 @@ async function openBatchAssignment({pack, personId} = {}) {
  const previewButton = form.querySelector('[data-preview]');
  const submit = form.querySelector('button[type=submit]');
  const selected = form.querySelector('.batch-selection');
+ const audienceSummary = form.querySelector('.batch-audience > summary > span');
+ form.querySelector('[data-pack-back]')?.addEventListener('click', () => {
+  openOnboardingPacks(recipient ? {id: recipient.id, name: recipient.name} : null);
+ });
  let confirmation, pending = false;
  const updateSelection = () => {
   const fd = new FormData(form);
@@ -126,6 +98,10 @@ async function openBatchAssignment({pack, personId} = {}) {
   const audience=individuals+departments+jobs;
   const audienceLabels=[individuals?`手选 ${individuals} 人`:'',departments?`${departments} 个部门`:'',jobs?`${jobs} 个岗位`:''].filter(Boolean);
   selected.textContent = `已选 ${chosen} 门课程 · ${audienceLabels.join('、')||'未选人员'}`;
+  if (audienceSummary) {
+   const extra = [departments ? `${departments} 个部门` : '', jobs ? `${jobs} 个岗位` : ''].filter(Boolean);
+   audienceSummary.textContent = extra.length ? `按部门和岗位选人 · 已选 ${extra.join('、')}` : '按部门和岗位选人';
+  }
   previewButton.disabled = !chosen || !audience || chosen > limits.courses;
   if (chosen > limits.courses) {
    error.textContent = `一次最多选择 ${limits.courses} 门课程。`;

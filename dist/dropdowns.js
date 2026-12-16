@@ -1,8 +1,9 @@
 const selectTriggers = new WeakMap();
+const dateTriggers = new WeakMap();
 let selectPopupId = 0;
 
 function focusSelect(field) {
-  (selectTriggers.get(field) || field)?.focus({preventScroll: true});
+  (selectTriggers.get(field) || dateTriggers.get(field) || field)?.focus({preventScroll: true});
 }
 
 function placeDropdownPopup(menu, trigger) {
@@ -12,8 +13,10 @@ function placeDropdownPopup(menu, trigger) {
   const gap = 6, edge = 8;
   const below = height - rect.bottom - gap - edge;
   const above = rect.top - gap - edge;
-  menu.style.maxHeight = Math.min(280, Math.max(below, above)) + 'px';
-  const preferred = trigger.classList.contains('head-filter') ? rect.left : rect.right - menu.offsetWidth;
+  const maxAllowed = menu.classList.contains('site-date-menu') ? 380 : 280;
+  menu.style.maxHeight = Math.min(maxAllowed, Math.max(below, above)) + 'px';
+  const alignLeft = trigger.classList.contains('head-filter') || menu.classList.contains('site-date-menu');
+  const preferred = alignLeft ? rect.left : rect.right - menu.offsetWidth;
   const left = Math.max(edge, Math.min(preferred, width - menu.offsetWidth - edge));
   const top = menu.offsetHeight <= below || below >= above ? rect.bottom + gap : rect.top - gap - menu.offsetHeight;
   menu.style.left = left + 'px';
@@ -79,11 +82,27 @@ function bindSelectMenu(select, trigger, popup) {
     select.dispatchEvent(new Event('input', {bubbles: true}));
     select.dispatchEvent(new Event('change', {bubbles: true}));
   }
+  let closingOnPointerDown = false;
+  trigger.addEventListener('pointerdown', () => {
+    closingOnPointerDown = isOpen();
+  });
   trigger.addEventListener('click', event => {
     if (event.target.closest('.site-select-menu')) return;
+    event.preventDefault();
+    event.stopPropagation();
     trigger.focus({preventScroll: true});
+    if (closingOnPointerDown) {
+      closingOnPointerDown = false;
+      if (isOpen()) popup.hidePopover();
+      return;
+    }
     if (isOpen()) popup.hidePopover();
     else open();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!isOpen() || !trigger.isConnected) return;
+    if (trigger.contains(event.target) || popup.contains(event.target)) return;
+    popup.hidePopover();
   });
   popup.addEventListener('mousedown', event => event.preventDefault());
   popup.addEventListener('click', event => {
@@ -175,5 +194,168 @@ function mountDropdowns(root) {
     select.hidden = true;
     selectTriggers.set(select, trigger);
     bindSelectMenu(select, trigger, popup);
+  });
+  mountDatePickers(root);
+}
+
+function bindDateMenu(input, trigger, popup) {
+  const valueNode = trigger.querySelector('.site-date-value');
+  const isoUTC = v => new Date(v + 'T00:00:00Z');
+  const isoDay = d => d.toISOString().slice(0, 10);
+  const addDays = (v, n) => { const d = isoUTC(v); d.setUTCDate(d.getUTCDate() + n); return isoDay(d); };
+  const addMonths = (ym, n) => { const d = isoUTC(ym + '-01'); d.setUTCMonth(d.getUTCMonth() + n); return isoDay(d).slice(0, 7); };
+  const todayStr = () => (typeof day === 'function' ? day() : isoDay(new Date()));
+  const outOfRange = date => Boolean((input.min && date < input.min) || (input.max && date > input.max));
+  const isDisabled = () => input.disabled || Boolean(input.closest?.('fieldset:disabled'));
+  let viewMonth = (input.value || todayStr()).slice(0, 7);
+
+  const syncValue = () => {
+    const val = input.value;
+    valueNode.textContent = val || '请选择日期';
+    valueNode.classList.toggle('is-placeholder', !val);
+    trigger.setAttribute('aria-disabled', String(isDisabled()));
+  };
+  syncValue();
+  input.addEventListener('change', syncValue);
+  input.addEventListener('invalid', event => {
+    event.preventDefault();
+    trigger.setAttribute('aria-invalid', 'true');
+    trigger.focus();
+  });
+
+  const isOpen = () => popup.matches(':popover-open');
+  const draw = () => {
+    const first = viewMonth + '-01';
+    const start = addDays(first, -((isoUTC(first).getUTCDay() + 6) % 7));
+    const heading = `${Number(viewMonth.slice(0, 4))} 年 ${Number(viewMonth.slice(5))} 月`;
+    const today = todayStr();
+    const current = input.value;
+    const cells = Array.from({length: 42}, (_, i) => {
+      const date = addDays(start, i);
+      const selected = date === current;
+      const disabled = outOfRange(date);
+      const other = !date.startsWith(viewMonth);
+      return `<div class="calendar-cell${selected ? ' calendar-edge' : ''}">
+        <button type="button" data-date-act="pick" data-date="${date}" aria-label="${date}"
+         aria-pressed="${selected}" ${date === today ? 'aria-current="date"' : ''}
+         ${disabled ? 'disabled' : ''} class="${other ? 'calendar-other-month' : ''}">${Number(date.slice(-2))}</button>
+      </div>`;
+    }).join('');
+    const todayDisabled = outOfRange(today);
+    popup.innerHTML = `<div class="calendar-content">
+      <div class="calendar-heading">
+        <button type="button" class="iconbtn" data-date-act="prev" aria-label="上个月">${ic('left')}</button>
+        <b>${heading}</b>
+        <button type="button" class="iconbtn" data-date-act="next" aria-label="下个月">${ic('chevr')}</button>
+      </div>
+      <div class="calendar-grid">
+        ${Array.from('一二三四五六日', w => `<span class="calendar-weekday" aria-hidden="true">${w}</span>`).join('')}
+        ${cells}
+      </div>
+      <div class="calendar-footer">
+        <button type="button" class="linkbtn" data-date-act="today" ${todayDisabled ? 'disabled' : ''}>今天</button>
+        ${input.required ? '' : '<button type="button" class="linkbtn" data-date-act="clear">清除</button>'}
+      </div>
+    </div>`;
+  };
+
+  const applyDate = date => {
+    if (date && outOfRange(date)) return;
+    popup.hidePopover();
+    trigger.focus({preventScroll: true});
+    trigger.removeAttribute('aria-invalid');
+    if (input.value === date) return;
+    input.value = date;
+    syncValue();
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    input.dispatchEvent(new Event('change', {bubbles: true}));
+  };
+
+  const open = () => {
+    if (isDisabled()) return;
+    viewMonth = (input.value || (input.min && input.min > todayStr() ? input.min : todayStr())).slice(0, 7);
+    draw();
+    popup.showPopover({source: trigger});
+    placeDropdownPopup(popup, trigger);
+    trigger.setAttribute('aria-expanded', 'true');
+  };
+
+  let closingOnPointerDown = false;
+  trigger.addEventListener('pointerdown', () => {
+    closingOnPointerDown = isOpen();
+  });
+  trigger.addEventListener('click', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    trigger.focus({preventScroll: true});
+    if (closingOnPointerDown) {
+      closingOnPointerDown = false;
+      if (isOpen()) popup.hidePopover();
+      return;
+    }
+    if (isOpen()) popup.hidePopover();
+    else open();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!isOpen() || !trigger.isConnected) return;
+    if (trigger.contains(event.target) || popup.contains(event.target)) return;
+    popup.hidePopover();
+  });
+  popup.addEventListener('mousedown', event => event.preventDefault());
+  popup.addEventListener('click', event => {
+    event.stopPropagation();
+    const btn = event.target.closest('[data-date-act]');
+    if (!btn || btn.disabled) return;
+    const act = btn.dataset.dateAct;
+    if (act === 'prev' || act === 'next') {
+      viewMonth = addMonths(viewMonth, act === 'prev' ? -1 : 1);
+      draw();
+      placeDropdownPopup(popup, trigger);
+    } else if (act === 'today') {
+      applyDate(todayStr());
+    } else if (act === 'clear') {
+      applyDate('');
+    } else if (act === 'pick') {
+      applyDate(btn.dataset.date);
+    }
+  });
+  popup.addEventListener('toggle', event => {
+    if (event.newState !== 'closed') return;
+    trigger.setAttribute('aria-expanded', 'false');
+    delete popup.dataset.positioned;
+  });
+  trigger.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && isOpen()) {
+      event.preventDefault();
+      event.stopPropagation();
+      popup.hidePopover();
+    } else if ((event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') && !isOpen()) {
+      event.preventDefault();
+      open();
+    }
+  });
+}
+
+function mountDatePickers(root) {
+  if (typeof HTMLElement.prototype.showPopover !== 'function') return;
+  root.querySelectorAll('input[type="date"]').forEach(input => {
+    if (dateTriggers.has(input)) return;
+    const label = input.labels?.[0]?.cloneNode(true);
+    label?.querySelector('input')?.remove();
+    const name = input.getAttribute('aria-label') || label?.textContent.trim() || '选择日期';
+    const id = 'date-picker-' + (++selectPopupId);
+    const wrapper = document.createElement('span');
+    wrapper.className = 'site-date';
+    wrapper.innerHTML = `<button type="button" class="site-date-trigger" aria-haspopup="dialog"
+      aria-controls="${id}" aria-expanded="false">
+      <span class="site-date-value"></span>${ic('cal')}
+    </button><span id="${id}" class="dropdown-popup site-date-menu" role="dialog" popover="auto"></span>`;
+    const [trigger, popup] = wrapper.children;
+    trigger.setAttribute('aria-label', name);
+    popup.setAttribute('aria-label', name);
+    input.after(wrapper);
+    input.hidden = true;
+    dateTriggers.set(input, trigger);
+    bindDateMenu(input, trigger, popup);
   });
 }

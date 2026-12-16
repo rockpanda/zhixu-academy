@@ -161,12 +161,18 @@
    document.querySelector(selector)?.focus({preventScroll:true});
    return;
   }
+  if(a==='report-toggle-filters'){
+   transient.reportAdvanced=!transient.reportAdvanced;
+   b.setAttribute('aria-expanded',String(transient.reportAdvanced));
+   document.getElementById('report-advanced').hidden=!transient.reportAdvanced;
+   return;
+  }
   if(a==='reset-report-filters'){
    listPages.delete('report');
    listPages.delete('report-depts');
-   Object.assign(transient,{reportDept:'',reportCourse:'',reportTask:'',reportFrom:'',reportTo:''});
+   Object.assign(transient,{reportDept:'',reportCourse:'',reportTask:'',reportFrom:'',reportTo:'',reportAdvanced:false});
    render();
-   document.querySelector('[data-act="reset-report-filters"]')?.focus({preventScroll:true});
+   focusSelect(document.querySelector('[data-rfilter="reportDept"]'));
    return;
   }
   if(a==='clear-report-filter'){
@@ -243,7 +249,6 @@
    }
   }
   if(a==='assign-new'){assignment();return}
-  if(a==='track'){track(S.tasks.find(t=>t.id===id));return}
   if(a==='task-toggle-filters'&&canAssign()){
    taskAdvanced=!taskAdvanced;
    b.setAttribute('aria-expanded',String(taskAdvanced));
@@ -310,11 +315,22 @@
    if(ids.some(id=>c.visible!=='全公司'&&c.visible!==people.find(p=>p[0]===id)[2])){toast('所选人员中有人不在该课程的可见范围内');return}
    const t={id:uid(),course:c.id,title:String(fd.get('title')||'').trim()||c.title,courseTitle:c.title,due,people:ids,source:S.role==='部门管理员'?(leadDepts().includes(c.dept)?c.dept:myDept):'培训中心',late:fd.has('late')};S.tasks.unshift(t);if(ids.includes('me'))notice('收到新的学习任务',`请在 ${due} 前完成「${c.title}」。`);save();render();toast(`已向 ${ids.length} 名学员指派课程`)}
  });
+ const applyTaskSearch=input=>{
+  if(!canAssign()||!input?.matches?.('#task-filters [name=query]'))return;
+  changeTaskFilters({query:input.value.trim()},'#task-filters [name=query]',input.selectionStart);
+ };
  document.addEventListener('input',e=>{
+  if(!e.isComposing&&e.target.matches?.('#task-filters [name=query]')){
+   applyTaskSearch(e.target);
+   return;
+  }
   const chapterId=e.target.dataset.chapterTitle;
   if(!chapterId||!editDraft||!canEdit())return;
   const chapter=editDraft.chapters.find(item=>item.id===chapterId);
   if(chapter)chapter.title=e.target.value;
+ });
+ document.addEventListener('compositionend',e=>{
+  if(e.target.matches?.('#task-filters [name=query]'))applyTaskSearch(e.target);
  });
  document.addEventListener('date-range-change',event=>{
   if(event.target.id==='task-due-range'&&canAssign())changeTaskFilters(event.detail,'#task-due-range .report-range-button');

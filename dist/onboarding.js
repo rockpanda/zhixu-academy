@@ -87,10 +87,7 @@ async function editOnboardingPack(pack) {
   ${unavailable.length?`<p class="footnote onboarding-warning">以下课程目前不可用，重新保存时会从入职包中移除。已指派的任务会保留。</p>
    <p class="footnote">${esc(unavailable.map(c=>c.title).join('、'))}</p>`:''}
   <p class="error" role="alert" hidden></p>
-  <div class="actions onboarding-actions">
-   <button type="button" class="btn" data-pack-back>返回</button>
-   <button type="submit" class="btn primary">保存入职包</button>
-  </div>
+  ${uiDialogFooter('<button type="button" class="btn" data-pack-back>返回</button><button type="submit" class="btn primary">保存入职包</button>',{cls:'onboarding-actions'})}
  </form>`);
  const form=dlg.querySelector('#onboarding-pack-form');
  bindAssignmentSearch(form);
@@ -107,10 +104,7 @@ function confirmOnboardingArchive(pack,isArchived) {
  modal(verb+'入职包',`<form id="onboarding-status-form">
   ${confirmationImpact(pack.title,pack.archived?'恢复后可以继续使用此入职包。':'归档后将从可指派的入职包中移除，已指派任务会保留。')}
   <p class="error" role="alert" hidden></p>
-  <div class="actions onboarding-actions">
-   <button type="button" class="btn" data-pack-back>返回</button>
-   <button type="submit" class="btn primary">确认${verb}</button>
-  </div>
+  ${uiDialogFooter(`<button type="button" class="btn" data-pack-back>返回</button><button type="submit" class="btn primary">确认${verb}</button>`,{cls:'onboarding-actions'})}
  </form>`);
  bindOnboardingSubmit(dlg.querySelector('#onboarding-status-form'),
   ()=>post('onboarding-pack-archive',{id:pack.id,revision:pack.revision,archived:!pack.archived}),
