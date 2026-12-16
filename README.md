@@ -6,6 +6,12 @@
 
 当前为单机容器试点。应用、转码和通知服务通过 Docker Compose 运行，共用一个持久化数据目录。当前版本见 [VERSION](VERSION)，各版本变更见 [更新日志](CHANGELOG.md)。
 
+## 已有部署升级
+
+`main` 包含最新集成的代码。部署前请核对 [VERSION](VERSION) 和 [更新日志](CHANGELOG.md)。带 `-rc.` 的版本是候选版，先在独立数据目录完成[试点验收](试点说明.md#试点验收)，再安排生产切换。
+
+从 v0.4.14 或更早版本升级时，请先阅读[旧版升级步骤](试点说明.md#旧版升级)。首次升级涉及内置 PostgreSQL 密码轮换，回退需要配套的数据和配置备份。
+
 ## 快速启动
 
 在装有 Docker Engine 和 Docker Compose 的环境中克隆仓库后运行以下命令。首次构建需要访问基础镜像、Debian 和 PyPI 软件源。
@@ -60,6 +66,8 @@ node --test tests/frontend.test.cjs
 git status --short
 ```
 
-Python 接口和迁移回归需要 PostgreSQL 16 测试库。将 `DATABASE_URL` 指向独立测试数据库，安装 `requirements-container.txt` 中的 Python 依赖后，执行 `python3 -m unittest discover -s tests -q`。GitHub Actions 会在独立容器中运行用例，并检查旧库升级、初始改密和 Excel 导出。
+Python 接口和迁移回归需要 PostgreSQL 16 测试库。将 `DATABASE_URL` 指向独立测试数据库，安装 `requirements-container.txt` 中的 Python 依赖后，执行 `python3 -m unittest discover -s tests -q`。容器升级、重启和恢复演练见[试点说明](试点说明.md#试点验收)。
+
+在一次性测试实例中，可运行 `python3 tests/smoke_http.py 8765 data/initial-passwords/admin.txt` 检查首次改密、登录及 Excel 导出。该脚本会修改测试管理员密码，切勿对生产实例执行。
 
 发布时将「未发布」归入对应版本，同步更新 `VERSION` 和 `compose.yaml` 的默认镜像标签，合入 `main` 后为发布提交打同名 Git 标签。部署参数、运行数据和本机生成的压缩包由 Git 忽略。
