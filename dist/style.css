@@ -4994,3 +4994,27 @@ input[type="radio"] {
 @media (min-width: 641px) {
   .catalog-filter-menu .catalog-filter-fields { left: 0; right: auto; }
 }
+
+/* Keep destructive catalog confirmations quiet, but distinct from neutral actions. */
+#dialog .platform-form[data-operation="catalog"] .confirmation-impact {
+  background: var(--ui-surface-muted);
+  border-color: var(--ui-border);
+}
+#dialog .platform-form[data-operation="catalog"] .confirmation-impact p {
+  color: var(--muted);
+}
+#dialog .platform-form[data-operation="catalog"] .btn.danger {
+  color: var(--ui-danger);
+  background: color-mix(in srgb, var(--ui-danger) 6%, var(--ui-surface));
+  border-color: color-mix(in srgb, var(--ui-danger) 24%, var(--ui-border));
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+#dialog .platform-form[data-operation="catalog"] .btn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ui-danger) 11%, var(--ui-surface));
+  border-color: color-mix(in srgb, var(--ui-danger) 42%, var(--ui-border));
+}
+#dialog .platform-form[data-operation="catalog"] .btn.danger:disabled {
+  opacity: .5;
+}
