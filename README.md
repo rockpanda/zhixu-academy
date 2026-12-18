@@ -12,6 +12,21 @@
 
 从 v0.4.14 或更早版本升级时，请先阅读[旧版升级步骤](试点说明.md#旧版升级)。首次升级涉及内置 PostgreSQL 密码轮换，回退需要配套的数据和配置备份。
 
+## Windows 离线版
+
+将 ZIP 解压到独立目录。使用 Docker Desktop 的 Linux 容器模式。入口按用途分开。
+
+| 双击文件 | 用途 |
+| --- | --- |
+| `01-install.bat` | 创建空站点。已有数据或同名容器时退出 |
+| `02-check-upgrade.bat` | 核对离线文件和镜像、原容器及其挂载。不会停止旧服务 |
+| `03-upgrade.bat` | 在原目录更新部署文件，保留数据库、原课件和已有配置 |
+| `04-start.bat` | 在实际运行目录应用最新的 `.env`，并显示运行版本和发布端口 |
+
+从 v0.4.14 或 v0.4.20-rc.3 升级时，保留原容器供预检识别。运行 02，选择旧站点（也能选择含 `runtime` 的外层文件夹），确认具备可恢复备份后，在维护窗口运行 03。不要提前执行 `docker compose down`。只有同名默认项目、原目录内置 PostgreSQL 16 和本地 `data` 受支持。使用外置数据库、自定义数据目录或丢失原容器时请另行核对迁移方案。
+
+启动配置跟随实际站点，修改与 `compose.yaml` 同级的 `.env`。全新安装后通常为 `runtime/.env`，原地升级后仍在旧目录。再次启动使用该目录的 04，查看窗口的监听地址和端口。详见[离线部署说明](scripts/windows/README.txt)。
+
 ## 快速启动
 
 在装有 Docker Engine 和 Docker Compose 的环境中克隆仓库后运行以下命令。首次构建需要访问基础镜像、Debian 和 PyPI 软件源。
@@ -53,6 +68,16 @@ python3 scripts/academy_ops.py backup
 | `Dockerfile`、`compose.yaml`、`requirements-container.txt` | 容器镜像、运行配置与 Python 依赖 |
 | `data/` | 运行数据。`media/`、`rendered/` 为课件文件，`postgres/` 为数据库 |
 | `启动容器.command` | 构建镜像、启动服务和迁移旧数据 |
+
+## 打包 Windows 离线版
+
+在干净的 Git 工作区，用 Python 3.9+、Node.js 22 和 Docker Compose v2 运行以下命令。默认通过 Buildx 构建 Linux amd64 镜像，输出 ZIP 和 SHA-256 校验文件到仓库上级目录。
+
+```sh
+python3 -B scripts/windows/package.py
+```
+
+若本地有经核验的 rc.3 精简包且 Dockerfile、依赖清单和构建排除文件保持一致，可以通过 `--reuse-rc3 旧精简包路径` 复用固定的基础层。此方式要求本地 Git 保留基线提交。脚本校验原镜像归档摘要，按当前提交重新生成应用代码层和版本标签。打包过程不读取站点数据或打包本机配置。离线包仍需在独立 Windows 主机验证安装和升级。
 
 ## Git 维护
 

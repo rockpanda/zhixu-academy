@@ -1,0 +1,144 @@
+"""Create the Windows offline ZIP from a clean, identified Git revision."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import os
+import sys
+import shutil
+import tarfile
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
+LAUNCHERS = {'01-install.bat':'install', '02-check-upgrade.bat':'check',
+             '03-upgrade.bat':'upgrade', '04-start.bat':'start'}
+PG = 'postgres:16-alpine'
+
+
+def check(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def run(*args):
+    subprocess.run(args, cwd=ROOT, check=True)
+
+
+def git(*args):
+    return subprocess.check_output(['git', *args], cwd=ROOT).decode().strip()
+
+
+def digest(source):
+    result = hashlib.sha256()
+    for block in iter(lambda: source.read(1024**2), b''):
+        result.update(block)
+    return result.hexdigest()
+
+
+def images(version):
+    return {'zhixu-academy-' + name + ':' + version: name for name in ('academy', 'media-worker')}
+
+
+def verify_archive(path, version, revision):
+    tags = images(version)
+    seen = set()
+    with tarfile.open(path) as archive:
+        for entry in json.load(archive.extractfile('manifest.json')):
+            config = json.load(archive.extractfile(entry['Config']))
+            check((config['os'], config['architecture']) == ('linux', 'amd64'), 'Expected linux/amd64')
+            for tag in entry['RepoTags'] or []:
+                tag = tag.removeprefix('docker.io/library/')
+                check(tag in {*tags, PG} and tag not in seen, 'Unexpected or duplicate tag: ' + tag)
+                seen.add(tag)
+                if tag != PG:
+                    labels = config['config']['Labels']
+                    check(labels['org.opencontainers.image.version'] == version and
+                          labels['org.opencontainers.image.revision'] == revision, 'Stale image: ' + tag)
+            for layer in entry['Layers']:
+                check(archive.getmember(layer).size > 0, 'Empty layer')
+    check(seen == {*tags, PG}, 'Missing required image')
+
+
+def docker_build(path, version, revision):
+    run('docker','pull','--platform','linux/amd64',PG)
+    for tag, target in images(version).items():
+        run('docker','buildx','build','--platform','linux/amd64','--load','--target',target,
+            '--label','org.opencontainers.image.version='+version,
+            '--label','org.opencontainers.image.revision='+revision,'-t',tag,'.')
+    run('docker','image','save','-o',str(path),*images(version),PG)
+
+
+def windows_text(text, bom=False):
+    return text.replace('\r\n','\n').replace('\n','\r\n').encode('utf-8-sig' if bom else 'utf-8')
+
+
+def bundle(version, revision, archive_hash):
+    template = (HERE/'launcher.bat').read_text(encoding='utf-8')
+    files = {name: windows_text(template.replace('__ACTION__',action)) for name,action in LAUNCHERS.items()}
+    note = (HERE/'README.txt').read_text(encoding='utf-8')
+    files['README.txt'] = windows_text(note.replace('__VERSION__',version).replace('__COMMIT__',revision), True)
+    runtime = {'VERSION':(version+'\n').encode(), 'COMMIT':(revision+'\n').encode(),
+               'compose.yaml':(ROOT/'compose.yaml').read_bytes(), '04-start.bat':files['04-start.bat'],
+               'images.tar.sha256':(archive_hash+'  images.tar\n').encode()}
+    for name in ('rotate.sh','upgrade.py','env.example'):
+        runtime[name]=(HERE/name).read_bytes().replace(b'\r\n', b'\n')
+    runtime['deploy.ps1']=windows_text((HERE/'deploy.ps1').read_text(encoding='utf-8'),True)
+    sums={name:hashlib.sha256(data).hexdigest() for name,data in runtime.items()}
+    sums['images.tar']=archive_hash
+    runtime['checksums.json']=json.dumps(sums,sort_keys=True,indent=2).encode()
+    files.update({'runtime/'+name:data for name,data in runtime.items()})
+    return files
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--output',type=Path,default=ROOT.parent)
+    parser.add_argument('--reuse-rc3',type=Path,help='Verified v0.4.20-rc.3 slim ZIP or its images.tar')
+    args=parser.parse_args()
+    check(not git('status','--porcelain','--untracked-files=all'), 'Commit pending changes before packaging')
+    revision=git('rev-parse','HEAD')
+    version=(ROOT/'VERSION').read_text().strip()
+    check(re.fullmatch(r'v\d+\.\d+\.\d+(?:-rc\.\d+)?',version), 'Invalid VERSION')
+    check(set(re.findall(r'ACADEMY_VERSION:-([^}]+)', (ROOT/'compose.yaml').read_text())) == {version},
+          'Compose default must match VERSION')
+    run('docker','compose','--env-file',os.devnull,'config','--quiet')
+    run('node','--test','tests/frontend.test.cjs')
+    run(sys.executable,'-B','-m','unittest','discover','-s','tests','-p','test_windows*.py','-q')
+    args.output.mkdir(parents=True,exist_ok=True)
+    stem='zhixu-academy-'+version+'-windows-offline'
+    target=args.output/(stem+'.zip')
+    check(not target.exists(),'Output exists. Choose a new output directory.')
+    with tempfile.TemporaryDirectory() as d:
+        folder=Path(d)
+        images_tar=folder/'images.tar'
+        if args.reuse_rc3:
+            from reuse_rc3 import rebuild
+            rebuild(args.reuse_rc3,images_tar,version,revision)
+        else:
+            docker_build(images_tar,version,revision)
+        verify_archive(images_tar,version,revision)
+        with images_tar.open('rb') as stream:
+            files=bundle(version,revision,digest(stream))
+        check(git('rev-parse','HEAD')==revision and not git('status','--porcelain','--untracked-files=all'),
+              'Repository changed while building')
+        path=folder/'release.zip'
+        with zipfile.ZipFile(path,'w',compression=zipfile.ZIP_DEFLATED) as z:
+            for name,data in files.items():
+                z.writestr(stem+'/'+name,data)
+            z.write(images_tar,stem+'/runtime/images.tar',compress_type=zipfile.ZIP_STORED)
+        with zipfile.ZipFile(path) as z:
+            check(z.testzip() is None,'ZIP checksum failure')
+        with path.open('rb') as stream:
+            result=digest(stream)
+        with path.open('rb') as src, target.open('xb') as dest:
+            shutil.copyfileobj(src,dest,1024**2)
+        target.with_suffix('.SHA256.txt').write_text(result+'  '+target.name+'\n')
+        print(target, result)
+
+
+if __name__ == '__main__':
+    main()
