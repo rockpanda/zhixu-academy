@@ -71,8 +71,8 @@ def preflight(site, root, version, config, containers):
     port = next(p for p in services['academy']['ports'] if int(p['target']) == 8765)
     host, number = port.get('host_ip') or '0.0.0.0', str(port['published'])
     source_version = (site / 'VERSION').read_text(encoding='utf-8-sig').strip().lstrip('v')
-    supported = {'0.4.14', '0.4.20-rc.3', version.lstrip('v')}
-    require(source_version in supported, '当前升级仅支持 0.4.14、0.4.20-rc.3 和目标版本重试。')
+    supported = {'0.4.14', '0.4.20-rc.3', '0.4.20-rc.4', version.lstrip('v')}
+    require(source_version in supported, '当前升级仅支持 0.4.14、0.4.20-rc.3、0.4.20-rc.4 和目标版本重试。')
     actual = [c['Config']['Labels'].get('com.docker.compose.service') for c in containers]
     require(actual.count('academy') == actual.count('postgres') == 1 and len(actual) == len(set(actual)),
             '无法唯一识别原应用和数据库容器。请保留容器，勿先执行 down。')
@@ -118,12 +118,12 @@ def activate(site, release, recover_bind=False):
     check_database(site)
     data = site / 'data'
     require(not (data / 'postgres/postmaster.pid').exists(), '数据库尚未完全停止，请检查。')
-    backup = site / 'upgrade-history' / (datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S') + '-' + secrets.token_hex(3))
-    backup.mkdir(parents=True)
-    # Only save the previous deployment descriptors. Never traverse the media tree.
-    files = ('compose.yaml', 'COMMIT', 'deploy.ps1', '04-start.bat', 'env.example', 'VERSION')
+    files = ('compose.yaml', 'COMMIT', 'deploy.ps1', '04-start.bat', 'env.example', 'rotate.sh', 'VERSION')
     for name in files:
         require((release / name).is_file(), '升级包缺少 ' + name)
+    backup = site / 'upgrade-history' / (datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S') + '-' + secrets.token_hex(3))
+    backup.mkdir(parents=True)
+    # Save only deployment descriptors. The media tree stays in place.
     for name in files:
         if (site / name).is_file():
             (backup / name).write_bytes((site / name).read_bytes())

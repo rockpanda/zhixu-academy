@@ -9,7 +9,7 @@ from scripts.windows import upgrade
 
 class WindowsUpgrade(unittest.TestCase):
     root = r'E:\知序学堂-offline'
-    version = 'v0.4.20-rc.4'
+    version = 'v0.4.20-rc.5'
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -27,7 +27,7 @@ class WindowsUpgrade(unittest.TestCase):
         (self.release / 'VERSION').write_text(self.version)
         (self.release / 'compose.yaml').write_text('new')
         (self.release / 'COMMIT').write_text('new revision')
-        for name in ('04-start.bat','deploy.ps1','env.example'):
+        for name in ('04-start.bat','deploy.ps1','env.example','rotate.sh'):
             (self.release / name).write_text(name)
         mount = lambda target, extra: dict(type='bind', target=target, source=self.root+'/data'+extra)
         services = {k:dict(volumes=[mount('/data','')], image=k+':'+self.version)
@@ -154,3 +154,21 @@ class WindowsUpgrade(unittest.TestCase):
         (self.data/'.secrets/postgres').write_text('2'*64)
         with self.assertRaises(ValueError):
             self.check()
+
+    def test_upgrade_rc4_preserves_rotation_helper(self):
+        (self.site/'VERSION').write_text('v0.4.20-rc.4')
+        secret = self.data/'.secrets/postgres'
+        secret.parent.mkdir()
+        secret.write_text('3'*64)
+        self.check()
+        upgrade.activate(self.site,self.release)
+        self.assertEqual((self.site/'rotate.sh').read_text(),'rotate.sh')
+        self.assertEqual(secret.read_text(),'3'*64)
+
+    def test_missing_release_file_leaves_site_untouched(self):
+        (self.release/'rotate.sh').unlink()
+        with self.assertRaises(ValueError):
+            upgrade.activate(self.site,self.release)
+        self.assertFalse((self.site/'upgrade-history').exists())
+        self.assertFalse((self.data/'.secrets').exists())
+        self.assertEqual((self.site/'VERSION').read_text(),'v0.4.14')
