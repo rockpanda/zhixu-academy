@@ -71,8 +71,8 @@ def preflight(site, root, version, config, containers):
     port = next(p for p in services['academy']['ports'] if int(p['target']) == 8765)
     host, number = port.get('host_ip') or '0.0.0.0', str(port['published'])
     source_version = (site / 'VERSION').read_text(encoding='utf-8-sig').strip().lstrip('v')
-    supported = {'0.4.14', '0.4.20-rc.3', '0.4.20-rc.4', version.lstrip('v')}
-    require(source_version in supported, '当前升级仅支持 0.4.14、0.4.20-rc.3、0.4.20-rc.4 和目标版本重试。')
+    supported = {'0.4.14', '0.4.20-rc.3', '0.4.20-rc.4', '0.4.20-rc.5', version.lstrip('v')}
+    require(source_version in supported, '当前升级仅支持 0.4.14、0.4.20-rc.3、0.4.20-rc.4、0.4.20-rc.5 和目标版本重试。')
     actual = [c['Config']['Labels'].get('com.docker.compose.service') for c in containers]
     require(actual.count('academy') == actual.count('postgres') == 1 and len(actual) == len(set(actual)),
             '无法唯一识别原应用和数据库容器。请保留容器，勿先执行 down。')

@@ -11,7 +11,7 @@ from scripts.windows import reuse_rc3
 
 
 class OfflinePackage(unittest.TestCase):
-    version = 'v0.4.20-rc.5'
+    version = 'v0.4.20-rc.6'
     revision = 'a' * 40
 
     def test_entries_and_hashes(self):

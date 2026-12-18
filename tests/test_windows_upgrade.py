@@ -9,7 +9,7 @@ from scripts.windows import upgrade
 
 class WindowsUpgrade(unittest.TestCase):
     root = r'E:\知序学堂-offline'
-    version = 'v0.4.20-rc.5'
+    version = 'v0.4.20-rc.6'
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -164,6 +164,16 @@ class WindowsUpgrade(unittest.TestCase):
         upgrade.activate(self.site,self.release)
         self.assertEqual((self.site/'rotate.sh').read_text(),'rotate.sh')
         self.assertEqual(secret.read_text(),'3'*64)
+
+    def test_upgrade_rc5_preserves_database_secret(self):
+        (self.site/'VERSION').write_text('v0.4.20-rc.5')
+        secret = self.data/'.secrets/postgres'
+        secret.parent.mkdir()
+        secret.write_text('4'*64)
+        self.check()
+        upgrade.activate(self.site,self.release)
+        self.assertEqual(secret.read_text(),'4'*64)
+        self.assertEqual((self.site/'VERSION').read_text(),self.version)
 
     def test_missing_release_file_leaves_site_untouched(self):
         (self.release/'rotate.sh').unlink()
