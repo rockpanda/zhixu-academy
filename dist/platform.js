@@ -705,7 +705,9 @@
   if(page!==location.hash)return;
   const fields=hiddenValue('course',id)+hiddenValue('revision',quiz.revision||0);
   if(edit){
-   modal('配置课程测验',platformForm('quiz',fields+checkbox('enabled','启用测验',quiz.enabled)+
+   modal('配置课程测验',platformForm('quiz',fields+uiCheck('enabled','启用测验',{checked:quiz.enabled})+
+    uiCheck('issueCertificate','通过测验后颁发结业证书',{checked:quiz.issueCertificate})+
+    '<p class="footnote">启用后，新通过测验的学员将获得证书，每人每门课程最多一张。</p>'+
     `<div class="formgrid">
      <label class="field">及格分<input type="number" name="passing" min="1" max="100" value="${quiz.passing||60}"></label>
      <label class="field">最大提交次数<input type="number" name="maxAttempts" min="1" max="50" value="${quiz.maxAttempts||3}"></label>
@@ -715,12 +717,15 @@
    return;
   }
   if(!quiz.enabled){modal('课程测验',empty('当前课程暂无测验。'));return;}
+  const certificate=quiz.earnedCertificate
+   ?uiBanner('已获得结业证书 · 可在我的学习中查看',{tone:'success'})
+   :quiz.issueCertificate?uiBanner('完成课程并通过测验后可获得结业证书。'):'';
   const previous=quiz.history.length?table(['日期','成绩','结果'],quiz.history.map(r=>`<tr><td>${esc(r.created)}</td><td>${r.score}</td><td>${r.passed?'已通过':'未通过'}</td></tr>`).join('')):'';
   const eligible=quiz.eligible&&!quiz.history.some(n=>n.passed)&&quiz.history.length<quiz.maxAttempts;
   const message=quiz.history.some(n=>n.passed)?'已通过测验。':quiz.history.length>=quiz.maxAttempts?'提交次数已用完。':'请先完成课程全部章节。';
   const questions=quiz.questions.map((q,i)=>`<fieldset class="permission-options quiz-answer"><legend>${i+1}. ${esc(q.prompt)}</legend>
    ${q.options.map((option,j)=>`<label class="check"><input type="${q.type==='multiple'?'checkbox':'radio'}" name="answer-${i}" value="${j}">${esc(option)}</label>`).join('')}</fieldset>`).join('');
-  modal('课程测验',`<p class="meta">及格分 ${quiz.passing} · 已提交 ${quiz.history.length} / ${quiz.maxAttempts} 次</p>${previous}`+
+  modal('课程测验',`<p class="meta">及格分 ${quiz.passing} · 已提交 ${quiz.history.length} / ${quiz.maxAttempts} 次</p>${certificate}${previous}`+
    (eligible?platformForm('take-quiz',fields+hiddenValue('attempt',uid())+questions,'提交答卷'):`<p class="footnote">${message}</p>`));
  }
 
@@ -748,6 +753,7 @@
   if(op==='moderation')data.id=Number(data.id);
   if(op==='quiz'){
    data.enabled=Boolean(data.enabled);
+   data.issueCertificate=Boolean(data.issueCertificate);
    data.questions=[...form.querySelectorAll('.quiz-question')].map(row=>{
     const kind=row.querySelector('[data-question-type]').value;
     const options=[],answers=[];

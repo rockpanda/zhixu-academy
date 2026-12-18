@@ -274,7 +274,25 @@
   </div>
  </form></div>${filters}`+(db.length?`<div class="coursegrid catalog-grid">${db.map(c=>courseCard(c)).join('')}</div>`:empty(all.length?'没有找到符合条件的课程，请调整筛选。':'暂无可学习的课程。'))
  }
- function myView(){const list=S.courses.filter(visible),tab=transient.group;const group={'进行中':list.filter(c=>hasLearningActivity(c)&&progress(c)<100),'已完成':list.filter(c=>progress(c)===100),'必修任务':list.filter(myTask)};return cardHead('我的学习','查看学习进度和必修课程。')+`<div class="tabbar">${Object.keys(group).map(s=>`<button class="tab ${s===tab?'sel':''}" data-act="group" data-val="${s}">${s} (${group[s].length})</button>`).join('')}</div>`+(group[tab].length?`<div class="coursegrid catalog-grid">${group[tab].map(c=>courseCard(c,{showProgress:true})).join('')}</div>`:empty('这里还没有课程。',linkBtn('浏览课程',href('courses'))))}
+ function myView(){
+  const list=S.courses.filter(visible),certificates=S.certificates||[];
+  const group={'进行中':list.filter(c=>hasLearningActivity(c)&&progress(c)<100),
+   '已完成':list.filter(c=>progress(c)===100),'必修任务':list.filter(myTask)};
+  if(connected)group['结业证书']=certificates;
+  const tab=Object.hasOwn(group,transient.group)?transient.group:'进行中';
+  const tabs=`<div class="tabbar">${Object.keys(group).map(s=>`<button class="tab ${s===tab?'sel':''}" data-act="group" data-val="${s}" aria-pressed="${s===tab}">${s} (${group[s].length})</button>`).join('')}</div>`;
+  let content;
+  if(tab==='结业证书'){
+   const page=sliceList('certificates',certificates,12,'张');
+   content=certificates.length?panel('已获得证书',recordTable(['课程','姓名','发证日期','证书编号','状态'],
+    page.items.map(c=>[esc(c.title),esc(c.name),esc(c.issued),esc(c.id),chip('已获得','success')]))+page.footer)
+    :empty('完成启用证书的课程并通过测验后，证书会显示在这里。',linkBtn('浏览课程',href('courses')));
+  }else{
+   content=group[tab].length?`<div class="coursegrid catalog-grid">${group[tab].map(c=>courseCard(c,{showProgress:true})).join('')}</div>`
+    :empty('这里还没有课程。',linkBtn('浏览课程',href('courses')));
+  }
+  return cardHead('我的学习','查看学习进度、必修课程和结业证书。')+tabs+content;
+ }
  function taskView(){
   const tabs=['待完成','已逾期','已完成','已结束'];
   const groups={'待完成':[],'已逾期':[],'已完成':[],'已结束':[]};

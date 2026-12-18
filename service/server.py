@@ -484,6 +484,7 @@ def site_snapshot(db,user,public_origin=""):
     state = current["state"]
     state["siteSettings"] = conf
     state["announcements"] = announcements
+    state["certificates"] = assessment.own_certificates(db,user)
     state["operationsManager"] = operations.operations_manager(user)
     live = operations.stored_rows(db,"live_sessions")
     state["liveSessions"] = [item for item in live if item["published"] and item["audience"] in ("全公司",user["dept"])]
