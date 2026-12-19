@@ -8,6 +8,7 @@ import UiBanner from '../components/UiBanner.vue'
 import UiButton from '../components/UiButton.vue'
 import UiCheck from '../components/UiCheck.vue'
 import UiField from '../components/UiField.vue'
+import UiSelect from '../components/UiSelect.vue'
 
 const session = useSessionStore()
 const snapshot = computed(() => session.snapshot)
@@ -239,10 +240,14 @@ async function saveDeptMapping() {
             </div>
             <div v-for="item in remoteDepts" :key="item.id" class="dingtalk-dept-row">
               <span>{{ item.name }}</span>
-              <select v-model="remoteMapping[String(item.id)]" :aria-label="`${item.name} 对应的部门`">
-                <option value="">先不对应</option>
-                <option v-for="dept in depts" :key="dept" :value="dept">{{ dept }}</option>
-              </select>
+              <UiSelect
+                v-model="remoteMapping[String(item.id)]"
+                :aria-label="`${item.name} 对应的部门`"
+                :options="[
+                  { value: '', label: '先不对应' },
+                  ...depts.map(dept => ({ value: dept, label: dept })),
+                ]"
+              />
             </div>
             <div class="actions">
               <UiButton primary icon="save" :disabled="busy" @click="saveDeptMapping">保存对应</UiButton>
@@ -264,9 +269,11 @@ async function saveDeptMapping() {
                 <input v-model="row.ding_dept_id" maxlength="64" />
               </UiField>
               <UiField label="对应到">
-                <select v-model="row.dept_name">
-                  <option v-for="dept in depts" :key="dept" :value="dept">{{ dept }}</option>
-                </select>
+                <UiSelect
+                  v-model="row.dept_name"
+                  aria-label="对应部门"
+                  :options="depts.map(dept => ({ value: dept, label: dept }))"
+                />
               </UiField>
               <button type="button" class="linkbtn" @click="manualRows.splice(index, 1)">移除</button>
             </div>

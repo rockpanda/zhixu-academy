@@ -18,6 +18,7 @@ import UiField from '../components/UiField.vue'
 import UiIcon from '../components/UiIcon.vue'
 import UiPagination from '../components/UiPagination.vue'
 import UiRowActions from '../components/UiRowActions.vue'
+import UiSelect from '../components/UiSelect.vue'
 
 const route = useRoute()
 const session = useSessionStore()
@@ -306,16 +307,21 @@ async function submitDialog() {
             <textarea v-model="form.intro" maxlength="500" rows="3" />
           </UiField>
           <UiField label="可见范围">
-            <select v-model="form.audience">
-              <option value="全公司">全公司</option>
-              <option v-for="dept in snapshot.depts" :key="dept" :value="dept">{{ dept }}</option>
-            </select>
+            <UiSelect
+              v-model="form.audience"
+              aria-label="可见范围"
+              :options="[
+                { value: '全公司', label: '全公司' },
+                ...snapshot.depts.map(dept => ({ value: dept, label: dept })),
+              ]"
+            />
           </UiField>
           <UiChoiceList
             v-model="form.courseIds"
             legend="包含课程（按勾选顺序）"
             :items="publishedCourseChoices"
             searchable
+            ordered
             empty-text="暂无已发布课程。"
           />
         </template>

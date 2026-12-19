@@ -22,6 +22,7 @@ import PageHeader from '../components/PageHeader.vue'
 import UiBanner from '../components/UiBanner.vue'
 import UiButton from '../components/UiButton.vue'
 import UiCell from '../components/UiCell.vue'
+import UiDatePicker from '../components/UiDatePicker.vue'
 import UiDialog from '../components/UiDialog.vue'
 import UiDialogFooter from '../components/UiDialogFooter.vue'
 import UiField from '../components/UiField.vue'
@@ -314,7 +315,7 @@ onBeforeUnmount(() => controller?.abort())
       </div>
       <form v-else id="task-action-form" @submit.prevent="submitAction">
         <UiField v-if="modalKind === 'reschedule'" label="新的截止日期">
-          <input v-model="rescheduleDue" type="date" :min="todayShanghai()" required />
+          <UiDatePicker v-model="rescheduleDue" :min="todayShanghai()" required aria-label="新的截止日期" />
         </UiField>
         <div v-else class="confirmation-impact">
           <strong>{{ detail?.title }}</strong>

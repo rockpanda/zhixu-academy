@@ -9,6 +9,7 @@ import UiButton from '../components/UiButton.vue'
 import UiCheck from '../components/UiCheck.vue'
 import UiDialog from '../components/UiDialog.vue'
 import UiField from '../components/UiField.vue'
+import UiSelect from '../components/UiSelect.vue'
 
 const route = useRoute()
 const session = useSessionStore()
@@ -246,11 +247,11 @@ function onPickAsset(key: 'logo' | 'panel' | 'backdrop', event: Event) {
           <input v-model="rulesForm.reminderDays" placeholder="3,1" required />
         </UiField>
         <UiField label="课程回收站保留天数">
-          <select v-model.number="rulesForm.courseTrashRetentionDays">
-            <option v-for="day in [0, 7, 30, 90]" :key="day" :value="day">
-              {{ day ? `${day} 天` : '关闭自动清理' }}
-            </option>
-          </select>
+          <UiSelect
+            v-model="rulesForm.courseTrashRetentionDays"
+            aria-label="课程回收站保留天数"
+            :options="[0, 7, 30, 90].map(day => ({ value: day, label: day ? `${day} 天` : '关闭自动清理' }))"
+          />
         </UiField>
         <div class="actions account-form-actions">
           <UiButton primary type="submit" :disabled="busy">{{ busy ? '正在提交…' : '保存学习规则' }}</UiButton>

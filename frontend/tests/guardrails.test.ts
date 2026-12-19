@@ -89,3 +89,33 @@ test('every navigation route in domain/navigation.ts is registered in router.ts 
     assert.ok(routeNames.has(item.route), `nav route '${item.route}' missing from router.ts`)
   }
 })
+
+test('Vue components and theme.css prevent recurring layout/style regressions', () => {
+  const vueFiles = collectFiles(srcDir, '.vue')
+  const themeSrc = fs.readFileSync(path.join(srcDir, 'styles/theme.css'), 'utf8')
+
+  for (const file of vueFiles) {
+    const rel = path.relative(srcDir, file)
+    const content = fs.readFileSync(file, 'utf8')
+
+    // 1. No raw <select> or <input type="date"> in Vue templates; always use UiSelect / UiDatePicker / UiHeadFilter / UiDateRange.
+    assert.doesNotMatch(content, /<select\b/, `${rel} uses raw <select>; replace with UiSelect or UiHeadFilter`)
+    assert.doesNotMatch(content, /<input\b[^>]*type=["']date["']/, `${rel} uses raw type="date"; replace with UiDatePicker or UiDateRange`)
+
+    // 2. Never merge .tablewrap and .library-table onto one wrapper element (breaks nested CSS & collapses columns).
+    assert.doesNotMatch(content, /class=["'][^"']*\btablewrap\b[^"']*\blibrary-table\b/, `${rel} merges .tablewrap and .library-table on one node`)
+    assert.doesNotMatch(content, /class=["'][^"']*\blibrary-table\b[^"']*\btablewrap\b/, `${rel} merges .library-table and .tablewrap on one node`)
+  }
+
+  // 3. Resources table keeps dedicated header wrapper and .library-actions cell gap class.
+  const resourcesSrc = fs.readFileSync(path.join(srcDir, 'pages/Resources.vue'), 'utf8')
+  assert.match(resourcesSrc, /class="resource-panel-head"/)
+  assert.match(resourcesSrc, /class="library-actions"/)
+
+  // 4. theme.css must enforce auto table layout, vertical .check blocks, closed popover hiding, and clean danger menu items.
+  assert.match(themeSrc, /\.tablewrap\s+table\s*\{[^}]*table-layout:\s*auto\b/)
+  assert.doesNotMatch(themeSrc, /width:\s*1%/, 'theme.css must not use width: 1% on table columns')
+  assert.match(themeSrc, /\.check\s*\{[^}]*display:\s*flex\b/)
+  assert.match(themeSrc, /:not\(:popover-open\)\s*\{[^}]*display:\s*none\b/)
+  assert.match(themeSrc, /\.row-action-menu\s*>\s*\.btn:is\(\.danger/)
+})

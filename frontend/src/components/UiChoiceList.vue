@@ -15,12 +15,14 @@ const props = withDefaults(
     items: ChoiceListItem[]
     modelValue: string[]
     searchable?: boolean
+    ordered?: boolean
     placeholder?: string
     emptyText?: string
     noMatchText?: string
   }>(),
   {
     searchable: false,
+    ordered: false,
     placeholder: '',
     emptyText: '暂无可选项',
     noMatchText: '没有匹配项',
@@ -42,6 +44,16 @@ const filtered = computed(() => {
   })
 })
 
+const selectedSet = computed(() => new Set(props.modelValue))
+
+const orderById = computed(() => {
+  const map = new Map<string, number>()
+  if (props.ordered) {
+    props.modelValue.forEach((id, index) => map.set(id, index + 1))
+  }
+  return map
+})
+
 function toggle(id: string, checked: boolean) {
   if (checked) {
     if (!props.modelValue.includes(id)) emit('update:modelValue', [...props.modelValue, id])
@@ -53,28 +65,43 @@ function toggle(id: string, checked: boolean) {
 
 <template>
   <fieldset class="batch-choices">
-    <legend>{{ legend }}</legend>
-    <UiSearch
-      v-if="searchable && items.length"
-      v-model="query"
-      class="batch-search"
-      :label="placeholder || `搜索${legend}`"
-      :placeholder="placeholder || `搜索${legend}`"
-      @keydown.enter.prevent
-    />
-    <div v-if="filtered.length" class="batch-choices-list">
-      <label v-for="item in filtered" :key="item.id" class="batch-choice">
-        <input
-          type="checkbox"
-          :checked="modelValue.includes(item.id)"
-          @change="toggle(item.id, ($event.target as HTMLInputElement).checked)"
-        />
-        <span>
-          {{ item.label }}
-          <small v-if="item.detail">{{ item.detail }}</small>
-        </span>
-      </label>
+    <div class="batch-choices-head">
+      <legend>{{ legend }}</legend>
+      <span class="batch-choices-count" :class="{ 'is-selected': modelValue.length > 0 }">
+        {{ modelValue.length ? `已选 ${modelValue.length}` : `${items.length} 项` }}
+      </span>
     </div>
-    <p v-else class="footnote batch-empty">{{ items.length ? noMatchText : emptyText }}</p>
+    <div class="batch-choices-card">
+      <UiSearch
+        v-if="searchable && items.length"
+        v-model="query"
+        class="batch-search"
+        :label="placeholder || `搜索${legend}`"
+        :placeholder="placeholder || `搜索${legend}`"
+        @keydown.enter.prevent
+      />
+      <div v-if="filtered.length" class="batch-choices-list">
+        <label
+          v-for="item in filtered"
+          :key="item.id"
+          class="batch-choice"
+          :class="{ 'is-checked': selectedSet.has(item.id) }"
+        >
+          <input
+            type="checkbox"
+            :checked="selectedSet.has(item.id)"
+            @change="toggle(item.id, ($event.target as HTMLInputElement).checked)"
+          />
+          <span class="batch-choice-copy">
+            <strong>{{ item.label }}</strong>
+            <small v-if="item.detail">{{ item.detail }}</small>
+          </span>
+          <span v-if="ordered && orderById.has(item.id)" class="batch-choice-order">
+            {{ orderById.get(item.id) }}
+          </span>
+        </label>
+      </div>
+      <p v-else class="footnote batch-empty">{{ items.length ? noMatchText : emptyText }}</p>
+    </div>
   </fieldset>
 </template>

@@ -17,6 +17,7 @@ import UiCell from '../components/UiCell.vue'
 import UiDateRange from '../components/UiDateRange.vue'
 import UiIcon from '../components/UiIcon.vue'
 import UiPagination from '../components/UiPagination.vue'
+import UiSelect from '../components/UiSelect.vue'
 
 const session = useSessionStore()
 const snapshot = computed(() => session.snapshot)
@@ -162,10 +163,15 @@ function removeTag(key: 'reportDept' | 'reportCourse' | 'reportTask' | 'date') {
     <div class="panel filterbar report-filterbar" role="group" aria-label="报表筛选">
       <div class="report-filter-main">
         <div class="filter-options">
-          <select v-model="filters.reportDept" aria-label="报表部门" :data-active="Boolean(filters.reportDept)">
-            <option value="">全部部门</option>
-            <option v-for="dept in departments" :key="dept" :value="dept">{{ dept }}</option>
-          </select>
+          <UiSelect
+            v-model="filters.reportDept"
+            aria-label="报表部门"
+            :active="Boolean(filters.reportDept)"
+            :options="[
+              { value: '', label: '全部部门' },
+              ...departments.map(dept => ({ value: dept, label: dept })),
+            ]"
+          />
         </div>
         <UiDateRange
           id="report-range"
@@ -189,16 +195,24 @@ function removeTag(key: 'reportDept' | 'reportCourse' | 'reportTask' | 'date') {
       </div>
 
       <div id="report-advanced" class="filter-options" :hidden="!showAdvanced">
-        <select v-model="filters.reportCourse" aria-label="报表课程" :data-active="Boolean(filters.reportCourse)">
-          <option value="">全部课程</option>
-          <option v-for="course in courses" :key="course.id" :value="course.id">{{ course.title }}</option>
-        </select>
-        <select v-model="filters.reportTask" aria-label="报表任务" :data-active="Boolean(filters.reportTask)">
-          <option value="">全部任务</option>
-          <option v-for="task in availableTasks" :key="task.id" :value="task.id">
-            {{ assignmentTitle(task, courses) }} · {{ task.due }}
-          </option>
-        </select>
+        <UiSelect
+          v-model="filters.reportCourse"
+          aria-label="报表课程"
+          :active="Boolean(filters.reportCourse)"
+          :options="[
+            { value: '', label: '全部课程' },
+            ...courses.map(course => ({ value: course.id, label: course.title })),
+          ]"
+        />
+        <UiSelect
+          v-model="filters.reportTask"
+          aria-label="报表任务"
+          :active="Boolean(filters.reportTask)"
+          :options="[
+            { value: '', label: '全部任务' },
+            ...availableTasks.map(task => ({ value: task.id, label: `${assignmentTitle(task, courses)} · ${task.due}` })),
+          ]"
+        />
       </div>
       <p class="footnote report-date-hint">日期按章节最近一次学习记录及任务截止日期筛选。</p>
     </div>

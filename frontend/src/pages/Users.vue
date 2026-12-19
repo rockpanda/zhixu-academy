@@ -16,6 +16,7 @@ import UiDialogFooter from '../components/UiDialogFooter.vue'
 import UiRowActions from '../components/UiRowActions.vue'
 import UiBanner from '../components/UiBanner.vue'
 import UiPagination from '../components/UiPagination.vue'
+import UiSelect from '../components/UiSelect.vue'
 import OnboardingPacksDialog from '../components/OnboardingPacksDialog.vue'
 
 const session = useSessionStore()
@@ -103,7 +104,7 @@ async function submit() {
         <div class="formgrid">
           <UiField label="登录账号"><input v-model="form.id" maxlength="80" pattern="[a-zA-Z0-9_\-]{1,80}" :readonly="!!target" required autocomplete="off" /></UiField>
           <UiField label="姓名"><input v-model="form.name" maxlength="30" required /></UiField>
-          <UiField label="所属部门"><select v-model="form.dept" required><option v-for="dept in depts" :key="dept">{{ dept }}</option></select></UiField>
+          <UiField label="所属部门"><UiSelect v-model="form.dept" aria-label="所属部门" required :options="depts.map(dept => ({ value: dept, label: dept }))" /></UiField>
           <UiField label="岗位"><input v-model="form.jobTitle" maxlength="40" placeholder="用于按岗位指派" /></UiField>
         </div>
         <fieldset class="permission-options choice-grid"><legend>角色</legend><p class="footnote">可以同时担任多个角色。无论担任什么角色，都可以学习。</p><div class="choice-grid-options"><UiCheck v-for="policy in policies.filter(item => item.role !== '普通用户')" :key="policy.role" :model-value="form.roles.includes(policy.role)" :label="policy.role" :disabled="target?.id === self && policy.role === '超级管理员'" permission @update:model-value="toggle('roles', policy.role, $event)" /></div></fieldset>

@@ -15,6 +15,7 @@ import UiDialogFooter from '../components/UiDialogFooter.vue'
 import UiField from '../components/UiField.vue'
 import UiPagination from '../components/UiPagination.vue'
 import UiRowActions from '../components/UiRowActions.vue'
+import UiSelect from '../components/UiSelect.vue'
 
 const session = useSessionStore()
 const snapshot = computed(() => session.snapshot)
@@ -169,10 +170,14 @@ async function submit() {
             <textarea v-model="form.content" maxlength="3000" rows="5" required />
           </UiField>
           <UiField label="可见范围">
-            <select v-model="form.audience">
-              <option value="全公司">全公司</option>
-              <option v-for="dept in snapshot.depts" :key="dept" :value="dept">{{ dept }}</option>
-            </select>
+            <UiSelect
+              v-model="form.audience"
+              aria-label="可见范围"
+              :options="[
+                { value: '全公司', label: '全公司' },
+                ...snapshot.depts.map(dept => ({ value: dept, label: dept })),
+              ]"
+            />
           </UiField>
           <UiCheck v-model="form.pinned" label="首页置顶" />
           <UiCheck v-model="form.published" label="发布公告并通知受众" />

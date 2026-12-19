@@ -30,6 +30,6 @@ export function validateDraft(course:Course,publish:boolean):string{
   if((course.tags?.length||0)>10)return '请最多选择 10 个课程标签。'
   if(course.chapters.length>200)return '最多可以添加 200 个章节。'
   if(course.chapters.some(chapter=>!chapter.title.trim()||chapter.title.trim().length>100))return '请填写有效的章节名称。'
-  if(publish&&(!course.author.trim()||!course.intro.trim()||!course.chapters.length))return '发布前请补齐课程名称、主讲人、简介及至少一个章节。'
+  if(publish&&(!course.author.trim()||!course.chapters.length))return '发布前请补齐课程名称、主讲人及至少一个章节。'
   return ''
 }

@@ -24,6 +24,7 @@ import UiDateRange from '../components/UiDateRange.vue'
 import UiIcon from '../components/UiIcon.vue'
 import UiPagination from '../components/UiPagination.vue'
 import UiSearch from '../components/UiSearch.vue'
+import UiSelect from '../components/UiSelect.vue'
 
 const session = useSessionStore()
 const snapshot = computed(() => session.snapshot)
@@ -158,15 +159,12 @@ async function handleAssigned(message: string) {
         placeholder="搜索任务或课程"
         label="搜索任务或课程"
       />
-      <select
+      <UiSelect
         v-model="filters.phase"
         aria-label="任务状态"
-        :data-active="Boolean(filters.phase)"
-      >
-        <option v-for="option in TASK_PHASES" :key="option.value" :value="option.value">
-          {{ option.label }}
-        </option>
-      </select>
+        :active="Boolean(filters.phase)"
+        :options="TASK_PHASES"
+      />
       <button
         class="btn task-filter-toggle"
         type="button"
@@ -181,14 +179,15 @@ async function handleAssigned(message: string) {
       <button v-if="hasFilters" type="button" class="linkbtn" @click="resetFilters">清除筛选</button>
 
       <div id="task-advanced-filters" class="task-advanced-filters" :hidden="!showAdvanced">
-        <select
+        <UiSelect
           v-model="filters.course"
           aria-label="任务课程"
-          :data-active="Boolean(filters.course)"
-        >
-          <option value="">全部课程</option>
-          <option v-for="[id, title] in courseOptions" :key="id" :value="id">{{ title }}</option>
-        </select>
+          :active="Boolean(filters.course)"
+          :options="[
+            { value: '', label: '全部课程' },
+            ...courseOptions.map(([id, title]) => ({ value: id, label: title })),
+          ]"
+        />
         <UiDateRange
           id="task-due-range"
           :from="filters.from"

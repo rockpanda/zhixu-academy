@@ -324,7 +324,7 @@
     : `<span class="${classes}"${state}>${text}</span>`;
   }).join('');
   let fields='';
-  if(editorStep===0)fields=`<div class="formgrid"><label class="field">课程名称<input id="ed-title" value="${esc(d.title)}" maxlength="60" required placeholder="输入课程名称"></label><label class="field">主讲人<input id="ed-author" value="${esc(d.author)}" required maxlength="30"></label><label class="field">课程分类<select id="ed-category">${subjects.map(v=>opt(v,d.category)).join('')}</select></label><label class="field">发布部门<select id="ed-dept" ${allAdmin()||leadDepts().length>1?'':'disabled'}>${(allAdmin()?depts:leadDepts()).map(v=>opt(v,d.dept)).join('')}</select></label></div><label class="field">课程简介<textarea id="ed-intro" required maxlength="600" placeholder="说明适用对象，以及学完后能做什么。">${esc(d.intro)}</textarea></label>`;
+  if(editorStep===0)fields=`<div class="formgrid"><label class="field">课程名称<input id="ed-title" value="${esc(d.title)}" maxlength="60" required placeholder="输入课程名称"></label><label class="field">主讲人<input id="ed-author" value="${esc(d.author)}" required maxlength="30"></label><label class="field">课程分类<select id="ed-category">${subjects.map(v=>opt(v,d.category)).join('')}</select></label><label class="field">发布部门<select id="ed-dept" ${allAdmin()||leadDepts().length>1?'':'disabled'}>${(allAdmin()?depts:leadDepts()).map(v=>opt(v,d.dept)).join('')}</select></label></div><label class="field">课程简介<textarea id="ed-intro" maxlength="600" placeholder="选填：说明适用对象，以及学完后能做什么。">${esc(d.intro)}</textarea></label>`;
   if(editorStep===0&&tags.length)fields+=`<fieldset class="permission-options"><legend>课程标签</legend><div class="formgrid">${tags.map(tag=>`<label class="check"><input type="checkbox" name="course-tags" value="${esc(tag)}" ${d.tags?.includes(tag)?'checked':''}>${esc(tag)}</label>`).join('')}</div></fieldset>`;
   if(editorStep===1)fields=chapterResourcesView(d);
   if(editorStep===2)fields=`<div class="editor-rule-grid">
@@ -349,7 +349,7 @@
      </div></form></div>`
  }
  function captureDraft(validate){const d=editDraft;if(!d)return false;const f=document.getElementById('editor-form');if(!f)return false;if(validate&&!f.reportValidity())return false;const val=id=>document.getElementById(id)?.value.trim();
-  if(editorStep===0){d.title=val('ed-title');d.author=val('ed-author');d.category=val('ed-category');d.dept=val('ed-dept');d.intro=val('ed-intro');d.tags=[...f.querySelectorAll('[name=course-tags]:checked')].map(input=>input.value);if(validate&&(!d.title||!d.author||!d.intro)){toast('请填写课程名称、主讲人和简介');return false}}
+  if(editorStep===0){d.title=val('ed-title');d.author=val('ed-author');d.category=val('ed-category');d.dept=val('ed-dept');d.intro=val('ed-intro');d.tags=[...f.querySelectorAll('[name=course-tags]:checked')].map(input=>input.value);if(validate&&(!d.title||!d.author)){toast('请填写课程名称和主讲人');return false}}
   if(editorStep===1&&validate&&!d.chapters.length){toast('请先添加至少一个章节');return false}
   if(editorStep===2){d.visible=val('ed-visible');d.download=document.getElementById('ed-download').checked;const featured=document.getElementById('ed-featured');if(featured)d.featured=featured.checked}
   return true
@@ -357,7 +357,7 @@
  function persistDraft(publish){if(uploading||!editDraft||!canEdit()||!captureDraft(publish))return;const d=structuredClone(editDraft),old=course(d.id);if(old&&!scope(old))return;if(!d.title){toast('请先填写课程名称');return}
   d.chapters.forEach(chapter=>{chapter.title=chapter.title.trim();});
   if(d.chapters.some(chapter=>!chapter.title)){toast('请填写章节名称');return}
-  if(publish&&(!d.intro||!d.author||!d.chapters.length)){toast('请补齐课程信息和章节');return}
+  if(publish&&(!d.author||!d.chapters.length)){toast('请补齐课程信息和章节');return}
   const approval=publish&&!canPublish();d.status=publish?(approval?'待审核':'已发布'):'草稿';d.date=day();
   if(['已发布','已下架'].includes(old?.status)&&(!publish||approval)){S.edits[d.id]=d}
   else{if(publish&&!approval)d.version=(old?.version||0)+1;if(old)S.courses[S.courses.indexOf(old)]=d;else S.courses.unshift(d);delete S.edits[d.id]}

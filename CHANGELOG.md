@@ -4,6 +4,19 @@
 
 ## 未发布
 
+## v0.5.2 资源库表格防重叠与 Tahoe 透明玻璃风格恢复
+
+- 修复资源库页面 `.tablewrap` 与 `.library-table` 误合并及 `table-layout: fixed` 导致的列文字重叠与「预览 / 更多」零间距贴靠问题；全局表格统一为 `table-layout: auto` + 独立工具栏头与动作列间距。
+- 恢复原版 macOS Tahoe 透明液态玻璃视觉体系：包含暖光晕画布背景、高饱和磨砂玻璃侧栏/顶栏、顶部高光主按钮、高亮选框与高可读磨砂玻璃弹窗/下拉浮层。
+- 在 [AGENTS.md](AGENTS.md)、[ui设计/规范.md](ui设计/规范.md) 及 [frontend/tests/guardrails.test.ts](frontend/tests/guardrails.test.ts) 固化防回归规则与自动测试门禁。
+
+## v0.5.1 统一交互、样式美化与课程创建优化
+
+- 新增统一自定义下拉选择器 `UiSelect`、表头筛选浮层 `UiHeadFilter` 与单日期选择器 `UiDatePicker`，替换全站原生系统 `<select>` 与日期控件，消除系统灰蓝半透明弹窗及焦点穿透问题。
+- 重构 `UiChoiceList` 选择器卡片（标题计数、内嵌搜索与等高分栏对齐）与 `UiRowActions` 操作菜单（修复「删除」按钮白字粉底及边框冲突），并统一全站圆角复选框、单选框、弹窗与表单间距。
+- 取消「课程简介」强制必填校验（前端表单、发布前校验及服务端 `service/model.py` 同步放开）。
+- 优化课程创建与编辑流程：将 4 步向导精简为 3 步（基本信息与范围 → 章节与封面 → 预览与发布），放开新建时的步骤自由切换、支持上传/选库首个课件自动带出课程名称、补齐章节上移/下移排序，并在保存发布后提供「配置课程测验 / 查看详情」直达操作。
+
 ## v0.5.0 Vue 3 前端架构重构
 
 - 建立 Vue 3、TypeScript、Vite、Vue Router 与 Pinia 的独立前端源码和认证 API 客户端，沿用现有会话、权限及 Tahoe 样式。

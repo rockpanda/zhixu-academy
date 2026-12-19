@@ -8,6 +8,7 @@ import PageHeader from '../components/PageHeader.vue'
 import UiSearch from '../components/UiSearch.vue'
 import UiDisclosure from '../components/UiDisclosure.vue'
 import UiField from '../components/UiField.vue'
+import UiSelect from '../components/UiSelect.vue'
 import EmptyState from '../components/EmptyState.vue'
 import CourseCard from '../components/CourseCard.vue'
 const session = useSessionStore()
@@ -32,12 +33,12 @@ function reset(){Object.assign(filters,initial)}
       <div class="catalog-categories" role="group" aria-label="课程分类快捷筛选"><button v-for="category in ['',...snapshot.subjects]" :key="category" type="button" class="pill" :class="{sel:filters.category===category}" :aria-pressed="filters.category===category" @click="filters.category=category">{{category || '全部'}}</button></div>
       <div class="catalog-toolbar-controls">
         <UiDisclosure class="catalog-filter-menu" title="筛选" :count="advancedCount"><div class="catalog-filter-fields">
-          <UiField label="学习性质"><select v-model="filters.required"><option value="">全部</option><option>必修</option><option>选修</option></select></UiField>
-          <UiField label="学习状态"><select v-model="filters.status"><option value="">全部</option><option>未开始</option><option>进行中</option><option>已完成</option></select></UiField>
-          <UiField label="发布部门"><select v-model="filters.dept"><option value="">全部</option><option v-for="dept in snapshot.depts" :key="dept">{{dept}}</option></select></UiField>
-          <UiField v-if="snapshot.tags.length" label="课程标签"><select v-model="filters.tag"><option value="">全部</option><option v-for="tag in snapshot.tags" :key="tag">{{tag}}</option></select></UiField>
+          <UiField label="学习性质"><UiSelect v-model="filters.required" aria-label="学习性质" :options="[{value:'',label:'全部'},{value:'必修',label:'必修'},{value:'选修',label:'选修'}]" /></UiField>
+          <UiField label="学习状态"><UiSelect v-model="filters.status" aria-label="学习状态" :options="[{value:'',label:'全部'},{value:'未开始',label:'未开始'},{value:'进行中',label:'进行中'},{value:'已完成',label:'已完成'}]" /></UiField>
+          <UiField label="发布部门"><UiSelect v-model="filters.dept" aria-label="发布部门" :options="[{value:'',label:'全部'},...snapshot.depts.map(dept=>({value:dept,label:dept}))]" /></UiField>
+          <UiField v-if="snapshot.tags.length" label="课程标签"><UiSelect v-model="filters.tag" aria-label="课程标签" :options="[{value:'',label:'全部'},...snapshot.tags.map(tag=>({value:tag,label:tag}))]" /></UiField>
         </div></UiDisclosure>
-        <div class="course-sort"><select v-model="filters.sort" aria-label="课程排序"><option>最新发布</option><option>最热学习</option><option>完成率</option></select></div>
+        <div class="course-sort"><UiSelect v-model="filters.sort" variant="sort" align="right" aria-label="课程排序" :options="[{value:'最新发布',label:'最新发布'},{value:'最热学习',label:'最热学习'},{value:'完成率',label:'完成率'}]" /></div>
         <button v-if="active.length || filters.category || filters.sort!==initial.sort" class="linkbtn" type="button" @click="reset">重置</button><UiSearch v-model="filters.query" label="搜索课程名称或讲师" placeholder="搜索课程或讲师" catalog />
       </div>
     </div></div>

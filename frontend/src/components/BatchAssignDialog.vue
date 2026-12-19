@@ -14,9 +14,11 @@ import UiBanner from './UiBanner.vue'
 import UiButton from './UiButton.vue'
 import UiCheck from './UiCheck.vue'
 import UiChoiceList from './UiChoiceList.vue'
+import UiDatePicker from './UiDatePicker.vue'
 import UiDialog from './UiDialog.vue'
 import UiField from './UiField.vue'
 import UiIcon from './UiIcon.vue'
+import UiSelect from './UiSelect.vue'
 
 const props = defineProps<{
   pack?: OnboardingPack | null
@@ -268,13 +270,18 @@ onBeforeUnmount(() => controller.abort())
             <input v-model="form.title" maxlength="100" placeholder="默认使用课程名称" />
           </UiField>
           <UiField label="截止日期">
-            <input v-model="form.due" type="date" :min="todayShanghai()" required />
+            <UiDatePicker v-model="form.due" :min="todayShanghai()" required aria-label="截止日期" />
           </UiField>
           <UiField label="完成标准">
-            <select v-model="form.criterion">
-              <option value="study">完成全部章节</option>
-              <option value="quiz">完成全部章节并通过测验</option>
-            </select>
+            <UiSelect
+              :model-value="form.criterion"
+              aria-label="完成标准"
+              :options="[
+                { value: 'study', label: '完成全部章节' },
+                { value: 'quiz', label: '完成全部章节并通过测验' },
+              ]"
+              @update:model-value="form.criterion = $event as 'study' | 'quiz'"
+            />
           </UiField>
           <div class="batch-checks">
             <UiCheck v-model="form.required" label="必修任务" />

@@ -44,5 +44,12 @@
   - 禁止引入旧暖色硬编码色值（如 `#231a15`、`#685a4f`、`#9b3600`、`#efd5c3`、`#efe0d3`、`#fff4ec`、`#a82e25`）；统一使用 `var(--ui-*)` / `var(--ink)` / `var(--muted)` / `var(--accent-text)` / `var(--line)` / `var(--pale)` 及规范表语义色（危险 `#d70015`、警告 `#9a5b00`、成功 `#248a3d`）。
   - 旧页面弹窗内的列表/分组容器统一走 `uiSurface()` / `uiChoiceList()`，Vue 页面使用 `frontend/src/components/` 对应公共组件和 `ui-surface` 等共享类名，同一步骤只展示一个 `.btn.primary` 主按钮。
 - 默认露出主操作和常用条件。低频条件收进「更多筛选」，当前条件可见、可移除。同一视图中相同入口或动作只放一次。
-- 每次改动前端代码或样式后，必须先运行 `node --test tests/frontend.test.cjs` 通过自动样式与交互门禁；因为 `dist/` 打包进 Docker 镜像（不挂载），浏览器验收前必须重建 `academy` 镜像再在 390、1280、1440 像素宽度下核对改动页面和复用同组件的邻近页面。
+- 每次改动前端代码或样式后，必须先运行 `npm test`（`frontend/`，含 Vue 样式与结构护栏）和 `node --test tests/frontend.test.cjs` 通过自动样式与交互门禁；因为 `dist/`（含 `dist/next/`）打包进 Docker 镜像（不挂载），浏览器验收前必须重建 `academy` 镜像再在 390、1280、1440 像素宽度下核对改动页面和复用同组件的邻近页面。
+- **Vue 前端样式防错清单（严禁重复踩坑，已纳入 `frontend/tests/guardrails.test.ts` 自动检查）**：
+  1. **禁止裸原生 `<select>` 与 `<input type="date">`** ：一律使用 [UiSelect.vue](frontend/src/components/UiSelect.vue)、[UiHeadFilter.vue](frontend/src/components/UiHeadFilter.vue)、[UiDatePicker.vue](frontend/src/components/UiDatePicker.vue) 或 [UiDateRange.vue](frontend/src/components/UiDateRange.vue)，避免 macOS 弹出深灰高透系统菜单和焦点透色。
+  2. **禁止 `table-layout: fixed` 搭配窄百分比/`width: 1%`、禁止把 `.tablewrap` 和 `.library-table` 写在同一个节点上**：所有数据表格统一通过 `frontend/src/styles/theme.css` 使用 `table-layout: auto` + `.tablewrap { overflow-x: auto }`；资源库列表保持 `<div class="library-table"><div class="tablewrap"><table>` 嵌套结构，操作列必须带 `.library-actions` 或 `.actions` 间距容器，避免文本重叠或按钮零间距粘连。
+  3. **`.check` 必须保持 `display: flex` 纵向独立成行**：需要横向排列的多选组（如 `.batch-checks`、`.editor-rule-toggles`）必须由外层 flex 容器控制 `gap`，禁止把 `.check` 本身改成 `inline-flex`。
+  4. **操作菜单（`.row-action-menu`）危险项禁止继承 `.btn.danger` 实心底或边框**：`<UiButton danger>` 在菜单内必须保持透明底 + 语义红字 + 柔和红底悬停，避免白字粉底或刺眼红框。
+  5. **浮层与弹窗保持 Tahoe 亮色磨砂玻璃（`rgba(255, 255, 255, 0.84–0.86)` + `blur(22px–24px)`）+ 显式隐藏关闭态（`:not(:popover-open) { display: none; }`）**：保证文字可读性与磨砂通透感兼顾，避免低透明度发灰透底。
+  6. **修改代码或重新构建 `dist/next/` 后要让用户通过 `启动容器.command` 看到变化，必须递增 `VERSION`（及 `compose.yaml`）**：`启动容器.command` 会按 `VERSION` 检查镜像是否存在，版本号未变时会直接打印「本地已有当前版本的镜像，跳过构建」并沿用旧容器镜像。
 - 先验证真实页面流程，再提交。视觉决定变化时，在同一次提交更新前端规范。具体复用方式和验收方法见该规范。

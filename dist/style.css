@@ -2564,7 +2564,20 @@ body.login-screen .loginpage {
   background: rgba(255, 102, 0, .1);
   transform: none;
 }
-.row-action-menu > .btn[data-danger] { color: #d70015; }
+.row-action-menu > .btn:is(.danger, [data-danger]) {
+  color: #d70015;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.row-action-menu > .btn:is(.danger, [data-danger]):hover:not(:disabled),
+.row-action-menu > .btn:is(.danger, [data-danger]):focus-visible {
+  background: rgba(215, 0, 21, .08);
+  color: #b91c1c;
+  border: 0;
+}
 .row-action-menu > .btn .icon,
 .account-menu .icon { width: 16px; height: 16px; }
 .account-menu { min-width: 220px; padding: 6px; }
@@ -5017,4 +5030,19 @@ input[type="radio"] {
 }
 #dialog .platform-form[data-operation="catalog"] .btn.danger:disabled {
   opacity: .5;
+}
+.row-action-menu > .btn:is(.danger, [data-danger]) {
+  color: #dc2626;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.row-action-menu > .btn:is(.danger, [data-danger]):hover:not(:disabled),
+.row-action-menu > .btn:is(.danger, [data-danger]):focus-visible {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 0;
+  box-shadow: none;
 }

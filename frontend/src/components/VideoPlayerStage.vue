@@ -4,6 +4,7 @@ import type { AcademyState, Chapter, Course, Rendition } from '../api/types'
 import { formatVideoTime, selectVideoSource } from '../domain/study'
 import LearningWatermark from './LearningWatermark.vue'
 import UiIcon from './UiIcon.vue'
+import UiSelect from './UiSelect.vue'
 
 const props = defineProps<{
   course: Course
@@ -363,15 +364,27 @@ onBeforeUnmount(() => {
           </div>
           <label class="video-setting">
             倍速
-            <select id="speed" v-model.number="selectedSpeed" @change="onSpeedChange">
-              <option v-for="rate in [0.75, 1, 1.25, 1.5, 2]" :key="rate" :value="rate">{{ rate }}×</option>
-            </select>
+            <UiSelect
+              id="speed"
+              :model-value="selectedSpeed"
+              variant="video"
+              align="right"
+              aria-label="播放倍速"
+              :options="[0.75, 1, 1.25, 1.5, 2].map(rate => ({ value: rate, label: `${rate}×` }))"
+              @update:model-value="selectedSpeed = Number($event); onSpeedChange()"
+            />
           </label>
           <label v-if="qualityOptions.length" class="video-setting">
             清晰度
-            <select id="video-quality" v-model="selectedQuality" @change="onQualityChange">
-              <option v-for="option in qualityOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-            </select>
+            <UiSelect
+              id="video-quality"
+              :model-value="selectedQuality"
+              variant="video"
+              align="right"
+              aria-label="视频清晰度"
+              :options="qualityOptions"
+              @update:model-value="selectedQuality = String($event); onQualityChange()"
+            />
           </label>
           <button
             class="video-caption"

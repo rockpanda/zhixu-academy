@@ -947,7 +947,7 @@ def save_course(db,u,v):
     chapters=list_chapters(db,u,raw.get("chapters",[]),prior,carried_covers)
     if raw.get("cover"):
         d["cover"] = validate_cover(db, u, raw["cover"], carried_covers)
-    require(not publish or (chapters and d["intro"] and d["author"]),"发布前请补齐课程信息与章节。")
+    require(not publish or (chapters and d["author"]),"发布前请补齐课程信息与章节。")
     media_info = (details(db, asset) for asset in {ch["asset"] for ch in chapters if ch.get("asset")})
     states = {item.get("status") for item in media_info if not item.get("direct") and not has_pptx_preview(item)}
     conversion = "failed" if "failed" in states else "pending" if states & {"queued", "working"} else None

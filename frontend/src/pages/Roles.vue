@@ -11,6 +11,7 @@ import UiCheck from '../components/UiCheck.vue'
 import UiButton from '../components/UiButton.vue'
 import UiIcon from '../components/UiIcon.vue'
 import UiBanner from '../components/UiBanner.vue'
+import UiSelect from '../components/UiSelect.vue'
 const session = useSessionStore()
 const route = useRoute()
 const policies = computed(() => session.snapshot?.state.rolePolicies || [])
@@ -39,7 +40,7 @@ async function save() {
     <section class="panel pad" :aria-label="`${policy.role}权限`"><div class="sec-title"><h2>{{ policy.role }}</h2><span v-if="fixed" class="chip neutral">固定权限</span></div>
       <form @submit.prevent="save">
         <p class="footnote">{{ roleNotes[policy.role] }}</p>
-        <UiField label="数据范围"><select v-model="scope" :disabled="fixed || busy"><option value="all">全公司</option><option value="department">管辖部门</option><option value="own">本人范围</option></select></UiField>
+        <UiField label="数据范围"><UiSelect :model-value="scope" aria-label="数据范围" :disabled="fixed || busy" :options="[{ value: 'all', label: '全公司' }, { value: 'department', label: '管辖部门' }, { value: 'own', label: '本人范围' }]" @update:model-value="scope = $event as RoleScope" /></UiField>
         <p v-if="!fixed" class="footnote">数据范围只作用于这个角色，不会放大同一账号上的其他角色。管辖部门按用户管理里勾选的部门计算。</p>
         <fieldset class="permission-options" :disabled="fixed || busy"><legend>功能权限</legend>
           <UiCheck v-for="option in permissionOptions" :key="option.value" :model-value="permissions.includes(option.value)" :label="option.label" :detail="option.detail" permission @update:model-value="toggle(option.value, $event)" />
