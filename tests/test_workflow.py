@@ -1024,7 +1024,8 @@ class PilotWorkflow(unittest.TestCase):
             self.assertFalse(db.execute("SELECT 1 FROM users WHERE id='rolledback'").fetchone())
         self.login("pilot-import")
         s,_,b=self.req("/","pilot-import");self.assertEqual(s,200)
-        self.assertIn("window.academyServer=",b.decode())
+        self.assertIn('id="app"',b.decode())
+        self.assertIn("window.academyServer=",self.req("/legacy","pilot-import")[2].decode())
         self.assertIn("试点一部",self.req("/api/state","pilot-import")[2].decode())
 
     def test_account_and_department_boundaries(self):
@@ -1207,7 +1208,8 @@ class PilotWorkflow(unittest.TestCase):
         self.login("trainer")
         path = "/api/upload"
         limit = server.COURSE_UPLOAD_MAX_BYTES
-        _, _, page = self.req("/", "trainer")
+        self.assertEqual(json.loads(self.req("/api/state", "trainer")[2])["courseUploadMaxBytes"], limit)
+        _, _, page = self.req("/legacy", "trainer")
         self.assertIn(f'"courseUploadMaxBytes":{limit}'.encode(), page)
         before = set((server.CONFIG/"media").iterdir())
         with patch.object(server, "MEDIA_WORKER", True):
@@ -1562,7 +1564,8 @@ class PilotWorkflow(unittest.TestCase):
         self.post("admin", "account", dict(id=person, name="测试新学员", dept="解决方案部", role="普通用户",
                                           password=self.creds[person]))
         self.login(person)
-        self.assertIn(bulletin["title"].encode(), self.req("/", person)[2])
+        self.assertIn(bulletin["title"], [item["title"] for item in self.state(person)["announcements"]])
+        self.assertIn(bulletin["title"].encode(), self.req("/legacy", person)[2])
         def relevant_notices():
             titles = {bulletin["title"], "其他部门公告", "公告草稿"}
             return [item for item in self.state(person)["notices"] if item["title"] in titles]
@@ -1649,7 +1652,19 @@ class PilotWorkflow(unittest.TestCase):
         self.assertEqual(self.post("student","take-quiz",success),{"score":100,"passed":True})
         self.post("student","take-quiz",success)
         self.post("student","take-quiz",dict(success,attempt="answers-c"),409)
-        self.assertNotIn("certificates",self.state("student"))
+        self.assertEqual(self.state("student")["certificates"], [])
+        self.post("admin","quiz",dict(quiz,revision=quiz_output["revision"],issueCertificate=True))
+        enabled=json.loads(self.req(learner_path,"student")[2])
+        self.assertTrue(enabled["issueCertificate"])
+        self.assertEqual(self.state("student")["certificates"], [])
+        certified=dict(success,revision=enabled["revision"],attempt="certificate-pass")
+        self.post("student","take-quiz",certified)
+        self.post("student","take-quiz",certified)
+        certificates=self.state("student")["certificates"]
+        self.assertEqual(len(certificates),1)
+        self.assertEqual(certificates[0]["title"],c["title"])
+        self.assertEqual(self.state("engineer")["certificates"],[])
+        self.assertEqual(json.loads(self.req(learner_path,"student")[2])["earnedCertificate"],certificates[0])
         reward=dict(id="mug",title="纪念品",cost=10,stock=1,published=True)
         self.post("admin","reward",reward)
         view=json.loads(self.req("/api/rewards","student")[2])

@@ -416,6 +416,15 @@
    check();
   }
  });
- window.addEventListener('hashchange',()=>{if(current()[0]!=='editor'){editDraft=null;editorKey=''}transient.learnTab='笔记';transient.detailTab='课程介绍';render();window.scrollTo(0,0)});
- if(!connected)reminders();render();
-
+ // Consume one-shot migration links before or after their legacy page renders.
+ function renderWithMigrationHandoff(){
+  const [route,id]=current(), params=new URLSearchParams(location.hash.split('?')[1]||'');
+  render();
+  openOnboardingFromRoute();
+  if(route==='courses'&&id&&params.get('quiz')==='1'&&connected&&visible(course(id))){
+   history.replaceState(null,'',href('courses',id));
+   quizDialog(id,false).catch(error=>toast(error.message));
+  }
+ }
+ window.addEventListener('hashchange',()=>{if(current()[0]!=='editor'){editDraft=null;editorKey=''}transient.learnTab='笔记';transient.detailTab='课程介绍';renderWithMigrationHandoff();window.scrollTo(0,0)});
+ if(!connected)reminders();renderWithMigrationHandoff();

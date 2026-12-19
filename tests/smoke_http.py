@@ -43,7 +43,9 @@ def check(port, initial_password):
     request("/login", 401, {"username": "admin", "password": initial_password})
     headers, _ = request("/login", 303, {"username": "admin", "password": password})
     assert headers["Location"] == "/"
-    assert "academyServer" in request("/", 200)[1].decode()
+    home_html = request("/", 200)[1].decode()
+    assert 'id="app"' in home_html or "academyServer" in home_html
+    assert "academyServer" in request("/legacy", 200)[1].decode()
     assert json.loads(request("/api/state", 200)[1])["user"]["id"] == "admin"
     report = request("/api/report.xlsx?" + urlencode({"tab": "课程明细", "from": "2026-01-01"}), 200)[1]
     with ZipFile(io.BytesIO(report)) as book:

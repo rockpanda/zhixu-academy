@@ -145,3 +145,16 @@ if(connected)document.addEventListener('click',e=>{
  listPages.delete('onboarding');
  openOnboardingPacks();
 });
+
+// Called after the legacy users page renders when Vue hands off an assignment.
+function openOnboardingFromRoute() {
+ if (!connected || current()[0] !== 'users' || !canManageUsers() || !canAssign()) return;
+ const query = new URLSearchParams(location.hash.split('?')[1] || '');
+ const id = query.get('onboarding');
+ if (!id) return;
+ history.replaceState(null, '', href('users'));
+ const user = S.accounts.find(item => item.id === id && item.status === 'active' && item.id !== connected.user.id);
+ if (!user) return;
+ listPages.delete('onboarding');
+ openOnboardingPacks(user);
+}

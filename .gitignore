@@ -13,3 +13,5 @@ academy.sqlite3-*
 __pycache__/
 *.py[cod]
 .DS_Store
+/frontend/node_modules/
+/dist/next/

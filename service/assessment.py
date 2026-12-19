@@ -1,5 +1,6 @@
 """Course quizzes and scored attempts."""
 import json
+import uuid
 
 from model import (ID, PUBLISH, audit, completion, course_row, dumps, has, owns_scope, require, shared,
                    task_open, today)
@@ -45,10 +46,24 @@ def save_quiz(db, user, data):
         require(len(key) >= 2 if kind=="multiple" else len(key)==1, "正确答案数量和题型不匹配。")
         questions.append(dict(type=kind,prompt=text(question.get("prompt"),500,"题干"),options=options,answers=key))
     quiz = dict(enabled=enabled,passing=mark,maxAttempts=attempts,questions=questions)
-    quiz.pop("certificate", None)
+    # An explicit opt-in is required; the retired certificate flag is ignored.
+    if data.get("issueCertificate") is True:
+        quiz["issueCertificate"] = True
     db.execute("""INSERT INTO quizzes(course,body,revision) VALUES(?,?,1) ON CONFLICT(course)
                   DO UPDATE SET body=excluded.body,revision=quizzes.revision+1""",(course["id"],dumps(quiz)))
     audit(db,user,"维护测验",course["id"])
+
+
+def own_certificates(db, user):
+    return [dict(row) for row in db.execute(
+        "SELECT id,course,name,title,issued FROM certificates WHERE person=? ORDER BY issued DESC,id",
+        (user["id"],))]
+
+
+def course_certificate(db, user, course):
+    row = db.execute("SELECT id,course,name,title,issued FROM certificates WHERE person=? AND course=?",
+                     (user["id"], course["id"])).fetchone()
+    return dict(row) if row else None
 
 
 def quiz_view(db,user,course,editor=False):
@@ -66,12 +81,19 @@ def quiz_view(db,user,course,editor=False):
         """SELECT score,passed,created FROM quiz_attempts
            WHERE person=? AND course=? AND quiz_revision=? ORDER BY created DESC""",
         (user["id"],course["id"],row["revision"]))]
-    return dict(enabled=True,questions=questions,revision=row["revision"],passing=quiz["passing"],
-                maxAttempts=quiz["maxAttempts"],history=history,
-                eligible=completion(db,user["id"],course,True,today()))
+    result = dict(enabled=True,questions=questions,revision=row["revision"],passing=quiz["passing"],
+                  maxAttempts=quiz["maxAttempts"],history=history,
+                  eligible=completion(db,user["id"],course,True,today()))
+    result["issueCertificate"] = quiz.get("issueCertificate") is True
+    earned = course_certificate(db,user,course)
+    if earned:
+        result["earnedCertificate"] = earned
+    return result
 
 
 def take_quiz(db,user,data):
+    # Serialize submissions with quiz editing and course deletion.
+    db.execute("SELECT id FROM courses WHERE id=? FOR UPDATE", (data.get("course"),))
     _,course = course_row(db,data.get("course"))
     require(shared(user,course),"课程暂不可学习。",403)
     row = quiz_row(db,course["id"])
@@ -100,5 +122,9 @@ def take_quiz(db,user,data):
     passed = score >= quiz["passing"]
     db.execute("INSERT INTO quiz_attempts VALUES(?,?,?,?,?,?,?)",
                (key,user["id"],course["id"],row["revision"],score,int(passed),today()))
+    if passed and quiz.get("issueCertificate") is True:
+        db.execute("""INSERT INTO certificates(id,person,course,name,title,issued)
+                      VALUES(?,?,?,?,?,?) ON CONFLICT(person,course) DO NOTHING""",
+                   (uuid.uuid4().hex, user["id"], course["id"], user["name"], course["title"], today()))
     audit(db,user,"提交测验",course["id"])
     return dict(score=score,passed=passed)
