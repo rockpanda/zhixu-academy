@@ -468,3 +468,44 @@ test('UI theme guardrails: search inputs, disclosures, icons, ui.js load order, 
   assert.match(css, /\.filter-query input\[type="search"\]/);
   assert.match(tail, /--ui-surface:/);
 });
+
+test('Vue users handoff opens onboarding only for an authorized active employee', () => {
+  const selected = [];
+  const location = {hash: '#/users?onboarding=staff'};
+  const ctx = unit('onboarding.js', 'function openOnboardingFromRoute(', null, {
+    connected: {user: {id:'admin'}}, current: () => ['users'],
+    canManageUsers: () => true, canAssign: () => true,
+    URLSearchParams, location,
+    history: {replaceState: (_, __, hash) => {location.hash = hash;}},
+    href: route => `#/${route}`,
+    S: {accounts:[{id:'staff',status:'active'},{id:'admin',status:'active'},{id:'disabled',status:'disabled'}]},
+    listPages: new Map(), openOnboardingPacks: user => selected.push(user.id),
+  });
+  ctx.openOnboardingFromRoute();
+  assert.deepEqual(selected, ['staff']);
+  assert.equal(location.hash, '#/users');
+  ctx.openOnboardingFromRoute();
+  location.hash = '#/users?onboarding=disabled';
+  ctx.openOnboardingFromRoute();
+  location.hash = '#/users?onboarding=admin';
+  ctx.openOnboardingFromRoute();
+  ctx.canAssign = () => false;
+  location.hash = '#/users?onboarding=staff';
+  ctx.openOnboardingFromRoute();
+  assert.deepEqual(selected, ['staff']);
+});
+
+test('Vue course detail hands quiz off to the authenticated legacy course route once', () => {
+  const calls = [];
+  const location = {hash:'#/courses/course-a?quiz=1'};
+  const ctx = unit('events.js','function renderWithMigrationHandoff('," window.addEventListener('hashchange'",{
+    current:()=>['courses','course-a'],location,URLSearchParams,connected:true,
+    render:()=>{},openOnboardingFromRoute:()=>{},visible:()=>true,course:()=>({id:'course-a'}),
+    href:(route,id)=>`#/${route}/${id}`,history:{replaceState:(_,__,hash)=>{location.hash=hash;}},
+    quizDialog:async(id,edit)=>calls.push([id,edit]),toast:()=>{},
+  });
+  ctx.renderWithMigrationHandoff();
+  assert.deepEqual(calls,[['course-a',false]]);
+  assert.equal(location.hash,'#/courses/course-a');
+  ctx.renderWithMigrationHandoff();assert.equal(calls.length,1);
+});

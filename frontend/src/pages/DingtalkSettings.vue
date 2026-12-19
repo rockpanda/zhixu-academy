@@ -1,0 +1,289 @@
+<script setup lang="ts">
+import { computed, reactive, ref, watch } from 'vue'
+import { academyApi } from '../api/client'
+import type { DingtalkDeptMapItem, DingtalkRemoteDept } from '../api/types'
+import { useSessionStore } from '../stores/session'
+import PageHeader from '../components/PageHeader.vue'
+import UiBanner from '../components/UiBanner.vue'
+import UiButton from '../components/UiButton.vue'
+import UiCheck from '../components/UiCheck.vue'
+import UiField from '../components/UiField.vue'
+
+const session = useSessionStore()
+const snapshot = computed(() => session.snapshot)
+const status = computed(() => snapshot.value?.state.dingtalkStatus || {})
+const deptMap = computed(() => snapshot.value?.state.dingtalkDeptMap || [])
+const depts = computed(() => snapshot.value?.depts || [])
+
+const configForm = reactive({
+  enabled: false,
+  appKey: '',
+  appSecret: '',
+  corpId: '',
+})
+
+const remoteDepts = ref<DingtalkRemoteDept[] | null>(null)
+const remoteMapping = ref<Record<string, string>>({})
+const showManual = ref(false)
+const manualRows = ref<{ ding_dept_id: string; dept_name: string }[]>([])
+
+const busy = ref(false)
+const feedback = ref('')
+const error = ref('')
+const callbackInputRef = ref<HTMLInputElement | null>(null)
+
+watch(
+  status,
+  value => {
+    configForm.enabled = Boolean(value.enabled)
+    configForm.appKey = value.appKey || ''
+    configForm.corpId = value.corpId || ''
+  },
+  { immediate: true },
+)
+
+watch(
+  deptMap,
+  list => {
+    manualRows.value = list.map(item => ({ ding_dept_id: item.ding_dept_id, dept_name: item.dept_name }))
+  },
+  { immediate: true },
+)
+
+const secretHint = computed(() => (status.value.hasSecret ? '已保存，不修改请留空' : '从钉钉应用里复制'))
+
+async function saveConfig() {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  feedback.value = ''
+  try {
+    await academyApi.saveDingtalkConfig({
+      enabled: configForm.enabled,
+      appKey: configForm.appKey,
+      appSecret: configForm.appSecret,
+      corpId: configForm.corpId,
+    })
+    configForm.appSecret = ''
+    await session.load()
+    feedback.value = '已保存。接下来把地址贴到钉钉。'
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '保存失败，请重试。'
+  } finally {
+    busy.value = false
+  }
+}
+
+async function copyCallback() {
+  const value = status.value.redirectUri || ''
+  if (!value) return
+  try {
+    await navigator.clipboard.writeText(value)
+  } catch {
+    callbackInputRef.value?.focus()
+    callbackInputRef.value?.select()
+    document.execCommand('copy')
+  }
+  feedback.value = '地址已复制'
+}
+
+async function testConnection() {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  feedback.value = ''
+  try {
+    const result = await academyApi.testDingtalk()
+    feedback.value = result.message || '已连上钉钉'
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '连接检查失败。'
+  } finally {
+    busy.value = false
+  }
+}
+
+async function fetchRemoteDepts() {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  feedback.value = ''
+  try {
+    const result = await academyApi.dingtalkDepartments()
+    const list = result.departments || []
+    remoteDepts.value = list
+    const saved = new Map(deptMap.value.map(item => [String(item.ding_dept_id), item.dept_name]))
+    const nextMap: Record<string, string> = {}
+    for (const item of list) {
+      nextMap[String(item.id)] = saved.get(String(item.id)) || (depts.value.includes(item.name) ? item.name : '')
+    }
+    remoteMapping.value = nextMap
+    feedback.value = list.length ? `读到 ${list.length} 个部门` : '没有读到部门'
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '读取钉钉部门失败。'
+  } finally {
+    busy.value = false
+  }
+}
+
+function addManualRow() {
+  manualRows.value.push({ ding_dept_id: '', dept_name: depts.value[0] || '' })
+}
+
+async function saveDeptMapping() {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  feedback.value = ''
+  try {
+    const seen = new Set<string>()
+    const items: DingtalkDeptMapItem[] = []
+    if (remoteDepts.value) {
+      for (const item of remoteDepts.value) {
+        const dingId = String(item.id)
+        const deptName = remoteMapping.value[dingId] || ''
+        if (!dingId || !deptName || seen.has(dingId)) continue
+        seen.add(dingId)
+        items.push({ ding_dept_id: dingId, dept_name: deptName })
+      }
+    }
+    if (showManual.value) {
+      for (const row of manualRows.value) {
+        const dingId = row.ding_dept_id.trim()
+        const deptName = row.dept_name
+        if (!dingId || !deptName || seen.has(dingId)) continue
+        seen.add(dingId)
+        items.push({ ding_dept_id: dingId, dept_name: deptName })
+      }
+    }
+    await academyApi.saveDingtalkDeptMap(items)
+    await session.load()
+    feedback.value = '部门对应已保存'
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '保存对应失败。'
+  } finally {
+    busy.value = false
+  }
+}
+</script>
+
+<template>
+  <template v-if="snapshot">
+    <PageHeader title="钉钉设置" description="员工可以用钉钉扫码登录。按顺序做完三步即可。" />
+
+    <UiBanner v-if="feedback">{{ feedback }}</UiBanner>
+    <UiBanner v-if="error" tone="danger">{{ error }}</UiBanner>
+
+    <section class="panel pad platform-section">
+      <div class="sec-title"><h2>1. 填写钉钉应用</h2></div>
+      <form class="platform-form" @submit.prevent="saveConfig">
+        <UiCheck v-model="configForm.enabled" label="允许用钉钉登录" />
+        <UiField label="应用 Key" hint="打开钉钉应用，复制 AppKey。">
+          <input v-model="configForm.appKey" maxlength="128" autocomplete="off" />
+        </UiField>
+        <UiField label="应用密钥" hint="复制 AppSecret。保存后不再显示。">
+          <input
+            v-model="configForm.appSecret"
+            type="password"
+            maxlength="256"
+            autocomplete="new-password"
+            :placeholder="secretHint"
+          />
+        </UiField>
+        <UiField label="企业 ID" hint="复制 CorpId。填上以后，只有本公司员工能登录。">
+          <input v-model="configForm.corpId" maxlength="128" autocomplete="off" placeholder="选填" />
+        </UiField>
+        <p v-if="status.enabled && status.hasSecret && !status.mock" class="footnote">登录页已经会出现「钉钉登录」。</p>
+        <p v-if="status.mock" class="footnote">当前是演示，不会连接真正的钉钉。</p>
+        <div class="actions">
+          <a class="btn" href="https://open-dev.dingtalk.com/" target="_blank" rel="noopener noreferrer">打开钉钉开放平台</a>
+          <UiButton primary type="submit" :disabled="busy">{{ busy ? '正在提交…' : '保存' }}</UiButton>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel pad platform-section">
+      <div class="sec-title"><h2>2. 把地址交给钉钉</h2></div>
+      <div v-if="status.redirectUri" class="dingtalk-copy">
+        <label class="field">
+          回调地址
+          <input ref="callbackInputRef" id="dingtalk-callback" readonly :value="status.redirectUri" />
+        </label>
+        <UiButton @click="copyCallback">复制地址</UiButton>
+      </div>
+      <p v-else class="footnote">请用员工实际打开的网址进入本页，地址会显示在这里。</p>
+      <ol class="dingtalk-guide">
+        <li>打开刚才那个钉钉应用。</li>
+        <li>找到回调地址，粘贴上面的地址并保存。</li>
+        <li>打开通讯录的读取权限。</li>
+      </ol>
+      <div class="actions">
+        <UiButton :disabled="busy" @click="testConnection">检查是否连上</UiButton>
+      </div>
+    </section>
+
+    <section class="panel pad platform-section">
+      <div class="sec-title"><h2>3. 对应部门</h2></div>
+      <p class="footnote">读取钉钉里的部门，再选择它对应到本平台的哪个部门。没选上的员工暂时不能登录。</p>
+
+      <template v-if="depts.length">
+        <div class="actions">
+          <UiButton :primary="!remoteDepts" :disabled="busy" @click="fetchRemoteDepts">读取钉钉部门</UiButton>
+          <UiButton @click="showManual = !showManual">{{ showManual ? '收起手动填写' : '手动填写编号' }}</UiButton>
+        </div>
+
+        <template v-if="remoteDepts">
+          <template v-if="remoteDepts.length">
+            <div class="dingtalk-dept-head">
+              <span>钉钉里的部门</span>
+              <span>本平台的部门</span>
+            </div>
+            <div v-for="item in remoteDepts" :key="item.id" class="dingtalk-dept-row">
+              <span>{{ item.name }}</span>
+              <select v-model="remoteMapping[String(item.id)]" :aria-label="`${item.name} 对应的部门`">
+                <option value="">先不对应</option>
+                <option v-for="dept in depts" :key="dept" :value="dept">{{ dept }}</option>
+              </select>
+            </div>
+            <div class="actions">
+              <UiButton primary icon="save" :disabled="busy" @click="saveDeptMapping">保存对应</UiButton>
+            </div>
+          </template>
+          <p v-else class="footnote">没有读到部门。</p>
+        </template>
+        <ul v-else-if="deptMap.length" class="dingtalk-current">
+          <li v-for="item in deptMap" :key="item.ding_dept_id">
+            {{ item.dept_name }}<span>钉钉部门 {{ item.ding_dept_id }}</span>
+          </li>
+        </ul>
+        <p v-else class="footnote">还没有对应。读取部门后，在下拉里选择。</p>
+
+        <div v-if="showManual" id="dingtalk-manual">
+          <div id="dingtalk-map-list">
+            <div v-for="(row, index) in manualRows" :key="index" class="formgrid dingtalk-map-row">
+              <UiField label="钉钉部门编号">
+                <input v-model="row.ding_dept_id" maxlength="64" />
+              </UiField>
+              <UiField label="对应到">
+                <select v-model="row.dept_name">
+                  <option v-for="dept in depts" :key="dept" :value="dept">{{ dept }}</option>
+                </select>
+              </UiField>
+              <button type="button" class="linkbtn" @click="manualRows.splice(index, 1)">移除</button>
+            </div>
+          </div>
+          <div class="actions">
+            <UiButton icon="plus" @click="addManualRow">添加一行</UiButton>
+            <UiButton primary icon="save" :disabled="busy" @click="saveDeptMapping">保存对应</UiButton>
+          </div>
+        </div>
+      </template>
+
+      <template v-else>
+        <p class="footnote">先把本平台的部门建好，再回来选择。</p>
+        <div class="actions">
+          <RouterLink class="btn" :to="{ name: 'departments' }">去部门管理</RouterLink>
+        </div>
+      </template>
+    </section>
+  </template>
+</template>

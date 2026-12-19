@@ -6,6 +6,25 @@
 
 当前为单机容器试点。应用、转码和通知服务通过 Docker Compose 运行，共用一个持久化数据目录。当前版本见 [VERSION](VERSION)，各版本变更见 [更新日志](CHANGELOG.md)。
 
+## v0.5.0 前端重构开发
+
+多 Agent 或开发人员接手前请先阅读 [AGENTS.md](AGENTS.md)、[架构与接口约定](docs/ARCHITECTURE.md) 和 [重构路线与交接](docs/ROADMAP.md)，依据任务状态及共享基线继续开发。
+
+重构分支在 `frontend/` 中维护 Vue 3 / TypeScript / Vite 源码，采用 Vue Router 与 Pinia，沿用现有 `/api/` 接口及 `dist/style.css` 的 Tahoe 主题。目前已完成全部 25 个核心页面的 Vue 源码迁移，覆盖学习首页、课程中心/详情、学习播放与笔记工具、我的学习、学习任务、学习路径、管理概览、课程管理与四步编辑器、课程测验、资源库、任务指派与详情、入职包、学习报表、组织权限、运营管理、个人/全站/钉钉/微信设置、操作日志与通知中心。待完成真机预览与数据库集成回归验收后切换正式入口。
+
+开发验证需先启动现有后端（默认 `http://127.0.0.1:8765`），然后运行：
+
+```sh
+cd frontend
+npm install
+npm test
+npm run dev
+```
+
+访问 `http://127.0.0.1:5173/next/`，使用现有账号登录后打开该地址。若后端地址不同，可在启动前设置 `ACADEMY_BACKEND`。Vite 的代理包含登录、会话、API 及原有页面，开发期仍使用同源的会话和请求来源校验。
+
+运行 `npm run build` 进行类型检查及构建，输出至 `dist/next/`，由原有容器镜像中的静态服务提供 `/next/` 入口。默认 `/` 仍加载当前应用。构建后再重建 `academy` 镜像，在 390、1280、1440 像素宽度验收两套页面。重构开发阶段先按 `frontend/package.json` 的固定版本安装，联网生成并核验 `package-lock.json` 后再纳入版本管理。
+
 ## 已有部署升级
 
 `main` 包含最新集成的代码。部署前请核对 [VERSION](VERSION) 和 [更新日志](CHANGELOG.md)。带 `-rc.` 的版本是候选版，先在独立数据目录完成[试点验收](试点说明.md#试点验收)，再安排生产切换。

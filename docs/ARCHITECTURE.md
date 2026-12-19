@@ -1,0 +1,109 @@
+# 知序学堂架构与开发契约
+
+本文作为 AGENTS.md 的技术参考，描述 v0.5.0 重构分支的实际架构，以及迁移时需遵守的功能契约。功能是否验收通过见 [ROADMAP.md](ROADMAP.md)。
+
+## 1. 系统结构
+
+```mermaid
+flowchart TD
+    Browser[浏览器] --> Legacy[既有入口 /]
+    Browser --> Vue[Vue 迁移入口 /next/]
+    Legacy --> API[Python WSGI API]
+    Vue --> API
+    API --> DB[(PostgreSQL 16)]
+    API --> Media[课件与转换文件]
+    Worker[媒体转换服务] --> DB
+    Worker --> Media
+    Notice[通知服务] --> DB
+    Notice --> IM[微信等通知渠道]
+```
+
+- 前端选型已确认采用 Vue 3、TypeScript、Vite、Vue Router、Pinia。新代码按照 Vue 模块维护，沿用 Tahoe 主题和现有业务界面布局。
+- 后端采用 Python WSGI（`service/server.py`，生产容器使用 Gunicorn），PostgreSQL 16 持久化数据。媒体转换及通知分别由 worker 进程执行。部署由 Docker Compose 管理。
+- 现有登录、首次改密、会话 Cookie、站内 `/api/` 接口保持兼容。`/next/` 是迁移预览入口，`/` 是现有应用入口，两者共用会话及数据库。
+- 功能迁移逐页切换。未迁移的路由使用原入口，已迁移页面应使用 Vue 路由互链。最终切换需整套流程验收通过。
+
+## 2. 代码目录与职责
+
+| 位置 | 职责 |
+|---|---|
+| `frontend/src/api/` | API 类型、同源请求、错误处理、分片上传等传输逻辑 |
+| `frontend/src/domain/` | 领域计算、筛选、权限和编辑校验等可独立测试的 TypeScript 逻辑 |
+| `frontend/src/stores/` | Pinia 会话及跨页面共享状态，集中刷新后端快照 |
+| `frontend/src/components/` | 通用 Tahoe 组件和可复用业务组件 |
+| `frontend/src/pages/` | 各页面的数据组合、表单及交互 |
+| `frontend/src/router.ts`, `domain/navigation.ts`, `App.vue` | 路由、菜单、页面权限入口与应用壳 |
+| `frontend/tests/` | API 契约及领域逻辑测试 |
+| `dist/` | 既有应用源码、共享样式、媒体素材；`dist/next/` 为 Vue 构建产物 |
+| `service/server.py` | WSGI 路由、会话、接口分发、资源访问与上传 |
+| `service/model.py`, `db.py` | 核心状态查询、课程与学习记录、权限、数据库访问及初始化 |
+| `service/accounts.py`, `catalog.py` | 账号生命周期、角色策略、课程分类、标签及部门 |
+| `service/course_admin.py`, `assessment.py` | 课程发布与回收站、测验及结业证书 |
+| `service/media.py`, `worker.py`, `pptx_preview.py` | 资源库、视频和课件转换、预览及资源安全 |
+| `service/task_assign.py`, `task_admin.py`, `onboarding.py`, `learning_paths.py` | 批量指派、任务管理、入职包、学习路径 |
+| `service/report_export.py`, `operations.py`, `engagement.py` | 报表导出、运营、系统设置与活动 |
+| `service/sso_dingtalk.py`, `wechat.py`, `notification_worker.py` | 钉钉登录、微信提醒、通知投递 |
+| `tests/`, `scripts/`, `compose.yaml` | 回归测试、维护及离线打包、容器部署 |
+
+## 3. 接口与业务约束
+
+### 会话、权限及数据范围
+
+- `/api/state` 提供经过授权的快照。在 `stores/session.ts` 集中加载与刷新。页面根据权限、角色及允许范围呈现入口，服务端独立执行权限检查。
+- 课程管理按课程编辑的授权范围及所属部门判断；学习只允许可见且已发布的课程。区分普通学员、培训管理员、部门管理员、审计和超级管理员权限。
+- `me` 是当前会话的本地人员映射，不能当作数据库真实账号直接提交到不接受此格式的接口。API 字段以 `service/server.py` 和相关业务模块实际处理为准。
+- 同源请求、首次改密、401 登录跳转及 CSRF 校验继续沿用。前端不用本地伪造账号、密码、角色或成绩。
+
+### 数据生命周期和重试
+
+- 课程、账号、角色、测验及设置更新时传递服务端要求的 revision；冲突时反馈冲突并刷新，保留已输入的有效信息供重新处理。
+- 课程保存草稿、提交审核、审核退回、发布修订、上下架和回收站保留现有语义。永久删除和自动清理具有不可恢复影响，按已有确认流程执行。
+- 上传集中在 `frontend/src/api/upload.ts`，256 MiB 分片，保持同一上传 ID 与已确认 offset，避免重试重新建资源。资源删除检查所有课程、草稿和回收站引用。兼容原视频、PPTX、PDF、VTT 和封面资源规则。
+- 测验提交使用独立 attempt ID。结果不确定时重试同一份答卷，判分、考试次数与证书签发由服务器负责。证书每人每课程最多一张，保留个人历史记录。
+- 学习进度是高风险迁移模块。先阅读 `dist/learner.js` 的 `mountLearning`、`dist/server-client.js` 的 `beginStudy` / `flushStudy` / `queueStudyWrite` 以及 `service/model.py` 的 `study_target` / `start_study` / `progress`。保留学习时钟、课程版本、章节绑定、可见性、有效观看范围、课件逐页停留、失败重试及服务端确认完成的逻辑。切换章节前完成前一章节的队列写入，不能让不同章节的时钟与进度写入交叉失序。
+- 任务指派用现有批量预览及提交接口；重复指派、人员和课程范围、任务逾期及补充测验要求均保持原语义。报表和导出沿用同一统计口径。
+
+## 4. Vue 迁移方法
+
+1. 阅读旧入口与现有测试，列出功能、许可状态、失败重试、边界和交互。先明确复用的 API 与组件。
+2. 独立领域逻辑放在 `domain/`，类型放在 `api/types.ts`。请求走共享 API 客户端；页面负责编排，复用 `components/` 中的标准控件。
+3. 路由注册及菜单入口同时更新，检查不同角色在直接访问 URL 时的授权逻辑。未完成的复杂功能维持已有路由入口，避免切断用户工作流。
+4. 执行下面的验证清单，并在路线图登记状态。达到验收条件后由集成者处理合并和发布。
+
+## 5. 构建、测试与验收
+
+从仓库根执行：
+
+```sh
+cd frontend
+npm install
+npm run build
+npm test
+cd ..
+node --test tests/frontend.test.cjs
+```
+
+`npm run build` 包含 `vue-tsc --noEmit` 及 Vite 打包；如安装/更新依赖，确认锁文件完整且可在独立环境重现安装。`dist/next/` 由 Vite 生成，Docker 构建时复制进入 academy 镜像。
+
+快速 Python 回归（不依赖运行中的 PostgreSQL 的已知用例）：
+
+```sh
+python3 -m unittest discover -s tests -p 'test_windows*.py' -q
+python3 -m unittest discover -s tests -p 'test_assessment_certificates.py' -q
+```
+
+完整接口回归需独立 PostgreSQL 16 测试库及 `requirements-container.txt` 依赖。参考 README，将 `DATABASE_URL` 指向测试库后执行 `python3 -m unittest discover -s tests -q`。该步骤与实际数据备份和恢复演练均以 [试点说明](../试点说明.md) 为准。
+
+Mac 本地重构预览：
+
+```sh
+./scripts/preview-refactor.command
+```
+
+脚本安装及构建前端、执行前端测试、构建 `v0.5.0-dev` 镜像并更新容器，保留现有 Compose 配置和数据目录。日常研发优先选择独立测试环境；用户实际使用环境的服务更新由授权的部署负责人执行。浏览器分别验收 390、1280、1440 像素宽度，检查正常、空态、错误、权限不足及关键写入后刷新恢复等状态。
+
+## 6. 文档归属
+
+- `AGENTS.md` 是 Agent 通用开发入口；本文记录相对稳定的架构及业务契约。
+- `ROADMAP.md` 记录任务、责任范围、状态与交接。涉及任务状态的更新随代码一起完成。
+- `CHANGELOG.md` 描述实际版本功能变化；`README.md` 和试点说明描述真实可运行的操作流程；`ui设计/规范.md` 描述公共组件与视觉验收标准。

@@ -499,6 +499,8 @@ def site_snapshot(db,user,public_origin=""):
         state["dingtalkDeptMap"] = sso_dingtalk.list_dept_map(db)
         state["dingtalkStatus"] = sso_dingtalk.public_status(db, public_origin or PUBLIC_ORIGIN)
     state["renditions"] = media.rendition_status(db,state["courses"])
+    current["supportsConversion"] = MEDIA_WORKER
+    current["courseUploadMaxBytes"] = COURSE_UPLOAD_MAX_BYTES
     return current
 
 def rendered_asset(db,env,user,path):
@@ -715,6 +717,26 @@ def routes(db,env):
         if path.startswith("/api/"):
             raise Problem(403, "请先修改临时密码。")
         return redirect("/change-password")
+    # The Vue migration is available only when its separately built bundle exists.
+    if method in ("GET", "HEAD") and path in ("/next", "/next/", "/next/index.html"):
+        index = PUBLIC / "next" / "index.html"
+        require(index.is_file(), "新版前端尚未构建。", 404)
+        if path == "/next":
+            return redirect("/next/")
+        style = PUBLIC / "style.css"
+        art = PUBLIC / "art.js"
+        if style.is_file() or art.is_file():
+            content = index.read_text(encoding="utf-8")
+            if style.is_file():
+                content = content.replace('href="/style.css"', f'href="/style.css?v={style.stat().st_mtime_ns}"')
+            if art.is_file():
+                content = content.replace('src="/art.js"', f'src="/art.js?v={art.stat().st_mtime_ns}"')
+            return reply(200, b"" if method == "HEAD" else content, "text/html; charset=utf-8")
+        return file_response(env, index, "text/html; charset=utf-8")
+    if method in ("GET", "HEAD") and re.fullmatch(r"/next/assets/[A-Za-z0-9_.-]+\.(js|css)", path):
+        asset = PUBLIC / "next" / "assets" / path.rsplit("/", 1)[1]
+        mime = "text/css" if asset.suffix == ".css" else "text/javascript; charset=utf-8"
+        return file_response(env, asset, mime)
     if path in ("/","/index.html") and method!="POST":
         cfg=dumps(dict(site_snapshot(db,u,request_origin(env)), supportsCovers=True, supportsRepublish=True, supportsLargePptx=True,
                        supportsOperations=True, supportsConversion=MEDIA_WORKER,

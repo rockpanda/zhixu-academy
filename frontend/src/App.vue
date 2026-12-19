@@ -1,0 +1,112 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useSessionStore } from './stores/session'
+import { legacyLink, navigation, canAccessRoute } from './domain/navigation'
+import { shownRoles } from './domain/reports'
+import { flushStudyBeforeLogout } from './domain/study'
+import UiIcon from './components/UiIcon.vue'
+import UiButton from './components/UiButton.vue'
+import UiBanner from './components/UiBanner.vue'
+import EmptyState from './components/EmptyState.vue'
+
+const session = useSessionStore()
+const route = useRoute()
+const router = useRouter()
+const groups = computed(() => session.snapshot ? navigation(session.snapshot) : [])
+const user = computed(() => session.snapshot?.user)
+const brand = computed(() => session.snapshot?.state.loginCopy?.siteTitle || '知序学堂')
+const brandLogo = computed(() => session.snapshot?.state.brandLogo || session.snapshot?.state.loginCopy?.hasLogo ? (session.snapshot?.state.loginCopy?.revision || session.snapshot?.state.brandLogo || 1) : 0)
+const allowed = computed(() => session.snapshot && canAccessRoute(session.snapshot, String(route.name)))
+const viewport = window.matchMedia('(max-width: 800px)')
+const mobile = ref(viewport.matches)
+const mobileOpen = ref(false)
+const collapsed = ref(false)
+const globalQuery = ref('')
+const globalSearchRef = ref<HTMLInputElement | null>(null)
+const logoutFormRef = ref<HTMLFormElement | null>(null)
+const logoutError = ref('')
+const appleShortcut = /^(Mac|iPhone|iPad|iPod)/i.test(navigator.platform || '')
+const searchShortcutText = appleShortcut ? '⌘ K' : 'Ctrl + K'
+try { collapsed.value = localStorage.getItem('zhixu.academy.sidebar-collapsed') === '1' } catch { /* storage may be unavailable */ }
+function focusMain() { document.getElementById('main')?.focus() }
+function submitGlobalSearch() {
+  const q = globalQuery.value.trim()
+  void router.push({ name: 'courses', query: q ? { q } : undefined })
+}
+function onGlobalKeyDown(event: KeyboardEvent) {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    globalSearchRef.value?.focus()
+  }
+}
+onMounted(() => window.addEventListener('keydown', onGlobalKeyDown))
+async function handleLogout() {
+  logoutError.value = ''
+  const synced = await flushStudyBeforeLogout()
+  if (!synced) {
+    logoutError.value = '进度尚未同步，请稍后重试退出'
+    return
+  }
+  logoutFormRef.value?.submit()
+}
+function toggleNavigation() {
+  if (mobile.value) mobileOpen.value = !mobileOpen.value
+  else {
+    collapsed.value = !collapsed.value
+    try { localStorage.setItem('zhixu.academy.sidebar-collapsed', collapsed.value ? '1' : '0') } catch { /* keep the current state */ }
+  }
+}
+function onResize(event: MediaQueryListEvent) {
+  mobile.value = event.matches
+  mobileOpen.value = false
+}
+viewport.addEventListener('change', onResize)
+watch(mobileOpen, value => document.body.classList.toggle('menuopen', value))
+watch(() => route.fullPath, () => { mobileOpen.value = false })
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKeyDown)
+  viewport.removeEventListener('change', onResize)
+  document.body.classList.remove('menuopen')
+})
+</script>
+
+<template>
+  <a class="skip" href="#main" @click.prevent="focusMain">跳至主要内容</a>
+  <div id="shell" :class="{ 'nav-collapsed': collapsed, 'management-space': route.meta.management }">
+    <div v-if="user" class="shell">
+      <button type="button" class="mobileveil" aria-hidden="true" tabindex="-1" @click="mobileOpen = false" />
+      <aside id="primary-sidebar" class="sidebar">
+        <RouterLink v-if="brandLogo" class="brand brand-logo" :to="{ name: 'home' }" :aria-label="`${brand}首页`"><img class="sidebar-logo" :src="`/login-logo?v=${brandLogo}`" alt="" /></RouterLink>
+        <RouterLink v-else class="brand oen-lockup" :to="{ name: 'home' }" :aria-label="`${brand}首页`"><span class="oen-wordmark"><strong>{{ brand }}</strong><small>ORANGE<br>ENGLISH</small></span></RouterLink>
+        <button class="iconbtn mobile-close" type="button" aria-label="收起导航" @click="mobileOpen = false"><UiIcon name="x" /></button>
+        <nav class="side-scroll" aria-label="主导航">
+          <template v-for="group in groups" :key="group.title">
+            <div class="navgroup" :class="{ admin: group.title !== '学习空间' }"><span>{{ group.title }}</span></div>
+            <template v-for="item in group.items" :key="item.route">
+              <RouterLink v-if="item.migrated" class="navlink" :to="{ name: item.route }" :aria-current="(route.meta.active || route.name) === item.route ? 'page' : undefined" :title="item.title"><span class="navicon"><UiIcon :name="item.icon" /></span><span class="nav-label">{{ item.title }}</span></RouterLink>
+              <a v-else class="navlink" :href="legacyLink(item.route)" :title="item.title"><span class="navicon"><UiIcon :name="item.icon" /></span><span class="nav-label">{{ item.title }}</span></a>
+            </template>
+          </template>
+        </nav>
+        <div class="sidefoot"><RouterLink class="user-box" :to="{ name: 'profile' }" aria-label="个人设置"><span class="avatar"><img v-if="user.profile?.hasAvatar" :src="`/api/profile-avatar?v=${user.profile.revision}`" alt="" /><template v-else>{{ user.name.slice(-1) }}</template></span><span class="user-info"><b>{{ user.name }}</b><small>{{ user.dept }} · {{ shownRoles(user.roles).join('、') }}</small></span></RouterLink></div>
+      </aside>
+      <div class="area" :inert="mobile && mobileOpen">
+        <header class="topbar">
+          <div class="crumb"><button type="button" class="iconbtn nav-toggle" aria-controls="primary-sidebar" :aria-expanded="mobile ? mobileOpen : !collapsed" :aria-label="(mobile ? mobileOpen : !collapsed) ? '收起导航' : '打开导航'" @click="toggleNavigation"><span class="desktop-nav-icon"><UiIcon name="sidebar" /></span><span class="mobile-nav-icon"><UiIcon name="menu" /></span></button><span class="workspace-label">{{ route.meta.management ? '管理后台' : '学习空间' }}</span></div>
+          <div class="topactions"><form class="globalsearch filter-query" id="global-form" @submit.prevent="submitGlobalSearch"><UiIcon name="search" /><input ref="globalSearchRef" v-model="globalQuery" type="search" aria-label="全局搜索课程" placeholder="搜索课程、讲师…" autocomplete="off" /><kbd aria-hidden="true">{{ searchShortcutText }}</kbd></form><RouterLink class="iconbtn" :to="{ name: 'notifications' }" :aria-label="`通知中心，${session.unread}条未读`"><UiIcon name="bell" /><i v-if="session.unread" class="notice-dot" /></RouterLink><span class="topdivider" /><form ref="logoutFormRef" method="post" action="/logout" @submit.prevent="handleLogout"><button class="iconbtn" aria-label="退出登录" type="submit"><UiIcon name="logout" /></button></form></div>
+        </header>
+        <main id="main" class="content" tabindex="-1">
+          <UiBanner v-if="logoutError" tone="danger">{{ logoutError }}</UiBanner>
+          <UiBanner v-if="session.error" tone="danger">{{ session.error }} <UiButton @click="session.load()">刷新数据</UiButton></UiBanner>
+          <RouterView v-if="allowed" />
+          <EmptyState v-else message="当前角色没有此页面的访问权限。"><RouterLink class="btn" :to="{ name: 'home' }">返回学习首页</RouterLink></EmptyState>
+        </main>
+      </div>
+    </div>
+    <main v-else class="content" id="main" tabindex="-1">
+      <UiBanner v-if="session.error" tone="danger">{{ session.error }} <UiButton @click="session.load()">重试</UiButton></UiBanner>
+      <p v-else role="status">正在加载…</p>
+    </main>
+  </div>
+</template>
