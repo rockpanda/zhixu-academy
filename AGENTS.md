@@ -20,7 +20,7 @@
 
 ## 3. 架构与开发边界
 
-- Vue 3 + TypeScript + Vite + Vue Router + Pinia；原有 Python WSGI、PostgreSQL 16、媒体和通知服务及 Docker Compose 沿用。开发迁移入口为 `/next/`，原入口 `/` 可正常运行。
+- Vue 3 + TypeScript + Vite + Vue Router + Pinia；原有 Python WSGI、PostgreSQL 16、媒体和通知服务及 Docker Compose 沿用。默认入口 `/` 已切换为 Vue 构建产物（`dist/next/`），保留 `/next/` 兼容及 `/legacy` 旧版回退入口。
 - Vue 源码在 `frontend/src/`，按 `api`、`domain`、`stores`、`components`、`pages`、`router.ts` 划分。业务判断从组件中抽出后复用；接口统一在 `api/client.ts`、`api/types.ts` 及专用 API 模块维护。由 `router.ts` 与 `domain/navigation.ts` 一起控制路由和菜单，服务端仍负责最终权限检查。
 - `dist/` 包含既有应用，`dist/next/` 为 Vue 构建产物，目录已忽略，不直接编辑或提交生成文件。只有兼容、路由交接和既有故障修复时修改对应的旧 JS；主题样式规范下的改动继续维护 `dist/style.css`。
 - 尊重岗位、角色、管辖部门、课程可见范围、任务、课程版本与测验版本校验。写入、上传、进度同步和证书颁发保留并发、重试、幂等语义。涉及数据库结构或契约变化时考虑旧数据和部署回退。

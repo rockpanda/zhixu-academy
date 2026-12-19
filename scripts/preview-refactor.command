@@ -29,6 +29,6 @@ docker compose ps
 
 port=$(docker compose port academy 8765 | tail -n 1)
 port=${port##*:}
-url="http://127.0.0.1:${port}/next/"
+url="http://127.0.0.1:${port}/"
 printf '\n重构预览版已启动：%s\n' "$url"
 open "$url"

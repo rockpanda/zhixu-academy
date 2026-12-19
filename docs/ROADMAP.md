@@ -9,8 +9,8 @@
 | 稳定基线 | v0.4.20-rc.6，提交 `97966c5`（证书恢复、Windows 升级收尾） |
 | 重构开发分支 | `feature/v0.5.0-refactor` |
 | 预览镜像标签 | `v0.5.0-dev` |
-| 新入口 | `/next/`，正式切换前保留原入口 `/` |
-| 源码状态 | 第一至第八阶段的 25 个 Vue 页面已迁移，第九阶段已完成 `/next/` 主导航与路由集成。源码与锁文件已提交到 `e9fdb76` 并推送至 `origin`，预发布标签为 `v0.5.0-dev`。 |
+| 新入口 | 默认 `/` 已切换至 Vue 构建产物（`/next/` 保留兼容，`/legacy` 保留旧版回退入口） |
+| 源码状态 | 第一至第八阶段的 25 个 Vue 页面已迁移，第九阶段已完成全路由集成并将默认入口 `/` 切至 Vue 构建产物（`/legacy` 保留旧版回退），`/next/` 保留兼容。 |
 | 最近验证 | 本轮 `vue-tsc` 和 Vite 生产构建通过（163 个模块）；Vue 测试 28/28、旧前端回归 16/16、Windows 离线部署自动化测试 20/20、证书单元测试 2/2。 |
 | 待验证 | R00/R90：重建并启动预览容器，完成 390、1280、1440 像素浏览器验收、独立 PostgreSQL 16 集成测试和部署回退演练。 |
 | 环境情况 | 本会话无法访问 Docker 套接字，默认端口 `8765` 未能连接；`test_frontend_preview.py` 受 Python 依赖缺失阻塞。现有依赖支持构建，但隔离目录的 `npm ci` 因 npm 镜像域名无法解析而未完成，离线缓存也缺少所需响应。 |
@@ -34,7 +34,7 @@
 | 6. 培训体系 | 管理端任务指派、任务详情及催办、入职包、学习路径 | 源码已迁移 | `TaskManagement.vue`、`TaskDetail.vue`、`LearningPaths.vue`、`BatchAssignDialog.vue`、`OnboardingPacksDialog.vue`、`domain/tasks.ts` |
 | 7. 首页及数据 | 学习首页、管理概览、学习报表与导出 | 源码已迁移 | `Home.vue`、`AdminHome.vue`、`Reports.vue`、`domain/reports.ts` |
 | 8. 运营及系统 | 运营管理、个人设置、全站设置、登录页配置、钉钉及微信配置 | 源码已迁移 | `Operations.vue`、`Profile.vue`、`SiteSettings.vue`、`DingtalkSettings.vue` |
-| 9. 集成发布 | 横向回归、性能、数据兼容、部署回退、正式入口切换 | 源码已集成（待验收） | `router.ts`、`navigation.ts`、`App.vue`、独立测试环境及发布流程 |
+| 9. 集成发布 | 横向回归、性能、数据兼容、默认入口切换、部署回退 | 默认 `/` 已切至 Vue（保留 `/legacy` 回退）；待库测回归与发布 | `service/server.py`、`router.ts`、`navigation.ts`、`App.vue` |
 
 ## 3. 后续任务分工（建议并行工作包）
 

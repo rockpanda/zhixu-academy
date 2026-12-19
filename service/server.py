@@ -717,12 +717,7 @@ def routes(db,env):
         if path.startswith("/api/"):
             raise Problem(403, "请先修改临时密码。")
         return redirect("/change-password")
-    # The Vue migration is available only when its separately built bundle exists.
-    if method in ("GET", "HEAD") and path in ("/next", "/next/", "/next/index.html"):
-        index = PUBLIC / "next" / "index.html"
-        require(index.is_file(), "新版前端尚未构建。", 404)
-        if path == "/next":
-            return redirect("/next/")
+    def vue_entry(index):
         style = PUBLIC / "style.css"
         art = PUBLIC / "art.js"
         if style.is_file() or art.is_file():
@@ -733,17 +728,34 @@ def routes(db,env):
                 content = content.replace('src="/art.js"', f'src="/art.js?v={art.stat().st_mtime_ns}"')
             return reply(200, b"" if method == "HEAD" else content, "text/html; charset=utf-8")
         return file_response(env, index, "text/html; charset=utf-8")
-    if method in ("GET", "HEAD") and re.fullmatch(r"/next/assets/[A-Za-z0-9_.-]+\.(js|css)", path):
-        asset = PUBLIC / "next" / "assets" / path.rsplit("/", 1)[1]
-        mime = "text/css" if asset.suffix == ".css" else "text/javascript; charset=utf-8"
-        return file_response(env, asset, mime)
-    if path in ("/","/index.html") and method!="POST":
+
+    def legacy_entry():
         cfg=dumps(dict(site_snapshot(db,u,request_origin(env)), supportsCovers=True, supportsRepublish=True, supportsLargePptx=True,
                        supportsOperations=True, supportsConversion=MEDIA_WORKER,
                        courseUploadMaxBytes=COURSE_UPLOAD_MAX_BYTES)).replace("<","\\u003c")
         asset_v = (PUBLIC / "style.css").stat().st_mtime_ns
         content=(PUBLIC/"index.html").read_text().replace('href="style.css"',f'href="style.css?v={asset_v}"').replace('<script src="art.js">','<script>window.academyServer='+cfg+';</script><script src="art.js">')
-        return reply(200,content,"text/html; charset=utf-8")
+        return reply(200, b"" if method == "HEAD" else content, "text/html; charset=utf-8")
+
+    # Serve the built Vue app at / (and /next/ for existing bookmarks), with /legacy as rollback entry.
+    next_index = PUBLIC / "next" / "index.html"
+    if method in ("GET", "HEAD") and path in ("/next", "/next/", "/next/index.html"):
+        require(next_index.is_file(), "新版前端尚未构建。", 404)
+        if path == "/next":
+            return redirect("/next/")
+        return vue_entry(next_index)
+    if method in ("GET", "HEAD") and re.fullmatch(r"/next/assets/[A-Za-z0-9_.-]+\.(js|css)", path):
+        asset = PUBLIC / "next" / "assets" / path.rsplit("/", 1)[1]
+        mime = "text/css" if asset.suffix == ".css" else "text/javascript; charset=utf-8"
+        return file_response(env, asset, mime)
+    if method in ("GET", "HEAD") and path in ("/legacy", "/legacy/", "/legacy/index.html"):
+        if path != "/legacy":
+            return redirect("/legacy")
+        return legacy_entry()
+    if path in ("/","/index.html") and method!="POST":
+        if next_index.is_file():
+            return vue_entry(next_index)
+        return legacy_entry()
     if path=="/api/state" and method=="GET":return json_reply(site_snapshot(db,u,request_origin(env)))
     if path == "/api/wechat/status" and method == "GET":
         require(wechat.ENABLED, "微信提醒尚未启用。", 404)

@@ -29,7 +29,7 @@ import { hasManagementWorkspace } from './domain/reports'
 import { useSessionStore } from './stores/session'
 
 export const router = createRouter({
-  history: createWebHashHistory('/next/'),
+  history: createWebHashHistory(),
   routes: [
     { path: '/', name: 'root', component: Home, meta: { title: '知序学堂' } },
     { path: '/home', name: 'home', component: Home, meta: { title: '学习首页' } },

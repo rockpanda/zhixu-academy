@@ -61,3 +61,25 @@ class FrontendPreview(unittest.TestCase):
         html = b''.join(body).decode('utf-8')
         self.assertRegex(html, r'href="/style\.css\?v=\d+"')
         self.assertRegex(html, r'src="/art\.js\?v=\d+"')
+
+    def test_root_serves_vue_when_built_and_legacy_rollback(self):
+        (self.public / 'index.html').write_text('<link rel="stylesheet" href="style.css"><script src="art.js"></script>')
+        (self.public / 'style.css').write_text('body{}')
+        with patch.object(server, 'site_snapshot', return_value={'user': {}, 'state': {}}), \
+             patch.object(server, 'request_origin', return_value=''):
+            status, _, body = self.request('/')
+            self.assertEqual(status, 200)
+            self.assertIn(b'id="app"', b''.join(body))
+
+            status, headers, _ = self.request('/legacy/')
+            self.assertEqual(status, 303)
+            self.assertEqual(dict(headers)['Location'], '/legacy')
+
+            status, _, body = self.request('/legacy')
+            self.assertEqual(status, 200)
+            self.assertIn(b'window.academyServer=', b''.join(body))
+
+            (self.public / 'next/index.html').unlink()
+            status, _, body = self.request('/')
+            self.assertEqual(status, 200)
+            self.assertIn(b'window.academyServer=', b''.join(body))
