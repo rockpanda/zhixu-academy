@@ -1024,7 +1024,8 @@ class PilotWorkflow(unittest.TestCase):
             self.assertFalse(db.execute("SELECT 1 FROM users WHERE id='rolledback'").fetchone())
         self.login("pilot-import")
         s,_,b=self.req("/","pilot-import");self.assertEqual(s,200)
-        self.assertIn("window.academyServer=",b.decode())
+        self.assertIn('id="app"',b.decode())
+        self.assertIn("window.academyServer=",self.req("/legacy","pilot-import")[2].decode())
         self.assertIn("试点一部",self.req("/api/state","pilot-import")[2].decode())
 
     def test_account_and_department_boundaries(self):
@@ -1207,7 +1208,8 @@ class PilotWorkflow(unittest.TestCase):
         self.login("trainer")
         path = "/api/upload"
         limit = server.COURSE_UPLOAD_MAX_BYTES
-        _, _, page = self.req("/", "trainer")
+        self.assertEqual(json.loads(self.req("/api/state", "trainer")[2])["courseUploadMaxBytes"], limit)
+        _, _, page = self.req("/legacy", "trainer")
         self.assertIn(f'"courseUploadMaxBytes":{limit}'.encode(), page)
         before = set((server.CONFIG/"media").iterdir())
         with patch.object(server, "MEDIA_WORKER", True):
@@ -1562,7 +1564,8 @@ class PilotWorkflow(unittest.TestCase):
         self.post("admin", "account", dict(id=person, name="测试新学员", dept="解决方案部", role="普通用户",
                                           password=self.creds[person]))
         self.login(person)
-        self.assertIn(bulletin["title"].encode(), self.req("/", person)[2])
+        self.assertIn(bulletin["title"], [item["title"] for item in self.state(person)["announcements"]])
+        self.assertIn(bulletin["title"].encode(), self.req("/legacy", person)[2])
         def relevant_notices():
             titles = {bulletin["title"], "其他部门公告", "公告草稿"}
             return [item for item in self.state(person)["notices"] if item["title"] in titles]

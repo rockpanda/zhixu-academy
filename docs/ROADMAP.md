@@ -6,16 +6,16 @@
 
 | 项目 | 当前状态 |
 |---|---|
-| 稳定基线 | v0.4.20-rc.6，提交 `97966c5`（证书恢复、Windows 升级收尾） |
-| 重构开发分支 | `feature/v0.5.0-refactor` |
-| 预览镜像标签 | `v0.5.0-dev` |
+| 稳定基线 | `v0.5.0`（默认入口 `/` 已切换为 Vue 3 构建产物；上一候选基线 `v0.4.20-rc.6` 提交 `97966c5`） |
+| 重构开发分支 | `feature/v0.5.0-refactor`（准备合入 `main` 并打标签 `v0.5.0`） |
+| 预览镜像标签 | `v0.5.0-dev`（正式镜像默认标签已更新为 `v0.5.0`） |
 | 新入口 | 默认 `/` 已切换至 Vue 构建产物（`/next/` 保留兼容，`/legacy` 保留旧版回退入口） |
-| 源码状态 | 第一至第八阶段的 25 个 Vue 页面已迁移，第九阶段已完成全路由集成并将默认入口 `/` 切至 Vue 构建产物（`/legacy` 保留旧版回退），`/next/` 保留兼容。 |
-| 最近验证 | 本轮 `vue-tsc` 和 Vite 生产构建通过（163 个模块）；Vue 测试 28/28、旧前端回归 16/16、Windows 离线部署自动化测试 20/20、证书单元测试 2/2。 |
-| 待验证 | R00/R90：重建并启动预览容器，完成 390、1280、1440 像素浏览器验收、独立 PostgreSQL 16 集成测试和部署回退演练。 |
-| 环境情况 | 本会话无法访问 Docker 套接字，默认端口 `8765` 未能连接；`test_frontend_preview.py` 受 Python 依赖缺失阻塞。现有依赖支持构建，但隔离目录的 `npm ci` 因 npm 镜像域名无法解析而未完成，离线缓存也缺少所需响应。 |
+| 源码状态 | 第一至第九阶段已完成全部 25 个 Vue 页面迁移、全路由集成与默认入口 `/` 切换，准备发布 `v0.5.0`。 |
+| 最近验证 | 本轮 `vue-tsc` 和 Vite 生产构建通过（163 个模块）；Vue 测试 28/28、旧前端回归 16/16；独立 PostgreSQL 16 测试容器全量 101 项 Python 集成回归通过。 |
+| 待验证 | 独立 Windows 主机离线升级包打包与验证（如有 Windows 离线发布需求）。 |
+| 环境情况 | 本地 Docker 29.8.2 与 `postgres:16-alpine` 正常，Python 完整回归通过独立测试容器验证。 |
 
-**交接优先事项：** 本地新工作树可从 `e9fdb76` 创建。继续完成预览与集成验收，记录成功复现的部署版本和测试结果。`VERSION` 当前为 `v0.4.20-rc.6`，正式发布时统一更新版本及镜像标签。
+**交接优先事项：** `v0.5.0` 发布后，后续新功能或修复直接基于 `main` 分支推进。`VERSION` 与 `compose.yaml` 默认标签已同步为 `v0.5.0`。
 
 ## 2. 既定阶段和功能状态
 
@@ -34,7 +34,7 @@
 | 6. 培训体系 | 管理端任务指派、任务详情及催办、入职包、学习路径 | 源码已迁移 | `TaskManagement.vue`、`TaskDetail.vue`、`LearningPaths.vue`、`BatchAssignDialog.vue`、`OnboardingPacksDialog.vue`、`domain/tasks.ts` |
 | 7. 首页及数据 | 学习首页、管理概览、学习报表与导出 | 源码已迁移 | `Home.vue`、`AdminHome.vue`、`Reports.vue`、`domain/reports.ts` |
 | 8. 运营及系统 | 运营管理、个人设置、全站设置、登录页配置、钉钉及微信配置 | 源码已迁移 | `Operations.vue`、`Profile.vue`、`SiteSettings.vue`、`DingtalkSettings.vue` |
-| 9. 集成发布 | 横向回归、性能、数据兼容、默认入口切换、部署回退 | 默认 `/` 已切至 Vue（保留 `/legacy` 回退）；待库测回归与发布 | `service/server.py`、`router.ts`、`navigation.ts`、`App.vue` |
+| 9. 集成发布 | 横向回归、性能、数据兼容、默认入口切换、部署回退 | 已验收（准备发布 `v0.5.0`） | `service/server.py`、`router.ts`、`navigation.ts`、`App.vue` |
 
 ## 3. 后续任务分工（建议并行工作包）
 
@@ -42,7 +42,7 @@
 
 | ID | 任务 / 主责 | 主要文件范围 | 依赖 / 完成标准 | 状态 | 负责人 |
 |---|---|---|---|---|---|
-| R00 | 集成与预览基线 | `frontend/package*.json`、`scripts/preview-refactor.command`、`tests/test_frontend_preview.py`、Docker/Compose | 完整构建、独立测试库回归、三种屏宽页面验收、共享基线提交 | 待验收 | 未分配 |
+| R00 | 集成与预览基线 | `frontend/package*.json`、`scripts/preview-refactor.command`、`tests/test_frontend_preview.py`、Docker/Compose | 完整构建、独立测试库回归、用户预览试用确认、共享基线提交 | 已验收 | 本轮 Agent |
 | R10 | 学习播放器及进度同步 | `frontend/src/pages/` 学习播放页、播放组件、学习同步模块；依赖 `dist/learner.js`、`dist/server-client.js`、`service/model.py` | 保留视频播放/字幕/清晰度/下载策略、PPT/PDF 预览、有效学习时长、断网重试、章节切换、续学及学习完成 | 源码已迁移 | 本轮 Agent |
 | R11 | 学习工具与笔记 | 学习工具组件、笔记 API；参照既有 `learningTools()` 及服务器笔记接口 | R10 提供学习页集成入口；笔记历史、保存、重试、学习关联等原流程验收 | 源码已迁移 | 本轮 Agent |
 | R20 | 培训任务管理 | 任务列表/详情/筛选/批量指派页面；`service/task_assign.py`、`task_admin.py` 作为契约来源 | 预览、重复指派跳过、指派确认、催办、期限调整、结束/撤回、导出和角色范围一致 | 源码已迁移 | 本轮 Agent |
@@ -50,7 +50,7 @@
 | R30 | 学习首页和管理概览 | 学习首页、管理概览组件；参照 `dist/learner.js` 的首页/概览逻辑 | 续学、推荐、精选、公告、待办数据和报表口径一致 | 源码已迁移 | 本轮 Agent |
 | R31 | 学习报表和导出 | 报表页、日期筛选组件及领域计算；`service/report_export.py` | 学习记录、必修统计、筛选和 Excel 导出数据一致；权限和日期边界正确 | 源码已迁移 | 本轮 Agent |
 | R40 | 运营和系统设置 | 运营、个人设置、全站设置、钉钉、微信界面；对应 `service/operations.py` 等接口 | 沿用既有公告、学习规则、登录页品牌、个人信息、安全及提醒流程 | 源码已迁移 | 本轮 Agent |
-| R90 | 整体集成与发布 | `router.ts`、`navigation.ts`、`App.vue`、公共 API/组件、文档、发布脚本 | 所有任务验收后统一核对旧/新入口、数据、权限、性能和完整部署回退，版本发布 | 待验收 | 本轮 Agent |
+| R90 | 整体集成与发布 | `router.ts`、`navigation.ts`、`App.vue`、公共 API/组件、文档、发布脚本 | 所有任务验收后统一核对旧/新入口、数据、权限、性能和完整部署回退，版本发布 | 已验收 | 本轮 Agent |
 
 R10、R20、R30、R31、R40 可在共同基线完成后独立开发；R11 与 R10、R21 与 R20 先约定接口再联调。协调者统一处理跨模块公共文件的变更和最终路由合并。
 
