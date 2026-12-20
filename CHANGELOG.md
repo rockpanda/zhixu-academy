@@ -4,6 +4,11 @@
 
 ## 未发布
 
+## v0.5.7 任务管理筛选栏扁平化与首页/用户列表细节打磨
+
+- 优化 [TaskManagement.vue](frontend/src/pages/TaskManagement.vue)「任务管理」筛选栏：取消多余「更多筛选」二次折叠，将「搜索任务或课程 / 任务状态 / 全部课程 / 截止日期范围」整合进单行主筛选栏并统一激活态与响应式折行。
+- 优化 [Home.vue](frontend/src/pages/Home.vue)「通知公告」与「学习概览」悬停内边距和圆角玻璃高亮，并将 [Users.vue](frontend/src/pages/Users.vue) 当前账号标识升级为统一胶囊标签。
+
 ## v0.5.6 学习报表筛选栏扁平化一行排布
 
 - 优化 [Reports.vue](frontend/src/pages/Reports.vue)「学习报表」筛选栏：取消多余的「更多筛选」二次折叠行，将「全部部门 / 全部课程 / 全部任务 / 选择日期范围」直接整合进主筛选行并按分析维度顺序排列，彻底消除桌面端主栏右侧留白与二级孤立换行。

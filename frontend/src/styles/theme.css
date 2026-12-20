@@ -2159,3 +2159,123 @@ dialog::backdrop {
     flex: 1 1 100%;
   }
 }
+
+/* TaskManagement Unified Single-Row Filter Bar */
+.task-filterbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 12px 14px;
+}
+
+.task-filterbar .task-filter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.task-filterbar .task-filter-controls > .task-search {
+  flex: 1 1 220px;
+  min-width: 180px;
+  max-width: 320px;
+  height: var(--filter-height);
+  min-height: var(--filter-height);
+  border-color: var(--control-border);
+  border-radius: var(--ui-radius-control);
+  background: #ffffff;
+}
+
+.task-filterbar .task-filter-controls > .site-select {
+  flex: 0 1 170px;
+  min-width: 136px;
+  max-width: none;
+  width: auto;
+}
+
+.task-filterbar .task-filter-controls > .report-range {
+  flex: 0 1 230px;
+  min-width: 200px;
+  max-width: 250px;
+}
+
+.task-filterbar .task-filter-controls .site-select-trigger,
+.task-filterbar .task-filter-controls .report-range-button {
+  height: var(--filter-height);
+  min-height: var(--filter-height);
+  width: 100%;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.task-filterbar .report-range-button[data-active="true"] {
+  background: var(--pale);
+  border-color: #fdba74;
+  color: var(--accent-text);
+  font-weight: 560;
+}
+
+.task-filterbar > .linkbtn {
+  height: var(--filter-height);
+  min-height: var(--filter-height);
+  margin-inline-start: auto;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+@media (max-width: 720px) {
+  .task-filterbar {
+    display: flex;
+  }
+
+  .task-filterbar .task-filter-controls > .task-search {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .task-filterbar .task-filter-controls > .site-select,
+  .task-filterbar .task-filter-controls > .report-range {
+    flex: 1 1 calc(50% - 5px);
+    max-width: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .task-filterbar .task-filter-controls > .site-select,
+  .task-filterbar .task-filter-controls > .report-range {
+    flex: 1 1 100%;
+  }
+}
+
+/* Home Overview & Users Micro-Polish */
+.home-board .home-news-item {
+  padding: 9px 10px;
+  border-radius: 10px;
+  transition: background-color 0.15s ease, transform 0.15s ease;
+}
+
+.home-board .home-news-item:hover {
+  background: rgba(255, 255, 255, 0.88);
+}
+
+.home-glance-stat {
+  border-radius: 10px;
+  transition: background-color 0.15s ease;
+}
+
+a.home-glance-stat:hover {
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.account-self-chip {
+  margin-inline-start: 6px;
+  padding: 1px 7px;
+  font-size: 11px;
+  font-weight: 580;
+  vertical-align: middle;
+}

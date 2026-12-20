@@ -36,7 +36,6 @@ const filters = reactive({
   from: '',
   to: '',
 })
-const showAdvanced = ref(false)
 const page = ref(1)
 const showAssign = ref(false)
 const showOnboarding = ref(false)
@@ -88,7 +87,6 @@ watch(
 )
 
 const hasFilters = computed(() => Boolean(filters.query || filters.phase || filters.course || filters.from || filters.to))
-const advancedCount = computed(() => Number(Boolean(filters.course)) + Number(Boolean(filters.from && filters.to)))
 const activeTags = computed(() => {
   const tags: { key: 'course' | 'date'; label: string }[] = []
   if (filters.course) {
@@ -120,7 +118,6 @@ function rowDepartments(peopleIds: string[]): string[] {
 
 function resetFilters() {
   Object.assign(filters, { query: '', phase: '', course: '', from: '', to: '' })
-  showAdvanced.value = false
 }
 
 function removeTag(key: 'course' | 'date') {
@@ -153,32 +150,19 @@ async function handleAssigned(message: string) {
 
   <template v-if="sourceTasks.length">
     <form class="panel filterbar task-filterbar" aria-label="任务筛选" @submit.prevent>
-      <UiSearch
-        v-model="filters.query"
-        class="task-search"
-        placeholder="搜索任务或课程"
-        label="搜索任务或课程"
-      />
-      <UiSelect
-        v-model="filters.phase"
-        aria-label="任务状态"
-        :active="Boolean(filters.phase)"
-        :options="TASK_PHASES"
-      />
-      <button
-        class="btn task-filter-toggle"
-        type="button"
-        :data-active="advancedCount > 0"
-        :aria-expanded="showAdvanced"
-        aria-controls="task-advanced-filters"
-        @click="showAdvanced = !showAdvanced"
-      >
-        <UiIcon name="filter" />
-        更多筛选{{ advancedCount ? ` (${advancedCount})` : '' }}
-      </button>
-      <button v-if="hasFilters" type="button" class="linkbtn" @click="resetFilters">清除筛选</button>
-
-      <div id="task-advanced-filters" class="task-advanced-filters" :hidden="!showAdvanced">
+      <div class="task-filter-controls">
+        <UiSearch
+          v-model="filters.query"
+          class="task-search"
+          placeholder="搜索任务或课程"
+          label="搜索任务或课程"
+        />
+        <UiSelect
+          v-model="filters.phase"
+          aria-label="任务状态"
+          :active="Boolean(filters.phase)"
+          :options="TASK_PHASES"
+        />
         <UiSelect
           v-model="filters.course"
           aria-label="任务课程"
@@ -196,6 +180,7 @@ async function handleAssigned(message: string) {
           @change="filters.from = $event.from; filters.to = $event.to"
         />
       </div>
+      <button v-if="hasFilters" type="button" class="linkbtn" @click="resetFilters">清除筛选</button>
     </form>
 
     <div v-if="activeTags.length" class="filter-tags" role="group" aria-label="已选筛选条件">

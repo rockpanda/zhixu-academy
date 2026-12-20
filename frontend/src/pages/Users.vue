@@ -83,7 +83,7 @@ async function submit() {
     <div class="list-toolbar-actions"><UiSearch v-model="filters.query" label="搜索姓名、账号或岗位" /><UiButton primary icon="plus" :disabled="!!session.error" @click="open('edit')">新增用户</UiButton></div>
     <div class="list-table"><div class="tablewrap"><table class="mobile-table mobile-accounts" role="table"><thead><tr><th>姓名 / 账号</th><th><UiHeadFilter v-model="filters.dept" label="所属部门" :choices="deptChoices" :active="!!filters.dept" /></th><th><UiHeadFilter v-model="filters.role" label="角色" :choices="roleChoices" :active="!!filters.role" /></th><th><UiHeadFilter v-model="filters.status" label="状态" :choices="statusChoices" :active="filters.status !== 'current'" /></th><th>操作</th></tr></thead><tbody>
       <tr v-for="user in pageRows" :key="user.id" role="row">
-        <UiCell><strong>{{ user.name }}</strong> <small v-if="user.id === self" class="meta">当前账号</small><small class="account-id">{{ user.id }}</small></UiCell>
+        <UiCell><strong>{{ user.name }}</strong> <span v-if="user.id === self" class="chip neutral account-self-chip">当前账号</span><small class="account-id">{{ user.id }}</small></UiCell>
         <UiCell label="所属部门">{{ user.dept }}<small v-if="user.jobTitle" class="account-id">{{ user.jobTitle }}</small><small v-if="departmentScoped(user.roles, policies)" class="account-id">管辖 {{ (user.managedDepts || [user.dept]).join('、') }}</small></UiCell>
         <UiCell label="角色">{{ shownRoles(user.roles).join('、') }}</UiCell>
         <UiCell><span class="chip" :class="user.status === 'active' ? 'success' : user.status === 'disabled' ? 'amber' : 'neutral'">{{ accountStates[user.status] }}</span></UiCell>
