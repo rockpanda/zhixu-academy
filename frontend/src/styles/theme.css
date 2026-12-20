@@ -654,10 +654,11 @@ input[type="radio"]:disabled {
   color: rgba(255, 255, 255, 0.8);
 }
 
-/* Elevated Frosted Glass Popup Menus (Dropdowns, Row Actions, Date Picker) */
+/* Elevated Frosted Glass Popup Menus (Dropdowns, Row Actions, Date Picker, Date Range) */
 .dropdown-popup,
 .site-select-menu,
-.site-date-menu {
+.site-date-menu,
+.report-calendar {
   border: 1px solid rgba(255, 255, 255, 0.72);
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.86);
@@ -671,6 +672,7 @@ input[type="radio"]:disabled {
 .dropdown-popup:not(:popover-open),
 .site-select-menu:not(:popover-open),
 .site-date-menu:not(:popover-open),
+.report-calendar:not(:popover-open),
 .row-action-menu:not(:popover-open) {
   display: none;
 }
@@ -925,6 +927,96 @@ input[type="radio"]:disabled {
   border-radius: 14px;
 }
 
+.report-range-button {
+  min-height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.82);
+  color: var(--ink);
+}
+
+.report-range-button[data-active="false"] {
+  color: var(--muted);
+}
+
+.report-range-button:hover {
+  border-color: rgba(17, 24, 39, 0.16);
+  background: rgba(255, 255, 255, 0.94);
+}
+
+.report-range-button:focus-visible,
+.report-range-button[aria-expanded="true"] {
+  outline: none;
+  border-color: var(--brand);
+  box-shadow: var(--ui-focus-ring);
+}
+
+.dropdown-popup.report-calendar:popover-open,
+.report-filterbar .dropdown-popup.report-calendar:popover-open,
+.task-advanced-filters .dropdown-popup.report-calendar:popover-open {
+  position: fixed;
+  inset: auto;
+  right: auto;
+  bottom: auto;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  width: min(504px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  border-radius: 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.report-calendar .calendar-presets {
+  background: rgba(255, 255, 255, 0.3);
+  border-inline-end: 1px solid rgba(17, 24, 39, 0.08);
+  padding: 12px 8px;
+}
+
+.report-calendar .calendar-presets button {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.report-calendar .calendar-presets button:hover {
+  background: rgba(255, 102, 0, 0.1);
+  color: var(--brand);
+}
+
+.report-calendar .calendar-presets button[aria-pressed="true"] {
+  background: rgba(255, 102, 0, 0.14);
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.report-calendar .calendar-content {
+  padding: 12px 14px 13px;
+}
+
+.report-calendar .calendar-footer {
+  border-top-color: rgba(17, 24, 39, 0.08);
+}
+
+@media (max-width: 520px) {
+  .dropdown-popup.report-calendar:popover-open,
+  .report-filterbar .dropdown-popup.report-calendar:popover-open,
+  .task-advanced-filters .dropdown-popup.report-calendar:popover-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .report-calendar .calendar-presets {
+    flex-direction: row;
+    flex-wrap: wrap;
+    border-inline-end: 0;
+    border-bottom: 1px solid rgba(17, 24, 39, 0.08);
+    padding: 8px 10px;
+  }
+}
+
 /* Dialogs (Frosted Tahoe Glass) */
 dialog {
   width: min(560px, calc(100vw - 28px));
@@ -981,6 +1073,7 @@ dialog::backdrop {
   .dropdown-popup,
   .site-select-menu,
   .site-date-menu,
+  .report-calendar,
   dialog {
     background: #ffffff;
     backdrop-filter: none;
@@ -1589,4 +1682,480 @@ dialog::backdrop {
   background: var(--pale);
   color: var(--accent-text);
   border-color: #fdba74;
+}
+
+/* Desktop container max-width & form-card reading measure */
+.content {
+  max-width: 1440px;
+  margin-inline: auto;
+  padding-inline: clamp(18px, 2.5vw, 36px);
+}
+
+.role-settings {
+  max-width: 1080px;
+}
+
+.platform-section:not(:has(table)):not(:has(.dingtalk-dept-row)) {
+  max-width: 880px;
+}
+
+/* Topbar Breadcrumb */
+.topbar-breadcrumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.crumb-link {
+  color: var(--muted);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: color 0.12s ease;
+}
+
+.crumb-link:hover {
+  color: var(--brand);
+}
+
+.crumb-sep {
+  color: var(--faint);
+  font-size: 12px;
+}
+
+@media (max-width: 480px) {
+  .topbar-breadcrumb .crumb-link,
+  .topbar-breadcrumb .crumb-sep {
+    display: none;
+  }
+}
+
+/* CourseCenter Two-Tier Filter Bar */
+.catalog-bar {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.catalog-bar-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.catalog-bar-top .sec-title {
+  margin: 0;
+}
+
+.catalog-bar-top .catalog-categories {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.catalog-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  margin: 0;
+}
+
+.catalog-toolbar .catalog-search {
+  flex: 1 1 220px;
+  max-width: 340px;
+  height: var(--filter-height);
+  min-height: var(--filter-height);
+}
+
+.catalog-toolbar-controls {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.catalog-toolbar-controls .catalog-filter-menu .catalog-filter-fields {
+  right: 0;
+  left: auto;
+}
+
+@media (max-width: 640px) {
+  .catalog-toolbar .catalog-search {
+    max-width: none;
+    width: 100%;
+  }
+
+  .catalog-toolbar-controls {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .catalog-toolbar-controls .catalog-filter-menu .catalog-filter-fields {
+    left: 0;
+    right: auto;
+    width: min(320px, calc(100vw - 32px));
+  }
+}
+
+/* CourseEditor Live Preview Grid */
+.editor-overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 292px;
+  gap: 22px;
+  align-items: start;
+}
+
+.editor-overview-fields {
+  min-width: 0;
+}
+
+.editor-live-aside {
+  position: sticky;
+  top: 80px;
+  display: grid;
+  gap: 10px;
+}
+
+.editor-live-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.editor-live-card {
+  pointer-events: none;
+  margin: 0;
+}
+
+@media (max-width: 1040px) {
+  .editor-overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .editor-live-aside {
+    position: static;
+    max-width: 340px;
+  }
+}
+
+/* Inline 2-Action Table Buttons */
+.table-inline-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.tablewrap table:has(.table-inline-actions) :is(th, td):last-child {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.btn.btn-danger-ghost {
+  color: var(--ui-danger);
+  border-color: rgba(215, 0, 21, 0.22);
+  background: rgba(255, 255, 255, 0.8);
+}
+
+.btn.btn-danger-ghost:hover:not(:disabled) {
+  background: var(--ui-danger-bg);
+  border-color: rgba(215, 0, 21, 0.42);
+  color: var(--ui-danger-hover);
+}
+
+/* LearningPlayer 3-Column Desktop Layout */
+@media (min-width: 1260px) {
+  .learn-workspace {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr) 310px;
+    gap: 16px;
+    align-items: start;
+  }
+
+  .learn-workspace > .learnlayout {
+    display: contents;
+  }
+
+  .learn-workspace .learnlist,
+  .learn-workspace .learn-bottom {
+    position: sticky;
+    top: 76px;
+    max-height: calc(100dvh - 96px);
+    overflow-y: auto;
+    margin-top: 0;
+  }
+}
+
+/* AdminHome Balanced Tahoe Glass Shortcut Cards */
+.overview-shortcuts .shortcuts-summary {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.overview-shortcuts .overview-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+
+.overview-shortcuts .overview-groups.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.overview-shortcuts .overview-group-column {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.overview-shortcuts .overview-group-card {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.56);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 2px 8px rgba(0, 0, 0, 0.03);
+}
+
+.overview-shortcuts .overview-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 0 6px;
+}
+
+.overview-shortcuts .overview-group-head h3 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+.overview-shortcuts .overview-group-count {
+  min-width: 22px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(17, 24, 39, 0.05);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.overview-shortcuts .overview-group-links {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.overview-shortcuts .overview-groups.is-single .overview-group-links {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+}
+
+.overview-shortcuts .overview-shortcut-link {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 44px;
+  padding: 7px 10px;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  color: var(--ink);
+  font-size: 14px;
+  text-decoration: none;
+  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+.overview-shortcuts .overview-shortcut-link:hover {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(255, 102, 0, 0.2);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  transform: translateY(-1px);
+  text-decoration: none;
+}
+
+.overview-shortcuts .overview-shortcut-link:focus-visible {
+  outline: none;
+  border-color: var(--brand);
+  box-shadow: var(--ui-focus-ring);
+}
+
+.overview-shortcuts .shortcut-icon-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(17, 24, 39, 0.045);
+  color: var(--ink);
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.overview-shortcuts .shortcut-icon-badge .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.overview-shortcuts .overview-shortcut-link:hover .shortcut-icon-badge {
+  background: rgba(255, 102, 0, 0.12);
+  color: var(--brand);
+}
+
+.overview-shortcuts .shortcut-title {
+  min-width: 0;
+  font-weight: 520;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overview-shortcuts .shortcut-meta {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.overview-shortcuts .shortcut-badge {
+  margin: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(17, 24, 39, 0.045);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 550;
+  line-height: 1.45;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.overview-shortcuts .overview-shortcut-link:hover .shortcut-badge {
+  background: rgba(255, 102, 0, 0.1);
+  color: var(--brand);
+}
+
+.overview-shortcuts .shortcut-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  opacity: 0.45;
+  flex: none;
+  transition: transform 0.16s ease, opacity 0.16s ease, color 0.16s ease;
+}
+
+.overview-shortcuts .overview-shortcut-link:hover .shortcut-chevron {
+  opacity: 0.88;
+  color: var(--brand);
+  transform: translateX(2px);
+}
+
+@media (max-width: 860px) {
+  .overview-shortcuts .overview-groups,
+  .overview-shortcuts .overview-groups.is-single .overview-group-links {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Reports Unified Single-Row Filter Bar */
+.report-filterbar .report-filter-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+}
+
+.report-filterbar .report-filter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.report-filterbar .report-filter-controls > .site-select {
+  flex: 0 1 180px;
+  min-width: 144px;
+  width: auto;
+}
+
+.report-filterbar .report-filter-controls > .report-range {
+  flex: 0 1 240px;
+  min-width: 210px;
+  max-width: 260px;
+}
+
+.report-filterbar .report-filter-controls .site-select-trigger,
+.report-filterbar .report-filter-controls .report-range-button {
+  height: var(--filter-height);
+  min-height: var(--filter-height);
+  width: 100%;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.report-filterbar .report-range-button[data-active="true"] {
+  background: var(--pale);
+  border-color: #fdba74;
+  color: var(--accent-text);
+  font-weight: 560;
+}
+
+.report-filterbar .report-toolbar-actions {
+  flex: none;
+  margin-inline-start: auto;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--line);
+}
+
+@media (max-width: 720px) {
+  .report-filterbar .report-filter-main {
+    display: flex;
+  }
+
+  .report-filterbar .report-filter-controls > .site-select,
+  .report-filterbar .report-filter-controls > .report-range {
+    flex: 1 1 calc(50% - 5px);
+    max-width: none;
+  }
+
+  .report-filterbar .report-toolbar-actions {
+    width: 100%;
+    justify-content: flex-end;
+    margin-inline-start: 0;
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+}
+
+@media (max-width: 520px) {
+  .report-filterbar .report-filter-controls > .site-select,
+  .report-filterbar .report-filter-controls > .report-range {
+    flex: 1 1 100%;
+  }
 }

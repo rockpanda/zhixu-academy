@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { todayShanghai } from '../domain/courses'
 import { addDaysShanghai } from '../domain/tasks'
 import UiIcon from './UiIcon.vue'
@@ -22,7 +22,8 @@ const emit = defineEmits<{
 }>()
 
 const presets = ['今天', '近 7 天', '近 30 天', '本月', '上月']
-const rootRef = ref<HTMLElement | null>(null)
+const triggerRef = ref<HTMLButtonElement | null>(null)
+const popupRef = ref<HTMLElement | null>(null)
 const open = ref(false)
 const draftFrom = ref('')
 const draftTo = ref('')
@@ -78,16 +79,44 @@ const countText = computed(() => {
   return draftFrom.value ? '请选择结束日期' : '请选择起始日期'
 })
 
-function toggleOpen() {
-  if (open.value) {
-    open.value = false
-    return
-  }
+function positionMenu() {
+  const menu = popupRef.value
+  const trigger = triggerRef.value
+  if (!menu || !trigger || !menu.matches(':popover-open')) return
+  const rect = trigger.getBoundingClientRect()
+  const vw = document.documentElement.clientWidth
+  const vh = document.documentElement.clientHeight
+  const gap = 8
+  const edge = 8
+  const below = vh - rect.bottom - gap - edge
+  const above = rect.top - gap - edge
+  menu.style.maxHeight = `${Math.max(260, Math.min(440, Math.max(below, above)))}px`
+  const left = Math.max(edge, Math.min(rect.left, vw - menu.offsetWidth - edge))
+  const top = menu.offsetHeight <= below || below >= above ? rect.bottom + gap : rect.top - gap - menu.offsetHeight
+  menu.style.left = `${left}px`
+  menu.style.top = `${Math.max(edge, top)}px`
+  menu.dataset.positioned = ''
+}
+
+async function openMenu() {
+  const menu = popupRef.value
+  if (!menu) return
   draftFrom.value = props.from
   draftTo.value = props.to
   activePreset.value = -1
   month.value = (props.to || props.from || todayShanghai()).slice(0, 7)
+  if (typeof menu.showPopover === 'function') menu.showPopover()
   open.value = true
+  await nextTick()
+  positionMenu()
+}
+
+function closeMenu() {
+  const menu = popupRef.value
+  if (!menu) return
+  if (typeof menu.hidePopover === 'function' && menu.matches(':popover-open')) menu.hidePopover()
+  open.value = false
+  delete menu.dataset.positioned
 }
 
 function pickPreset(index: number) {
@@ -130,43 +159,81 @@ function clear() {
   draftFrom.value = ''
   draftTo.value = ''
   activePreset.value = -1
-  open.value = false
+  closeMenu()
+  triggerRef.value?.focus({ preventScroll: true })
   emit('change', { from: '', to: '' })
 }
 
 function apply() {
   if (!draftFrom.value || !draftTo.value) return
-  open.value = false
+  closeMenu()
+  triggerRef.value?.focus({ preventScroll: true })
   emit('change', { from: draftFrom.value, to: draftTo.value })
 }
 
-function onPointerDown(event: PointerEvent) {
-  if (open.value && rootRef.value && !rootRef.value.contains(event.target as Node)) {
-    open.value = false
+let wasOpenOnPointerDown = false
+function onTriggerPointerDown() {
+  wasOpenOnPointerDown = Boolean(popupRef.value?.matches(':popover-open'))
+}
+
+function onTriggerClick() {
+  if (wasOpenOnPointerDown) {
+    wasOpenOnPointerDown = false
+    closeMenu()
+    return
+  }
+  if (open.value) closeMenu()
+  else void openMenu()
+}
+
+function onTriggerKeyDown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && open.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    closeMenu()
+  } else if ((event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') && !open.value) {
+    event.preventDefault()
+    void openMenu()
   }
 }
 
-function onKeyDown(event: KeyboardEvent) {
-  if (open.value && event.key === 'Escape') {
-    event.stopPropagation()
+function onToggle(event: ToggleEvent) {
+  if (event.newState === 'closed') {
     open.value = false
+    if (popupRef.value) delete popupRef.value.dataset.positioned
   }
+}
+
+function onDocumentPointerDown(event: PointerEvent) {
+  if (!open.value) return
+  const target = event.target as Node | null
+  if (triggerRef.value?.contains(target) || popupRef.value?.contains(target)) return
+  closeMenu()
+}
+
+function onDocumentScroll(event: Event) {
+  if (!open.value) return
+  if (event.target instanceof Node && popupRef.value?.contains(event.target)) return
+  closeMenu()
 }
 
 onMounted(() => {
-  document.addEventListener('pointerdown', onPointerDown)
-  document.addEventListener('keydown', onKeyDown)
+  document.addEventListener('pointerdown', onDocumentPointerDown)
+  document.addEventListener('scroll', onDocumentScroll, true)
+  window.addEventListener('resize', closeMenu)
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', onPointerDown)
-  document.removeEventListener('keydown', onKeyDown)
+  document.removeEventListener('pointerdown', onDocumentPointerDown)
+  document.removeEventListener('scroll', onDocumentScroll, true)
+  window.removeEventListener('resize', closeMenu)
 })
 </script>
 
 <template>
-  <div ref="rootRef" :id="id" class="report-range">
+  <div :id="id" class="report-range">
     <button
+      ref="triggerRef"
       type="button"
       class="report-range-button"
       :data-active="Boolean(label)"
@@ -174,18 +241,23 @@ onBeforeUnmount(() => {
       :aria-expanded="open"
       :aria-controls="`${id}-calendar`"
       :aria-label="label ? `${placeholder} ${label}` : placeholder"
-      @click="toggleOpen"
+      @pointerdown="onTriggerPointerDown"
+      @click.prevent.stop="onTriggerClick"
+      @keydown="onTriggerKeyDown"
     >
       <UiIcon name="cal" />
       <span>{{ label || placeholder }}</span>
     </button>
 
     <div
-      v-if="open"
+      ref="popupRef"
       :id="`${id}-calendar`"
-      class="report-calendar"
+      class="dropdown-popup report-calendar"
+      popover="auto"
       role="dialog"
       :aria-label="placeholder"
+      @toggle="onToggle"
+      @keydown.escape.stop.prevent="closeMenu(); triggerRef?.focus({ preventScroll: true })"
     >
       <div class="calendar-presets" aria-label="快捷日期">
         <button

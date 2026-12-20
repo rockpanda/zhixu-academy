@@ -9,6 +9,7 @@ import { chapterFromResource, createDraft, editingDepartments, validateDraft } f
 import { captureFrame } from '../domain/videoFrame'
 import { useSessionStore } from '../stores/session'
 import ChapterPreview from '../components/ChapterPreview.vue'
+import CourseCard from '../components/CourseCard.vue'
 import CourseCover from '../components/CourseCover.vue'
 import CoverEditor from '../components/CoverEditor.vue'
 import EmptyState from '../components/EmptyState.vue'
@@ -284,74 +285,91 @@ function updateCover(id: string | undefined) {
 
       <form @submit.prevent="step < 2 ? next() : save(true)">
         <template v-if="step === 0">
-          <div class="formgrid">
-            <UiField label="课程名称">
-              <input v-model="draft.title" maxlength="60" placeholder="输入课程名称（也可下一步传课件后自动带出）" />
-            </UiField>
-            <UiField label="主讲人">
-              <input v-model="draft.author" maxlength="30" />
-            </UiField>
-            <UiField label="课程分类">
-              <UiSelect
-                v-model="draft.category"
-                aria-label="课程分类"
-                :options="snapshot.subjects.map(name => ({ value: name, label: name }))"
-              />
-            </UiField>
-            <UiField label="发布部门">
-              <UiSelect
-                v-model="draft.dept"
-                aria-label="发布部门"
-                :disabled="departments.length <= 1"
-                :options="departments.map(name => ({ value: name, label: name }))"
-              />
-            </UiField>
-            <UiField label="课程可见范围">
-              <UiSelect
-                v-model="draft.visible"
-                aria-label="课程可见范围"
-                :options="[
-                  { value: '全公司', label: '全公司' },
-                  ...snapshot.depts.map(dept => ({ value: dept, label: dept })),
-                ]"
-              />
-            </UiField>
+          <div class="editor-overview-grid">
+            <div class="editor-overview-fields">
+              <div class="formgrid">
+                <UiField label="课程名称">
+                  <input v-model="draft.title" maxlength="60" placeholder="输入课程名称（也可下一步传课件后自动带出）" />
+                </UiField>
+                <UiField label="主讲人">
+                  <input v-model="draft.author" maxlength="30" />
+                </UiField>
+                <UiField label="课程分类">
+                  <UiSelect
+                    v-model="draft.category"
+                    aria-label="课程分类"
+                    :options="snapshot.subjects.map(name => ({ value: name, label: name }))"
+                  />
+                </UiField>
+                <UiField label="发布部门">
+                  <UiSelect
+                    v-model="draft.dept"
+                    aria-label="发布部门"
+                    :disabled="departments.length <= 1"
+                    :options="departments.map(name => ({ value: name, label: name }))"
+                  />
+                </UiField>
+                <UiField label="课程可见范围">
+                  <UiSelect
+                    v-model="draft.visible"
+                    aria-label="课程可见范围"
+                    :options="[
+                      { value: '全公司', label: '全公司' },
+                      ...snapshot.depts.map(dept => ({ value: dept, label: dept })),
+                    ]"
+                  />
+                </UiField>
+              </div>
+
+              <UiField label="课程简介">
+                <textarea v-model="draft.intro" maxlength="600" placeholder="选填：说明适用对象、学习目标等" />
+              </UiField>
+
+              <fieldset v-if="snapshot.tags.length" class="permission-options choice-grid">
+                <legend>课程标签</legend>
+                <div class="choice-grid-options">
+                  <UiCheck
+                    v-for="tag in snapshot.tags"
+                    :key="tag"
+                    :label="tag"
+                    :model-value="!!draft.tags?.includes(tag)"
+                    permission
+                    @update:model-value="toggleTag(tag, $event)"
+                  />
+                </div>
+              </fieldset>
+
+              <fieldset class="editor-rule-group">
+                <legend>学习与展示设置</legend>
+                <div class="editor-rule-toggles">
+                  <UiCheck
+                    label="允许学员下载视频"
+                    :model-value="!!draft.download"
+                    @update:model-value="draft.download = $event"
+                  />
+                  <UiCheck
+                    v-if="canPublish"
+                    label="设为首页精选"
+                    :model-value="!!draft.featured"
+                    @update:model-value="draft.featured = $event"
+                  />
+                </div>
+              </fieldset>
+            </div>
+
+            <aside class="editor-live-aside" aria-label="课程卡片实时预览">
+              <p class="editor-live-label">学员端卡片预览</p>
+              <div class="course course-tile editor-live-card">
+                <CourseCard
+                  :course="{ ...draft, title: draft.title.trim() || '未命名课程' }"
+                  :state="snapshot.state"
+                  :context="draft.dept"
+                  featured
+                />
+              </div>
+              <p class="footnote">填写名称、分类与勾选首页精选后，可在此直接确认学员端卡片效果。</p>
+            </aside>
           </div>
-
-          <UiField label="课程简介">
-            <textarea v-model="draft.intro" maxlength="600" placeholder="选填：说明适用对象、学习目标等" />
-          </UiField>
-
-          <fieldset v-if="snapshot.tags.length" class="permission-options choice-grid">
-            <legend>课程标签</legend>
-            <div class="choice-grid-options">
-              <UiCheck
-                v-for="tag in snapshot.tags"
-                :key="tag"
-                :label="tag"
-                :model-value="!!draft.tags?.includes(tag)"
-                permission
-                @update:model-value="toggleTag(tag, $event)"
-              />
-            </div>
-          </fieldset>
-
-          <fieldset class="editor-rule-group">
-            <legend>学习与展示设置</legend>
-            <div class="editor-rule-toggles">
-              <UiCheck
-                label="允许学员下载视频"
-                :model-value="!!draft.download"
-                @update:model-value="draft.download = $event"
-              />
-              <UiCheck
-                v-if="canPublish"
-                label="设为首页精选"
-                :model-value="!!draft.featured"
-                @update:model-value="draft.featured = $event"
-              />
-            </div>
-          </fieldset>
         </template>
 
         <template v-else-if="step === 1">

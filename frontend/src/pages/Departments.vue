@@ -5,7 +5,6 @@ import { useSessionStore } from '../stores/session'
 import PageHeader from '../components/PageHeader.vue'
 import UiButton from '../components/UiButton.vue'
 import CatalogEditor from '../components/CatalogEditor.vue'
-import UiRowActions from '../components/UiRowActions.vue'
 import UiBanner from '../components/UiBanner.vue'
 import UiPagination from '../components/UiPagination.vue'
 import EmptyState from '../components/EmptyState.vue'
@@ -27,7 +26,7 @@ async function saved(){action.value=null;success.value='部门已更新。';awai
   <section class="panel pad accounts-panel">
     <div class="sec-title"><h2>部门列表 <span class="count">{{ rows.length }}</span></h2></div>
     <div v-if="rows.length" class="tablewrap"><table><thead><tr><th>部门</th><th>账号</th><th>课程</th><th>操作</th></tr></thead><tbody>
-      <tr v-for="row in pageRows" :key="row.name"><td><strong>{{ row.name }}</strong></td><td>{{ row.accounts }}</td><td>{{ row.courses }}</td><td><UiRowActions :label="row.name"><UiButton icon="edit" :disabled="!!session.error" @click="open('rename', row.name)">改名</UiButton><UiButton icon="trash" danger :disabled="!!session.error" @click="open('delete', row.name)">删除</UiButton></UiRowActions></td></tr>
+      <tr v-for="row in pageRows" :key="row.name"><td><strong>{{ row.name }}</strong></td><td>{{ row.accounts }}</td><td>{{ row.courses }}</td><td><div class="table-inline-actions"><UiButton icon="edit" :disabled="!!session.error" @click="open('rename', row.name)">改名</UiButton><UiButton class="btn-danger-ghost" icon="trash" :disabled="!!session.error" @click="open('delete', row.name)">删除</UiButton></div></td></tr>
     </tbody></table></div>
     <EmptyState v-else message="暂无部门。" />
     <UiPagination :page="page" :total="rows.length" :page-size="12" @change="page = $event" />

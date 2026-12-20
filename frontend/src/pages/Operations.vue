@@ -14,7 +14,6 @@ import UiDialog from '../components/UiDialog.vue'
 import UiDialogFooter from '../components/UiDialogFooter.vue'
 import UiField from '../components/UiField.vue'
 import UiPagination from '../components/UiPagination.vue'
-import UiRowActions from '../components/UiRowActions.vue'
 import UiSelect from '../components/UiSelect.vue'
 
 const session = useSessionStore()
@@ -137,10 +136,10 @@ async function submit() {
                 </UiCell>
                 <UiCell label="更新时间">{{ item.updated }}</UiCell>
                 <UiCell>
-                  <UiRowActions :label="item.title">
+                  <div class="table-inline-actions">
                     <UiButton icon="edit" @click="openEdit(item)">编辑</UiButton>
-                    <UiButton icon="trash" danger @click="openRemove(item)">删除</UiButton>
-                  </UiRowActions>
+                    <UiButton class="btn-danger-ghost" icon="trash" @click="openRemove(item)">删除</UiButton>
+                  </div>
                 </UiCell>
               </tr>
             </tbody>

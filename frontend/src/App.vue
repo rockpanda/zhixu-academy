@@ -18,6 +18,27 @@ const user = computed(() => session.snapshot?.user)
 const brand = computed(() => session.snapshot?.state.loginCopy?.siteTitle || '知序学堂')
 const brandLogo = computed(() => session.snapshot?.state.brandLogo || session.snapshot?.state.loginCopy?.hasLogo ? (session.snapshot?.state.loginCopy?.revision || session.snapshot?.state.brandLogo || 1) : 0)
 const allowed = computed(() => session.snapshot && canAccessRoute(session.snapshot, String(route.name)))
+const breadcrumbs = computed(() => {
+  const mgmt = Boolean(route.meta.management)
+  const rootLabel = mgmt ? '管理后台' : '学习空间'
+  const rootRoute = mgmt && session.snapshot && canAccessRoute(session.snapshot, 'admin-home') ? 'admin-home' : 'home'
+  const name = String(route.name || '')
+  const currentTitle = String(route.meta.title || '')
+  const list: { label: string; to?: string }[] = [{ label: rootLabel, to: rootRoute }]
+  if (name === 'course-detail' || name === 'learn') {
+    list.push({ label: '课程中心', to: 'courses' })
+  } else if (name === 'admin-course-detail' || name === 'course-editor' || name === 'catalog-settings') {
+    list.push({ label: '课程管理', to: 'editor' })
+  } else if (name === 'task-detail') {
+    list.push({ label: '任务管理', to: 'assign' })
+  }
+  if (currentTitle && name !== 'home' && name !== 'admin-home' && name !== 'root' && currentTitle !== '课程管理') {
+    list.push({ label: currentTitle })
+  } else if (name === 'catalog-settings') {
+    list.push({ label: route.params.kind === 'tag' ? '课程标签' : '课程分类' })
+  }
+  return list
+})
 const viewport = window.matchMedia('(max-width: 800px)')
 const mobile = ref(viewport.matches)
 const mobileOpen = ref(false)
@@ -93,7 +114,7 @@ onBeforeUnmount(() => {
       </aside>
       <div class="area" :inert="mobile && mobileOpen">
         <header class="topbar">
-          <div class="crumb"><button type="button" class="iconbtn nav-toggle" aria-controls="primary-sidebar" :aria-expanded="mobile ? mobileOpen : !collapsed" :aria-label="(mobile ? mobileOpen : !collapsed) ? '收起导航' : '打开导航'" @click="toggleNavigation"><span class="desktop-nav-icon"><UiIcon name="sidebar" /></span><span class="mobile-nav-icon"><UiIcon name="menu" /></span></button><span class="workspace-label">{{ route.meta.management ? '管理后台' : '学习空间' }}</span></div>
+          <div class="crumb"><button type="button" class="iconbtn nav-toggle" aria-controls="primary-sidebar" :aria-expanded="mobile ? mobileOpen : !collapsed" :aria-label="(mobile ? mobileOpen : !collapsed) ? '收起导航' : '打开导航'" @click="toggleNavigation"><span class="desktop-nav-icon"><UiIcon name="sidebar" /></span><span class="mobile-nav-icon"><UiIcon name="menu" /></span></button><nav class="topbar-breadcrumb" aria-label="页面位置"><template v-for="(crumb, index) in breadcrumbs" :key="crumb.label"><span v-if="index > 0" class="crumb-sep" aria-hidden="true">/</span><RouterLink v-if="crumb.to && index < breadcrumbs.length - 1" class="crumb-link" :to="{ name: crumb.to }">{{ crumb.label }}</RouterLink><span v-else class="workspace-label">{{ crumb.label }}</span></template></nav></div>
           <div class="topactions"><form class="globalsearch filter-query" id="global-form" @submit.prevent="submitGlobalSearch"><UiIcon name="search" /><input ref="globalSearchRef" v-model="globalQuery" type="search" aria-label="全局搜索课程" placeholder="搜索课程、讲师…" autocomplete="off" /><kbd aria-hidden="true">{{ searchShortcutText }}</kbd></form><RouterLink class="iconbtn" :to="{ name: 'notifications' }" :aria-label="`通知中心，${session.unread}条未读`"><UiIcon name="bell" /><i v-if="session.unread" class="notice-dot" /></RouterLink><span class="topdivider" /><form ref="logoutFormRef" method="post" action="/logout" @submit.prevent="handleLogout"><button class="iconbtn" aria-label="退出登录" type="submit"><UiIcon name="logout" /></button></form></div>
         </header>
         <main id="main" class="content" tabindex="-1">

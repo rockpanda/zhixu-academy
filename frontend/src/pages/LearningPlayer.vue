@@ -326,7 +326,8 @@ onBeforeUnmount(() => {
     <UiBanner v-if="syncError" tone="danger">{{ syncError }}</UiBanner>
     <UiBanner v-else-if="completionNotice">{{ completionNotice }}</UiBanner>
 
-    <div class="learnlayout">
+    <div class="learn-workspace">
+      <div class="learnlayout">
       <aside id="learnlist" class="panel pad learnlist" :class="{ expanded: catalogExpanded }">
         <h2>章节目录</h2>
         <span class="footnote learn-course-progress-label">课程总进度</span>
@@ -414,12 +415,13 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <LearningTools
-      :course="course"
-      :chapter="chapter"
-      :state="snapshot.state"
-      @note-saved="handleNoteSaved"
-    />
+      <LearningTools
+        :course="course"
+        :chapter="chapter"
+        :state="snapshot.state"
+        @note-saved="handleNoteSaved"
+      />
+    </div>
 
     <QuizDialog v-if="showQuiz" :course="course.id" @close="showQuiz = false" />
   </template>

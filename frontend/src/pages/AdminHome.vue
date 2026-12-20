@@ -119,6 +119,28 @@ const activeAccountsCount = computed(
   () => snapshot.value?.state.accounts?.filter(account => account.status === 'active').length || 0,
 )
 const publishedCoursesCount = computed(() => managedCourses.value.filter(course => course.status === '已发布').length)
+const totalShortcutCount = computed(() => shortcutGroups.value.reduce((sum, group) => sum + group.items.length, 0))
+const singleShortcutGroup = computed(() => shortcutGroups.value.length === 1)
+const shortcutColumns = computed(() => {
+  const groups = shortcutGroups.value
+  if (groups.length >= 3) return [[groups[0]], groups.slice(1)]
+  return groups.map(group => [group])
+})
+
+function shortcutMeta(route: string): string {
+  const state = snapshot.value?.state
+  if (!state) return ''
+  if (route === 'editor') return `${publishedCoursesCount.value} 门已发布`
+  if (route === 'assign') return `${tasks.value.length} 项任务`
+  if (route === 'reports' && report.value) return `${report.value.ps.length} 位学员`
+  if (route === 'path-admin' && Array.isArray(state.managedPaths)) return `${state.managedPaths.length} 条路径`
+  if (route === 'operations' && Array.isArray(state.announcements)) return `${state.announcements.length} 条公告`
+  if (route === 'departments' && Array.isArray(snapshot.value?.depts)) return `${snapshot.value.depts.length} 个部门`
+  if (route === 'users' && state.accounts) return `${activeAccountsCount.value} 个启用账号`
+  if (route === 'roles' && Array.isArray(state.rolePolicies)) return `${state.rolePolicies.length} 类角色`
+  if (route === 'dingtalk' && state.dingtalkSso) return '已开启 SSO'
+  return ''
+}
 
 function unfinishedCount(taskId: string): number {
   const task = overdueTasks.value.find(item => item.id === taskId)
@@ -256,20 +278,36 @@ async function handleAssigned(message: string) {
       </div>
 
       <section v-if="shortcutGroups.length" class="panel pad overview-shortcuts">
-        <div class="sec-title"><h2>管理入口</h2></div>
-        <div class="overview-groups">
-          <div v-for="group in shortcutGroups" :key="group.title">
-            <h3>{{ group.title }}</h3>
-            <RouterLink
-              v-for="item in group.items"
-              :key="item.route"
-              :to="{ name: item.route }"
-            >
-              <UiIcon :name="item.icon" />
-              <span>{{ item.title }}</span>
-              <small v-if="item.route === 'users' && snapshot.state.accounts">{{ activeAccountsCount }} 个启用账号</small>
-              <small v-else-if="item.route === 'editor'">{{ publishedCoursesCount }} 门已发布</small>
-            </RouterLink>
+        <div class="sec-title">
+          <h2>管理入口</h2>
+          <span class="shortcuts-summary">{{ totalShortcutCount }} 项功能</span>
+        </div>
+
+        <div class="overview-groups" :class="{ 'is-single': singleShortcutGroup }">
+          <div v-for="(column, columnIndex) in shortcutColumns" :key="columnIndex" class="overview-group-column">
+            <div v-for="group in column" :key="group.title" class="overview-group-card">
+              <div class="overview-group-head">
+                <h3>{{ group.title }}</h3>
+                <span class="overview-group-count">{{ group.items.length }}</span>
+              </div>
+              <div class="overview-group-links">
+                <RouterLink
+                  v-for="item in group.items"
+                  :key="item.route"
+                  class="overview-shortcut-link"
+                  :to="{ name: item.route }"
+                >
+                  <span class="shortcut-icon-badge" aria-hidden="true">
+                    <UiIcon :name="item.icon" />
+                  </span>
+                  <span class="shortcut-title">{{ item.title }}</span>
+                  <span class="shortcut-meta">
+                    <small v-if="shortcutMeta(item.route)" class="shortcut-badge">{{ shortcutMeta(item.route) }}</small>
+                    <UiIcon name="chevr" class="shortcut-chevron" />
+                  </span>
+                </RouterLink>
+              </div>
+            </div>
           </div>
         </div>
       </section>

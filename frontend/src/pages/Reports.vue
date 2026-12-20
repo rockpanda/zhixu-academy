@@ -29,7 +29,6 @@ const filters = reactive({
   reportFrom: '',
   reportTo: '',
 })
-const showAdvanced = ref(false)
 const activeTab = ref<ReportTab>('部门汇总')
 const reportPage = ref(1)
 const deptPage = ref(1)
@@ -143,7 +142,6 @@ watch([filters, activeTab], () => {
 
 function resetFilters() {
   Object.assign(filters, { reportDept: '', reportCourse: '', reportTask: '', reportFrom: '', reportTo: '' })
-  showAdvanced.value = false
 }
 
 function removeTag(key: 'reportDept' | 'reportCourse' | 'reportTask' | 'date') {
@@ -162,7 +160,7 @@ function removeTag(key: 'reportDept' | 'reportCourse' | 'reportTask' | 'date') {
 
     <div class="panel filterbar report-filterbar" role="group" aria-label="报表筛选">
       <div class="report-filter-main">
-        <div class="filter-options">
+        <div class="report-filter-controls">
           <UiSelect
             v-model="filters.reportDept"
             aria-label="报表部门"
@@ -172,47 +170,35 @@ function removeTag(key: 'reportDept' | 'reportCourse' | 'reportTask' | 'date') {
               ...departments.map(dept => ({ value: dept, label: dept })),
             ]"
           />
+          <UiSelect
+            v-model="filters.reportCourse"
+            aria-label="报表课程"
+            :active="Boolean(filters.reportCourse)"
+            :options="[
+              { value: '', label: '全部课程' },
+              ...courses.map(course => ({ value: course.id, label: course.title })),
+            ]"
+          />
+          <UiSelect
+            v-model="filters.reportTask"
+            aria-label="报表任务"
+            :active="Boolean(filters.reportTask)"
+            :options="[
+              { value: '', label: '全部任务' },
+              ...availableTasks.map(task => ({ value: task.id, label: `${assignmentTitle(task, courses)} · ${task.due}` })),
+            ]"
+          />
+          <UiDateRange
+            id="report-range"
+            :from="filters.reportFrom"
+            :to="filters.reportTo"
+            @change="filters.reportFrom = $event.from; filters.reportTo = $event.to"
+          />
         </div>
-        <UiDateRange
-          id="report-range"
-          :from="filters.reportFrom"
-          :to="filters.reportTo"
-          @change="filters.reportFrom = $event.from; filters.reportTo = $event.to"
-        />
-        <button
-          type="button"
-          class="btn"
-          :aria-expanded="showAdvanced"
-          aria-controls="report-advanced"
-          @click="showAdvanced = !showAdvanced"
-        >
-          <UiIcon name="filter" />更多筛选
-        </button>
         <div class="report-toolbar-actions">
           <button v-if="activeTags.length" type="button" class="linkbtn" @click="resetFilters">重置</button>
           <a class="btn primary" :href="exportUrl"><UiIcon name="download" />导出 Excel</a>
         </div>
-      </div>
-
-      <div id="report-advanced" class="filter-options" :hidden="!showAdvanced">
-        <UiSelect
-          v-model="filters.reportCourse"
-          aria-label="报表课程"
-          :active="Boolean(filters.reportCourse)"
-          :options="[
-            { value: '', label: '全部课程' },
-            ...courses.map(course => ({ value: course.id, label: course.title })),
-          ]"
-        />
-        <UiSelect
-          v-model="filters.reportTask"
-          aria-label="报表任务"
-          :active="Boolean(filters.reportTask)"
-          :options="[
-            { value: '', label: '全部任务' },
-            ...availableTasks.map(task => ({ value: task.id, label: `${assignmentTitle(task, courses)} · ${task.due}` })),
-          ]"
-        />
       </div>
       <p class="footnote report-date-hint">日期按章节最近一次学习记录及任务截止日期筛选。</p>
     </div>
