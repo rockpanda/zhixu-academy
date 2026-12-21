@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { navigation, legacyLink, canAccessRoute } from '../src/domain/navigation.ts'
+import { navigation, canAccessRoute } from '../src/domain/navigation.ts'
 import { pageNumbers } from '../src/domain/pagination.ts'
 import type { Snapshot } from '../src/api/types.ts'
 
@@ -9,7 +9,7 @@ const snapshot: Snapshot = {
   state: { permissions: [], notices: [] }, people: [], subjects: [], depts: [], tags: [],
 }
 
-test('navigation only exposes available permissions and keeps unmigrated pages accessible', () => {
+test('navigation exposes only routes allowed for each role', () => {
   const learner = navigation(snapshot).flatMap(group => group.items)
   assert.deepEqual(learner.map(item => item.route), ['home', 'courses', 'my-learning', 'tasks'])
   const trainer = structuredClone(snapshot)
@@ -21,9 +21,8 @@ test('navigation only exposes available permissions and keeps unmigrated pages a
   admin.state.accounts = []
   admin.state.rolePolicies = []
   const items = navigation(admin).flatMap(group => group.items)
-  assert.equal(items.find(item => item.route === 'audit')?.migrated, true)
-  assert.equal(items.find(item => item.route === 'users')?.migrated, true)
-  assert.equal(legacyLink('users'), '/#/users')
+  assert.ok(items.some(item => item.route === 'audit'))
+  assert.ok(items.some(item => item.route === 'users'))
   assert.equal(canAccessRoute(admin, 'roles'), true)
   assert.equal(canAccessRoute(trainer, 'users'), false)
   assert.equal(canAccessRoute(snapshot, 'audit'), false)

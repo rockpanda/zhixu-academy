@@ -22,7 +22,7 @@ test('organization mutations use server-owned revision and catalog contract', as
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ ok: true }))
   await academyApi.saveAccount({ id: 'student', revision: 3, status: 'disabled' })
   await academyApi.saveRole({role:'部门管理员',scope:'department',permissions:['task.assign'],revision:2})
-  await academyApi.saveDepartment('rename', '培训中心', '学习中心')
+  await academyApi.saveCatalog('department', 'rename', '培训中心', '学习中心')
   assert.deepEqual(fetch.mock.calls.map(call => [call.arguments[0], JSON.parse(call.arguments[1].body)]), [
     ['/api/account', {id:'student',revision:3,status:'disabled'}],
     ['/api/role-policy', {role:'部门管理员',scope:'department',permissions:['task.assign'],revision:2}],

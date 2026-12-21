@@ -6,24 +6,24 @@
 
 当前为单机容器试点。应用、转码和通知服务通过 Docker Compose 运行，共用一个持久化数据目录。当前版本见 [VERSION](VERSION)，各版本变更见 [更新日志](CHANGELOG.md)。
 
-## v0.5.0 前端重构开发
+## 前端开发
 
-多 Agent 或开发人员接手前请先阅读 [AGENTS.md](AGENTS.md)、[架构与接口约定](docs/ARCHITECTURE.md) 和 [重构路线与交接](docs/ROADMAP.md)，依据任务状态及共享基线继续开发。
+开发前请阅读 [开发约定](AGENTS.md)、[架构与接口](docs/ARCHITECTURE.md) 和 [项目进度](docs/ROADMAP.md)。
 
-重构分支在 `frontend/` 中维护 Vue 3 / TypeScript / Vite 源码，采用 Vue Router 与 Pinia，沿用现有 `/api/` 接口及 `dist/style.css` 的 Tahoe 主题。目前已完成全部 25 个核心页面的 Vue 源码迁移，覆盖学习首页、课程中心/详情、学习播放与笔记工具、我的学习、学习任务、学习路径、管理概览、课程管理与四步编辑器、课程测验、资源库、任务指派与详情、入职包、学习报表、组织权限、运营管理、个人/全站/钉钉/微信设置、操作日志与通知中心。默认入口 `/` 已切换为 Vue 构建产物（`dist/next/`，同时保留 `/next/` 兼容及 `/legacy` 回退入口）。待完成全量数据库集成回归后统一发布版本。
+Vue 3、TypeScript、Vite、Vue Router 和 Pinia 源码位于 `frontend/`。默认入口为 `/`，兼容 `/next/`。旧版可通过 `/legacy` 访问。两套界面共用后端和 `dist/style.css`，Vue 专用样式位于 `frontend/src/styles/theme.css`。
 
 开发验证需先启动现有后端（默认 `http://127.0.0.1:8765`），然后运行：
 
 ```sh
 cd frontend
-npm install
+npm ci
 npm test
 npm run dev
 ```
 
 访问 `http://127.0.0.1:5173/next/`，使用现有账号登录后打开该地址。若后端地址不同，可在启动前设置 `ACADEMY_BACKEND`。Vite 的代理包含登录、会话、API 及原有页面，开发期仍使用同源的会话和请求来源校验。
 
-运行 `npm run build` 进行类型检查及构建，输出至 `dist/next/`，由原有容器镜像中的静态服务作为默认入口 `/` 提供服务（同时保留 `/next/` 兼容与 `/legacy` 旧版回退入口）。构建后再重建 `academy` 镜像，在 390、1280、1440 像素宽度验收两套页面。重构开发阶段先按 `frontend/package.json` 的固定版本安装，联网生成并核验 `package-lock.json` 后再纳入版本管理。
+运行 `npm run build` 进行类型检查并生成 `dist/next/`。重建 `academy` 镜像后，在 390、1280、1440 像素宽度检查页面。完整回归步骤见[构建、测试与验收](docs/ARCHITECTURE.md#5-构建测试与验收)。
 
 ## 已有部署升级
 

@@ -89,7 +89,7 @@ async function submit() {
         <UiCell><span class="chip" :class="user.status === 'active' ? 'success' : user.status === 'disabled' ? 'amber' : 'neutral'">{{ accountStates[user.status] }}</span></UiCell>
         <UiCell><UiRowActions :label="user.name">
           <template v-if="user.status !== 'removed'"><UiButton icon="edit" :disabled="!!session.error" @click="open('edit', user)">编辑</UiButton>
-            <UiButton v-if="state?.permissions.includes('task.assign') && user.id !== self && user.status === 'active'" :disabled="!!session.error" @click="onboardingUser = { id: user.id, name: user.name }">指派入职包</UiButton>
+            <UiButton v-if="state?.permissions.includes('task.assign') && user.id !== self && user.status === 'active'" icon="book" :disabled="!!session.error" @click="onboardingUser = { id: user.id, name: user.name }">指派入职包</UiButton>
             <UiButton v-if="state?.accountPassword && user.id !== self" icon="shield" :disabled="!!session.error" @click="open('password', user)">重置密码</UiButton>
           </template>
           <UiButton v-if="user.id !== self" :icon="user.status === 'active' ? 'ban' : 'check'" :disabled="!!session.error" @click="open('status', user, user.status === 'active' ? 'disabled' : 'active')">{{ user.status === 'active' ? '停用' : user.status === 'removed' ? '恢复' : '启用' }}</UiButton>

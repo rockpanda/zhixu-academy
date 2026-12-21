@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSessionStore } from './stores/session'
-import { legacyLink, navigation, canAccessRoute } from './domain/navigation'
+import { navigation, canAccessRoute } from './domain/navigation'
 import { shownRoles } from './domain/reports'
 import { flushStudyBeforeLogout } from './domain/study'
 import UiIcon from './components/UiIcon.vue'
@@ -104,10 +104,17 @@ onBeforeUnmount(() => {
         <nav class="side-scroll" aria-label="主导航">
           <template v-for="group in groups" :key="group.title">
             <div class="navgroup" :class="{ admin: group.title !== '学习空间' }"><span>{{ group.title }}</span></div>
-            <template v-for="item in group.items" :key="item.route">
-              <RouterLink v-if="item.migrated" class="navlink" :to="{ name: item.route }" :aria-current="(route.meta.active || route.name) === item.route ? 'page' : undefined" :title="item.title"><span class="navicon"><UiIcon :name="item.icon" /></span><span class="nav-label">{{ item.title }}</span></RouterLink>
-              <a v-else class="navlink" :href="legacyLink(item.route)" :title="item.title"><span class="navicon"><UiIcon :name="item.icon" /></span><span class="nav-label">{{ item.title }}</span></a>
-            </template>
+            <RouterLink
+              v-for="item in group.items"
+              :key="item.route"
+              class="navlink"
+              :to="{ name: item.route }"
+              :aria-current="(route.meta.active || route.name) === item.route ? 'page' : undefined"
+              :title="item.title"
+            >
+              <span class="navicon"><UiIcon :name="item.icon" /></span>
+              <span class="nav-label">{{ item.title }}</span>
+            </RouterLink>
           </template>
         </nav>
         <div class="sidefoot"><RouterLink class="user-box" :to="{ name: 'profile' }" aria-label="个人设置"><span class="avatar"><img v-if="user.profile?.hasAvatar" :src="`/api/profile-avatar?v=${user.profile.revision}`" alt="" /><template v-else>{{ user.name.slice(-1) }}</template></span><span class="user-info"><b>{{ user.name }}</b><small>{{ user.dept }} · {{ shownRoles(user.roles).join('、') }}</small></span></RouterLink></div>

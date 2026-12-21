@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import { todayShanghai } from '../domain/courses'
+import { placeCalendar } from './calendarPosition'
 import UiIcon from './UiIcon.vue'
 
 const props = withDefaults(
@@ -83,17 +84,9 @@ function positionMenu() {
   const trigger = triggerRef.value
   if (!menu || !trigger || !menu.matches(':popover-open')) return
   const rect = trigger.getBoundingClientRect()
-  const vw = document.documentElement.clientWidth
-  const vh = document.documentElement.clientHeight
-  const gap = 6
-  const edge = 8
-  const below = vh - rect.bottom - gap - edge
-  const above = rect.top - gap - edge
-  menu.style.maxHeight = `${Math.max(240, Math.min(380, Math.max(below, above)))}px`
-  const left = Math.max(edge, Math.min(rect.left, vw - menu.offsetWidth - edge))
-  const top = menu.offsetHeight <= below || below >= above ? rect.bottom + gap : rect.top - gap - menu.offsetHeight
+  const { left, top } = placeCalendar(menu, rect, 6, 380)
   menu.style.left = `${left}px`
-  menu.style.top = `${Math.max(edge, top)}px`
+  menu.style.top = `${top}px`
   menu.dataset.positioned = ''
 }
 
@@ -104,7 +97,7 @@ function openMenu() {
   viewMonth.value = (props.modelValue || fallback).slice(0, 7)
   if (typeof menu.showPopover === 'function') menu.showPopover()
   open.value = true
-  positionMenu()
+  void nextTick(positionMenu)
 }
 
 function closeMenu() {
@@ -226,11 +219,11 @@ onBeforeUnmount(() => {
     >
       <div class="calendar-content">
         <div class="calendar-heading">
-          <button type="button" class="iconbtn" aria-label="上个月" @click="viewMonth = shiftMonth(viewMonth, -1); positionMenu()">
+          <button type="button" class="iconbtn" aria-label="上个月" @click="viewMonth = shiftMonth(viewMonth, -1); nextTick(positionMenu)">
             <UiIcon name="left" />
           </button>
           <b>{{ heading }}</b>
-          <button type="button" class="iconbtn" aria-label="下个月" @click="viewMonth = shiftMonth(viewMonth, 1); positionMenu()">
+          <button type="button" class="iconbtn" aria-label="下个月" @click="viewMonth = shiftMonth(viewMonth, 1); nextTick(positionMenu)">
             <UiIcon name="chevr" />
           </button>
         </div>

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type {Course,Snapshot,ResourceItem} from '../src/api/types.ts'
-import {filterCourses,progress,courseTask,catalogCounts,coverSources,managedCourse,legacyCourseLink} from '../src/domain/courses.ts'
+import {filterCourses,progress,courseTask,catalogCounts,coverSources,managedCourse} from '../src/domain/courses.ts'
 import {filterResources,resourceLabel} from '../src/domain/resources.ts'
 import {canAccessRoute} from '../src/domain/navigation.ts'
 const sample:Course={id:'a',title:'云课程',author:'王老师',dept:'培训中心',category:'技术',tags:['云'],intro:'概述',status:'已发布',visible:'全公司',owner:'me',date:'2026-12-18',revision:1,chapters:[{id:'one',kind:'video',title:'视频',duration:100},{id:'two',kind:'slides',title:'课件',slides:[['内容']]}],threshold:90,dwell:2}
@@ -15,7 +15,6 @@ test('catalog preserves learner visibility, task type and partial progress',()=>
  assert.equal(canAccessRoute(snapshot,'course-detail'),true)
  assert.equal(canAccessRoute(snapshot,'learn'),true)
  assert.equal(canAccessRoute(snapshot,'editor'),false)
- assert.equal(legacyCourseLink('learn','a b','/c'),' /#/learn/a%20b/%2Fc'.trim())
 })
 test('scope and category counts use the server snapshot and deduplicate draft references',()=>{
  const admin=structuredClone(snapshot);admin.state.permissions=['course.edit'];admin.state.grants=[{scope:'department',permissions:['course.edit']}];admin.state.managedDepts=['培训中心'];admin.state.catalogKinds=['category','tag'];admin.state.edits={a:{...sample,category:'新分类'}}

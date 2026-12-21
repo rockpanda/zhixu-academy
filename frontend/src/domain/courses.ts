@@ -56,7 +56,6 @@ export function catalogCounts(state: AcademyState, kind: 'category'|'tag', names
   }
   return names.map(name => ({name, count:counts.get(name)||0}))
 }
-export function legacyCourseLink(route: string, ...segments: string[]) { return `/#/${[route,...segments.map(encodeURIComponent)].join('/')}` }
 export function coverSources(state: AcademyState, course: Course) {
   const video = course.chapters.find(chapter => chapter.kind === 'video')
   const slides = course.chapters.find(chapter => chapter.kind === 'slides' && chapter.asset)

@@ -1,13 +1,13 @@
 # 知序学堂架构与开发契约
 
-本文作为 AGENTS.md 的技术参考，描述 v0.5.0 重构分支的实际架构，以及迁移时需遵守的功能契约。功能是否验收通过见 [ROADMAP.md](ROADMAP.md)。
+本文作为 AGENTS.md 的技术参考，描述当前架构和功能契约。功能是否验收通过见 [ROADMAP.md](ROADMAP.md)。
 
 ## 1. 系统结构
 
 ```mermaid
 flowchart TD
-    Browser[浏览器] --> Legacy[既有入口 /]
-    Browser --> Vue[Vue 迁移入口 /next/]
+    Browser[浏览器] --> Legacy[旧版回退 /legacy]
+    Browser --> Vue[Vue 默认入口 / 和兼容入口 /next/]
     Legacy --> API[Python WSGI API]
     Vue --> API
     API --> DB[(PostgreSQL 16)]
@@ -20,8 +20,7 @@ flowchart TD
 
 - 前端选型已确认采用 Vue 3、TypeScript、Vite、Vue Router、Pinia。新代码按照 Vue 模块维护，沿用 Tahoe 主题和现有业务界面布局。
 - 后端采用 Python WSGI（`service/server.py`，生产容器使用 Gunicorn），PostgreSQL 16 持久化数据。媒体转换及通知分别由 worker 进程执行。部署由 Docker Compose 管理。
-- 现有登录、首次改密、会话 Cookie、站内 `/api/` 接口保持兼容。`/next/` 是迁移预览入口，`/` 是现有应用入口，两者共用会话及数据库。
-- 功能迁移逐页切换。未迁移的路由使用原入口，已迁移页面应使用 Vue 路由互链。最终切换需整套流程验收通过。
+- 现有登录、首次改密、会话 Cookie、站内 `/api/` 接口保持兼容。Vue 与旧版共用会话及数据库。新页面使用 Vue Router 命名路由，菜单与访问规则由 `domain/navigation.ts` 统一维护。
 
 ## 2. 代码目录与职责
 
@@ -63,11 +62,11 @@ flowchart TD
 - 学习进度是高风险迁移模块。先阅读 `dist/learner.js` 的 `mountLearning`、`dist/server-client.js` 的 `beginStudy` / `flushStudy` / `queueStudyWrite` 以及 `service/model.py` 的 `study_target` / `start_study` / `progress`。保留学习时钟、课程版本、章节绑定、可见性、有效观看范围、课件逐页停留、失败重试及服务端确认完成的逻辑。切换章节前完成前一章节的队列写入，不能让不同章节的时钟与进度写入交叉失序。
 - 任务指派用现有批量预览及提交接口；重复指派、人员和课程范围、任务逾期及补充测验要求均保持原语义。报表和导出沿用同一统计口径。
 
-## 4. Vue 迁移方法
+## 4. Vue 页面维护
 
 1. 阅读旧入口与现有测试，列出功能、许可状态、失败重试、边界和交互。先明确复用的 API 与组件。
 2. 独立领域逻辑放在 `domain/`，类型放在 `api/types.ts`。请求走共享 API 客户端；页面负责编排，复用 `components/` 中的标准控件。
-3. 路由注册及菜单入口同时更新，检查不同角色在直接访问 URL 时的授权逻辑。未完成的复杂功能维持已有路由入口，避免切断用户工作流。
+3. 路由注册及菜单入口同时更新，检查不同角色在直接访问 URL 时的授权逻辑。
 4. 执行下面的验证清单，并在路线图登记状态。达到验收条件后由集成者处理合并和发布。
 
 ## 5. 构建、测试与验收
@@ -94,7 +93,7 @@ python3 -m unittest discover -s tests -p 'test_assessment_certificates.py' -q
 
 完整接口回归需独立 PostgreSQL 16 测试库及 `requirements-container.txt` 依赖。参考 README，将 `DATABASE_URL` 指向测试库后执行 `python3 -m unittest discover -s tests -q`。该步骤与实际数据备份和恢复演练均以 [试点说明](../试点说明.md) 为准。
 
-Mac 本地重构预览：
+Mac 本地预览：
 
 ```sh
 ./scripts/preview-refactor.command

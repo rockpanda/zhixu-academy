@@ -67,10 +67,6 @@ export const academyApi = {
   featureCourse: (item: { id: string; revision: number; featured: boolean }) => command<{ ok: boolean }>('feature-course', item),
   organizeCourse: (operation: 'pin' | 'unpin' | 'delete' | 'restore' | 'purge', item: { id: string; revision: number }) =>
     command<{ ok: boolean }>('course-organize', { operation, items: [item], ...(operation === 'purge' ? { confirm: true } : {}) }),
-  saveDepartment: (action: 'create' | 'rename' | 'delete', old: string, name: string) =>
-    command<{ ok: boolean }>('catalog', { kind: 'department', action, old, name }),
-  departmentReferences: (name: string, signal?: AbortSignal) =>
-    requestJson<CatalogReference[]>(`/api/catalog-references?kind=department&name=${encodeURIComponent(name)}`, { signal }),
   snapshot: () => requestJson<Snapshot>('/api/state'),
   audit: (page: number, signal?: AbortSignal) =>
     requestJson<Page<AuditEvent>>(`/api/audit?page=${page}`, { signal }),

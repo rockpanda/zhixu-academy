@@ -1,5 +1,5 @@
 import type { AcademyState, ChapterRecord, Course, LearningTask, Snapshot } from '../api/types.ts'
-import { canLearn, fraction, hasActivity, managedCourse, progress, record, todayShanghai } from './courses.ts'
+import { canLearn, fraction, hasActivity, managedCourse, record, todayShanghai } from './courses.ts'
 import { daysUntilDue, taskDoneForPerson, taskOpen } from './tasks.ts'
 
 export interface ReportFilters {

@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { departmentRows } from '../domain/organization'
 import { useSessionStore } from '../stores/session'
+import UiCell from '../components/UiCell.vue'
 import PageHeader from '../components/PageHeader.vue'
 import UiButton from '../components/UiButton.vue'
 import CatalogEditor from '../components/CatalogEditor.vue'
@@ -25,8 +26,8 @@ async function saved(){action.value=null;success.value='部门已更新。';awai
   <UiBanner v-if="success">{{ success }}</UiBanner>
   <section class="panel pad accounts-panel">
     <div class="sec-title"><h2>部门列表 <span class="count">{{ rows.length }}</span></h2></div>
-    <div v-if="rows.length" class="tablewrap"><table><thead><tr><th>部门</th><th>账号</th><th>课程</th><th>操作</th></tr></thead><tbody>
-      <tr v-for="row in pageRows" :key="row.name"><td><strong>{{ row.name }}</strong></td><td>{{ row.accounts }}</td><td>{{ row.courses }}</td><td><div class="table-inline-actions"><UiButton icon="edit" :disabled="!!session.error" @click="open('rename', row.name)">改名</UiButton><UiButton class="btn-danger-ghost" icon="trash" :disabled="!!session.error" @click="open('delete', row.name)">删除</UiButton></div></td></tr>
+    <div v-if="rows.length" class="tablewrap"><table class="mobile-table catalog-table" role="table"><thead><tr><th>部门</th><th>账号</th><th>课程</th><th>操作</th></tr></thead><tbody>
+      <tr v-for="row in pageRows" :key="row.name"><UiCell><strong>{{ row.name }}</strong></UiCell><UiCell label="账号">{{ row.accounts }}</UiCell><UiCell label="课程">{{ row.courses }}</UiCell><UiCell><div class="table-inline-actions"><UiButton icon="edit" :disabled="!!session.error" @click="open('rename', row.name)">改名</UiButton><UiButton class="btn-danger-ghost" icon="trash" :disabled="!!session.error" @click="open('delete', row.name)">删除</UiButton></div></UiCell></tr>
     </tbody></table></div>
     <EmptyState v-else message="暂无部门。" />
     <UiPagination :page="page" :total="rows.length" :page-size="12" @change="page = $event" />

@@ -686,6 +686,7 @@ input[type="radio"]:disabled {
 }
 
 .site-select-option {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -728,8 +729,8 @@ input[type="radio"]:disabled {
   color: var(--ink);
 }
 
-.site-select-option[aria-selected="true"]:is([data-highlighted], :hover) {
-  background: #ffe6d5;
+.site-select-menu:not(.is-video-menu) .site-select-option[aria-selected="true"]:is([data-highlighted], :hover) {
+  background: var(--pale);
   color: var(--accent-text);
 }
 
@@ -923,6 +924,7 @@ input[type="radio"]:disabled {
 }
 
 .site-date-menu {
+  overflow-y: auto;
   padding: 0;
   border-radius: 14px;
 }
@@ -1085,13 +1087,15 @@ dialog::backdrop {
   font-size: 17px;
   font-weight: 650;
   letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
 }
 
 .dialogbody {
+  --dialog-gutter: 22px;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 18px 22px 22px;
+  padding: 18px var(--dialog-gutter) var(--dialog-gutter);
   overscroll-behavior: contain;
 }
 
@@ -1101,6 +1105,87 @@ dialog::backdrop {
   border-top: 1px solid var(--line-soft);
   justify-content: flex-end;
   gap: 8px;
+}
+
+.dialogtitle .iconbtn {
+  flex: none;
+}
+
+.dialogbody form:first-child > .field:first-child,
+.dialogbody form > .formgrid:first-child {
+  margin-top: 0;
+}
+
+.dialogbody .formgrid {
+  row-gap: 14px;
+  margin-block: 14px;
+}
+
+.dialogbody .formgrid > .field,
+.catalog-filter-fields > .field {
+  min-width: 0;
+  margin: 0;
+}
+
+.catalog-filter-menu .catalog-filter-fields {
+  gap: 12px;
+  padding: 14px;
+}
+
+dialog .permission-options.choice-grid {
+  max-height: none;
+  overflow: visible;
+}
+
+dialog .choice-grid-options {
+  grid-template-columns: repeat(auto-fit, minmax(min(128px, 100%), 1fr));
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+/* Keep the actions within reach on tall forms. Short windows need the full scroll area. */
+@media (min-height: 520px) {
+  .dialogbody:has(> form > .ui-dialog-footer) {
+    padding-bottom: 0;
+    scroll-padding-bottom: 112px;
+  }
+
+  .dialogbody > form > .ui-dialog-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    flex-wrap: wrap;
+    margin: 16px calc(-1 * var(--dialog-gutter)) 0;
+    padding: 12px var(--dialog-gutter) 16px;
+    background: rgba(255, 255, 255, .94);
+    backdrop-filter: blur(20px);
+  }
+}
+
+@media (max-width: 600px) {
+  .dialogtitle {
+    padding: 10px 16px;
+  }
+
+  .dialogbody {
+    --dialog-gutter: 16px;
+    padding-top: 14px;
+  }
+
+  .dialogbody .ui-dialog-footer .btn {
+    min-height: 38px;
+    padding-inline: 12px;
+  }
+
+  .dialogbody .batch-actions .ui-dialog-summary {
+    flex-basis: 100%;
+    margin: 0;
+  }
+
+  .site-select-menu .site-select-option,
+  .row-action-menu.dropdown-popup > .btn {
+    min-height: 40px;
+  }
 }
 
 /* Unified Choice Picker Cards (.batch-choices, Onboarding, LearningPaths) */
@@ -1160,7 +1245,7 @@ dialog::backdrop {
 .batch-choices-card {
   display: flex;
   flex-direction: column;
-  height: 214px;
+  max-height: 214px;
   border: 1px solid var(--control-border);
   border-radius: 11px;
   background: #ffffff;
@@ -2170,36 +2255,26 @@ dialog::backdrop {
 }
 
 .task-filterbar .task-filter-controls {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr)) minmax(210px, 1.2fr);
   align-items: center;
   gap: 10px;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
 }
 
+.task-filterbar .task-filter-controls > :is(.task-search, .site-select, .report-range) {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+}
+
 .task-filterbar .task-filter-controls > .task-search {
-  flex: 1 1 220px;
-  min-width: 180px;
-  max-width: 320px;
   height: var(--filter-height);
   min-height: var(--filter-height);
   border-color: var(--control-border);
   border-radius: var(--ui-radius-control);
   background: #ffffff;
-}
-
-.task-filterbar .task-filter-controls > .site-select {
-  flex: 0 1 170px;
-  min-width: 136px;
-  max-width: none;
-  width: auto;
-}
-
-.task-filterbar .task-filter-controls > .report-range {
-  flex: 0 1 230px;
-  min-width: 200px;
-  max-width: 250px;
 }
 
 .task-filterbar .task-filter-controls .site-select-trigger,
@@ -2228,27 +2303,16 @@ dialog::backdrop {
   font-weight: 600;
 }
 
-@media (max-width: 720px) {
-  .task-filterbar {
-    display: flex;
-  }
-
-  .task-filterbar .task-filter-controls > .task-search {
-    flex: 1 1 100%;
-    max-width: none;
-  }
-
-  .task-filterbar .task-filter-controls > .site-select,
-  .task-filterbar .task-filter-controls > .report-range {
-    flex: 1 1 calc(50% - 5px);
-    max-width: none;
+@media (max-width: 1120px) {
+  .task-filterbar .task-filter-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    flex-basis: 100%;
   }
 }
 
 @media (max-width: 520px) {
-  .task-filterbar .task-filter-controls > .site-select,
-  .task-filterbar .task-filter-controls > .report-range {
-    flex: 1 1 100%;
+  .task-filterbar .task-filter-controls > :is(.task-search, .report-range) {
+    grid-column: 1 / -1;
   }
 }
 
@@ -2278,4 +2342,187 @@ a.home-glance-stat:hover {
   font-size: 11px;
   font-weight: 580;
   vertical-align: middle;
+}
+
+/* A panel already supplies the surface for its empty state. */
+.panel > .empty {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.assignment-list .assignment-name {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.assignment-list .deadline {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 700px) {
+  #main .introhead {
+    padding-inline: 0;
+  }
+
+  .assignment-list .mobile-assignments tbody tr {
+    grid-template-columns: minmax(0, 1fr) minmax(100px, 35%);
+  }
+
+  .assignment-list .assignment-name,
+  .assignment-list td small {
+    max-width: 100%;
+  }
+
+  .catalog-table tbody tr td:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .catalog-table tbody tr td:last-child {
+    grid-column: 2;
+    grid-row: 2 / span 2;
+    align-self: center;
+    justify-self: end;
+  }
+
+  .catalog-table td:has(.mobile-cell-label) {
+    grid-column: 1;
+  }
+
+  .catalog-table td .mobile-cell-label,
+  .catalog-table td:has(.mobile-cell-label) .mobile-cell-content {
+    display: inline;
+    margin-inline-end: 6px;
+  }
+
+  .catalog-table .table-inline-actions .btn {
+    padding-inline: 9px;
+  }
+}
+
+@media (max-width: 560px) {
+  .learning-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0;
+  }
+
+  .learning-tabs .tab {
+    min-width: 0;
+    padding: 8px 0;
+    font-size: 13px;
+  }
+
+  .learning-tabs .tab span {
+    display: block;
+    margin-top: 3px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .steps {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2px;
+  }
+
+  .steps button.step {
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 0;
+    font-size: 12px;
+  }
+}
+
+/* One scroll area for the quiz, including the question editor and actions. */
+.dialogbody #quiz-questions {
+  max-height: none;
+  overflow: visible;
+  margin-bottom: 12px;
+}
+
+.quiz-question .quiz-option {
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  gap: 6px;
+  padding: 6px;
+}
+
+.quiz-option .quiz-correct {
+  display: grid;
+  place-items: center;
+  min-height: 38px;
+  cursor: pointer;
+}
+
+.quiz-question .quiz-option .field {
+  min-width: 0;
+  margin: 0;
+}
+
+.quiz-question .quiz-option .linkbtn {
+  white-space: nowrap;
+  min-height: 36px;
+}
+
+.quiz-question .footnote {
+  color: var(--muted);
+}
+
+dialog .quiz-answer {
+  max-height: none;
+  min-width: 0;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
+.cover-editor .cover-frame-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 110px auto;
+}
+
+.cover-frame-options .field {
+  min-width: 0;
+}
+
+.cover-frame-options .btn {
+  min-height: 38px;
+}
+
+.dialogbody .library-pick-list {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+
+.resource-category-row .grow {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 520px) {
+  .cover-editor .cover-frame-options {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .cover-frame-options .field:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .cover-frame-options .field input {
+    max-width: none;
+  }
+
+  .resource-category-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .resource-category-row .grow {
+    flex-basis: 100%;
+  }
+
+  .resource-category-row .actions {
+    margin-inline-start: auto;
+  }
 }

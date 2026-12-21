@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { todayShanghai } from '../domain/courses'
 import { addDaysShanghai } from '../domain/tasks'
+import { placeCalendar } from './calendarPosition'
 import UiIcon from './UiIcon.vue'
 
 const props = withDefaults(
@@ -84,17 +85,9 @@ function positionMenu() {
   const trigger = triggerRef.value
   if (!menu || !trigger || !menu.matches(':popover-open')) return
   const rect = trigger.getBoundingClientRect()
-  const vw = document.documentElement.clientWidth
-  const vh = document.documentElement.clientHeight
-  const gap = 8
-  const edge = 8
-  const below = vh - rect.bottom - gap - edge
-  const above = rect.top - gap - edge
-  menu.style.maxHeight = `${Math.max(260, Math.min(440, Math.max(below, above)))}px`
-  const left = Math.max(edge, Math.min(rect.left, vw - menu.offsetWidth - edge))
-  const top = menu.offsetHeight <= below || below >= above ? rect.bottom + gap : rect.top - gap - menu.offsetHeight
+  const { left, top } = placeCalendar(menu, rect, 8, 440)
   menu.style.left = `${left}px`
-  menu.style.top = `${Math.max(edge, top)}px`
+  menu.style.top = `${top}px`
   menu.dataset.positioned = ''
 }
 

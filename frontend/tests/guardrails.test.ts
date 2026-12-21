@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { navigation } from '../src/domain/navigation.ts'
+import { navigation, canAccessRoute } from '../src/domain/navigation.ts'
 import type { Snapshot } from '../src/api/types.ts'
 
 const srcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src')
@@ -58,7 +58,7 @@ test('Vue components obey Tahoe UI guardrails (search, disclosures, icons, color
   }
 })
 
-test('every navigation route in domain/navigation.ts is registered in router.ts as migrated', () => {
+test('every navigation route in domain/navigation.ts is registered and accessible to the appropriate user', () => {
   const routerSrc = fs.readFileSync(path.join(srcDir, 'router.ts'), 'utf8')
   const routeNames = new Set([...routerSrc.matchAll(/name:\s*'([a-z0-9-]+)'/g)].map(match => match[1]))
 
@@ -85,7 +85,7 @@ test('every navigation route in domain/navigation.ts is registered in router.ts 
   const items = navigation(fullSnapshot).flatMap(group => group.items)
   assert.ok(items.length >= 16)
   for (const item of items) {
-    assert.equal(item.migrated, true, `nav route '${item.route}' should be marked migrated`)
+    assert.ok(canAccessRoute(fullSnapshot, item.route), item.route)
     assert.ok(routeNames.has(item.route), `nav route '${item.route}' missing from router.ts`)
   }
 })
