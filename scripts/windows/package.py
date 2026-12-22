@@ -116,10 +116,26 @@ def bundle(version, revision, archive_hash):
     return files
 
 
+def select_base(version, output, explicit=None):
+    check(re.fullmatch(r'v0\.5\.\d+', version), 'Upgrade support required for this release series')
+    if explicit is not None:
+        check(explicit.is_file(), 'Missing --incremental-base ZIP')
+        return explicit
+    candidates = {}
+    for directory in (output, ROOT.parent):
+        for path in directory.glob('zhixu-academy-v0.5.*-windows-offline.zip'):
+            match = re.fullmatch(r'zhixu-academy-v0\.5\.(\d+)-windows-offline\.zip', path.name)
+            if match and path.is_file() and int(match[1]) < int(version.split('.')[-1]):
+                candidates.setdefault(int(match[1]), path)
+    check(candidates, 'Supply an older Windows offline ZIP with --incremental-base')
+    return candidates[max(candidates)]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output',type=Path,default=ROOT.parent)
     parser.add_argument('--reuse-rc3','--reuse-runtime',type=Path,help='Verified v0.4.20-rc.3 / rc.6 slim ZIP or its images.tar')
+    parser.add_argument('--incremental-base', type=Path, help='Override automatic selection of the latest older Windows offline ZIP')
     args=parser.parse_args()
     check(not git('status','--porcelain','--untracked-files=all'), 'Commit pending changes before packaging')
     revision=git('rev-parse','HEAD')
@@ -127,16 +143,19 @@ def main():
     check(re.fullmatch(r'v\d+\.\d+\.\d+(?:-rc\.\d+)?',version), 'Invalid VERSION')
     check(set(re.findall(r'ACADEMY_VERSION:-([^}]+)', (ROOT/'compose.yaml').read_text())) == {version},
           'Compose default must match VERSION')
+    baseline = select_base(version, args.output, args.incremental_base)
+    print('Incremental baseline:', baseline)
+    args.output.mkdir(parents=True, exist_ok=True)
+    stem = 'zhixu-academy-'+version+'-windows-offline'
+    names = [stem.replace('offline', kind)+ext for kind in ('offline','incremental')
+             for ext in ('.zip','.SHA256.txt')]
+    check(not any((args.output/name).exists() for name in names), 'Output exists. Choose a new output directory.')
     run('docker','compose','--env-file',os.devnull,'config','--quiet')
     run('npm', '--prefix', 'frontend', 'ci', '--no-audit', '--no-fund')
     run('npm', '--prefix', 'frontend', 'test')
     run('npm', '--prefix', 'frontend', 'run', 'build')
     run('node','--test','tests/frontend.test.cjs')
     run(sys.executable,'-B','-m','unittest','discover','-s','tests','-p','test_windows*.py','-q')
-    args.output.mkdir(parents=True,exist_ok=True)
-    stem='zhixu-academy-'+version+'-windows-offline'
-    target=args.output/(stem+'.zip')
-    check(not target.exists(),'Output exists. Choose a new output directory.')
     with tempfile.TemporaryDirectory() as d:
         folder=Path(d)
         images_tar=folder/'images.tar'
@@ -151,7 +170,7 @@ def main():
             files=bundle(version,revision,digest(stream))
         check(git('rev-parse','HEAD')==revision and not git('status','--porcelain','--untracked-files=all'),
               'Repository changed while building')
-        path=folder/'release.zip'
+        path=folder/names[0]
         with zipfile.ZipFile(path,'w',compression=zipfile.ZIP_DEFLATED) as z:
             for name,data in files.items():
                 z.writestr(stem+'/'+name,data)
@@ -160,10 +179,13 @@ def main():
             check(z.testzip() is None,'ZIP checksum failure')
         with path.open('rb') as stream:
             result=digest(stream)
-        with path.open('rb') as src, target.open('xb') as dest:
-            shutil.copyfileobj(src,dest,1024**2)
-        target.with_suffix('.SHA256.txt').write_text(result+'  '+target.name+'\n')
-        print(target, result)
+        path.with_suffix('.SHA256.txt').write_text(result+'  '+path.name+'\n')
+        from incremental import build
+        build(path, baseline, folder)
+        for name in names:
+            with (folder/name).open('rb') as src, (args.output/name).open('xb') as dest:
+                shutil.copyfileobj(src, dest, 1024**2)
+            print(args.output/name)
 
 
 if __name__ == '__main__':

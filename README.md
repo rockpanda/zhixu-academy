@@ -44,6 +44,14 @@ npm run dev
 
 ## Windows 离线版
 
+### 已有 v0.5.x 站点使用增量包
+
+目标版本需高于当前正式版。将 `windows-incremental.zip` 解压到独立目录，保留原容器和旧站点的 `images.tar`。运行 `02-check-upgrade.bat`，脚本会复用旧镜像层，在新目录还原并校验完整镜像。缺少旧归档时会尝试从 Docker 导出。若无法匹配运行层，请换用同版本完整离线包。增量包只减少传输量，需预留至少 2 GB 临时空间、Docker 镜像空间及原数据两倍以上的备份空间。
+
+预检通过且确认有可恢复备份后，在维护窗口运行 `03-upgrade.bat` 并选择同一旧站点。升级后在原站点核对版本、登录、课程和学习记录。
+
+### 完整离线包
+
 将 ZIP 解压到独立目录。使用 Docker Desktop 的 Linux 容器模式。入口按用途分开。
 
 | 双击文件 | 用途 |
@@ -105,6 +113,14 @@ python3 scripts/academy_ops.py backup
 
 ```sh
 python3 -B scripts/windows/package.py
+```
+
+当前支持 v0.5.x 正式版。默认同时生成完整包、增量包和各自的 SHA-256 文件，发布时将这四个文件一起上传。脚本从输出目录和仓库上级目录按版本号选择低于目标版本的最新完整包（`zhixu-academy-v0.5.N-windows-offline.zip`）。可用 `--incremental-base 旧版完整离线包路径` 指定其他基线。请保留上一版完整包。缺少基线、没有可复用的运行层或还原校验失败时，打包会报错退出。更新运行层时，增量包会包含变化的层，体积可能增大。
+
+也可复用两个已核验的完整包单独生成，无需重新构建镜像。以下示例要求输出目录中没有同名产物。
+
+```sh
+python3 -B scripts/windows/incremental.py build ../zhixu-academy-v0.5.17-windows-offline.zip --base ../zhixu-academy-v0.5.11-windows-offline.zip
 ```
 
 若本地有经核验的 rc.3 或 rc.6 精简包且 Dockerfile、依赖清单和构建排除文件保持一致，可以通过 `--reuse-runtime 旧精简包路径` 复用固定的基础层。此方式要求本地 Git 保留基线提交。脚本校验原镜像归档摘要，按当前提交重新生成应用代码层和版本标签。打包过程不读取站点数据或打包本机配置。离线包仍需在独立 Windows 主机验证安装和升级。
