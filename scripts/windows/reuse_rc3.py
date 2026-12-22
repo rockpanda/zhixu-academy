@@ -18,12 +18,15 @@ ARCHIVE = '1d5e16c57b83a7f1c090467b43112cf377d31984cd55878f2b00f301dc55e1af'
 RC6_ARCHIVE = "a72ebbd5845fec98a0a126135b8229873252ffc7129145923611764e8255c76d"
 
 
+V0517_ARCHIVE = '9253c72950c5eac320db257c90fac194d7d588ceaaae6be4c2ff6bffd1e298a1'
+
+
 def checked_source(path, folder):
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as z:
             choices = [n for n in z.namelist() if n.endswith('/runtime/images.tar')]
             if len(choices) != 1 or z.getinfo(choices[0]).file_size > 600 * 1024**2:
-                raise ValueError('Expected the rc.3 or rc.6 slim package')
+                raise ValueError('Expected the rc.3, rc.6 or v0.5.17 slim package')
             path = folder/'base.tar'
             with z.open(choices[0]) as src, path.open('xb') as out:
                 shutil.copyfileobj(src, out, 1024**2)
@@ -31,8 +34,8 @@ def checked_source(path, folder):
     with path.open('rb') as f:
         for data in iter(lambda: f.read(1024**2), b''):
             sha.update(data)
-    if sha.hexdigest() not in (ARCHIVE, RC6_ARCHIVE):
-        raise ValueError('Only the verified rc.3 or rc.6 image archive can be used')
+    if sha.hexdigest() not in (ARCHIVE, RC6_ARCHIVE, V0517_ARCHIVE):
+        raise ValueError('Only the verified rc.3, rc.6 or v0.5.17 image archive can be used')
     return path
 
 

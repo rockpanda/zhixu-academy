@@ -134,7 +134,7 @@ def select_base(version, output, explicit=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output',type=Path,default=ROOT.parent)
-    parser.add_argument('--reuse-rc3','--reuse-runtime',type=Path,help='Verified v0.4.20-rc.3 / rc.6 slim ZIP or its images.tar')
+    parser.add_argument('--reuse-rc3','--reuse-runtime',type=Path,help='Verified v0.4.20-rc.3 / rc.6 or v0.5.17 offline ZIP or its images.tar')
     parser.add_argument('--incremental-base', type=Path, help='Override automatic selection of the latest older Windows offline ZIP')
     args=parser.parse_args()
     check(not git('status','--porcelain','--untracked-files=all'), 'Commit pending changes before packaging')

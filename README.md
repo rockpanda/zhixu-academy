@@ -123,7 +123,7 @@ python3 -B scripts/windows/package.py
 python3 -B scripts/windows/incremental.py build ../zhixu-academy-v0.5.17-windows-offline.zip --base ../zhixu-academy-v0.5.11-windows-offline.zip
 ```
 
-若本地有经核验的 rc.3 或 rc.6 精简包且 Dockerfile、依赖清单和构建排除文件保持一致，可以通过 `--reuse-runtime 旧精简包路径` 复用固定的基础层。此方式要求本地 Git 保留基线提交。脚本校验原镜像归档摘要，按当前提交重新生成应用代码层和版本标签。打包过程不读取站点数据或打包本机配置。离线包仍需在独立 Windows 主机验证安装和升级。
+若本地有经核验的 rc.3、rc.6 精简包或 v0.5.17 完整包且 Dockerfile、依赖清单和构建排除文件保持一致，可以通过 `--reuse-runtime 旧精简包路径` 复用固定的基础层。此方式要求本地 Git 保留基线提交。脚本校验原镜像归档摘要，按当前提交重新生成应用代码层和版本标签。打包过程不读取站点数据或打包本机配置。离线包仍需在独立 Windows 主机验证安装和升级。
 
 ## Git 维护
 
