@@ -18,7 +18,7 @@ x-runtime: &runtime
         create_host_path: false
 
 x-image-labels: &image-labels
-  org.opencontainers.image.version: "${ACADEMY_VERSION:-v0.5.12}"
+  org.opencontainers.image.version: "${ACADEMY_VERSION:-v0.5.16}"
 
 x-db-env: &db-env
   DATABASE_URL: "${DATABASE_URL:-}"
@@ -52,7 +52,7 @@ services:
       start_period: 10s
   academy:
     <<: *runtime
-    image: &academy-image "zhixu-academy-academy:${ACADEMY_VERSION:-v0.5.12}"
+    image: &academy-image "zhixu-academy-academy:${ACADEMY_VERSION:-v0.5.16}"
     build:
       context: .
       target: academy
@@ -83,7 +83,7 @@ services:
       start_period: 40s
   media-worker:
     <<: *runtime
-    image: "zhixu-academy-media-worker:${ACADEMY_VERSION:-v0.5.12}"
+    image: "zhixu-academy-media-worker:${ACADEMY_VERSION:-v0.5.16}"
     build:
       context: .
       target: media-worker
@@ -103,6 +103,10 @@ services:
       <<: *db-env
       ACADEMY_WECHAT_NOTICES: "${ACADEMY_WECHAT_NOTICES:-0}"
       ACADEMY_PUBLIC_ORIGIN: "${ACADEMY_PUBLIC_ORIGIN:-}"
+      ACADEMY_SSO_MOCK: "${ACADEMY_SSO_MOCK:-0}"
+      DINGTALK_APP_KEY: "${DINGTALK_APP_KEY:-}"
+      DINGTALK_APP_SECRET: "${DINGTALK_APP_SECRET:-}"
+      DINGTALK_CORP_ID: "${DINGTALK_CORP_ID:-}"
     depends_on:
       academy:
         condition: service_healthy

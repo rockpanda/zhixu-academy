@@ -35,3 +35,5 @@ runtime\data\initial-passwords\admin.txt，首次登录后请立即改密。
 局域网按需设置 ACADEMY_HOST=0.0.0.0 和 ACADEMY_PORT=8765，限制可信网段访问。
 启用微信学习提醒可设置 ACADEMY_WECHAT_NOTICES=1，用户在个人设置中连接。
 如果 Windows 提示执行策略阻止，请联系本机管理员按组织策略审核脚本，不要关闭系统防护。
+
+可选 Windows 登录组件在 windows-login 目录中，请按其中的 README.md 独立部署。默认不启用。

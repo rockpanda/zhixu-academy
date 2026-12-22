@@ -253,3 +253,31 @@ export interface Certificate { id:string; course:string; name:string; title:stri
 export interface QuizQuestion { type:'single'|'multiple'|'boolean'; prompt:string; options:string[]; answers?:number[] }
 export interface QuizAttempt { score:number; passed:boolean; created:string }
 export interface QuizView { enabled:boolean; revision?:number; passing?:number; maxAttempts?:number; questions?:QuizQuestion[]; history?:QuizAttempt[]; eligible?:boolean; issueCertificate?:boolean; earnedCertificate?:Certificate }
+
+export interface PersonnelSource {
+  windows?: Record<string, string>
+  content?: string
+  ids?: string[]
+  batch?: Record<string, string>
+}
+export interface PersonnelPreview {
+  token: string
+  rows: { line: number; id: string; name: string; action: '新增' | '更新' | '错误' | '跳过'; detail: string }[]
+}
+
+export interface WindowsRosterRow {
+  line: number
+  id: string
+  name: string
+  description: string
+  dept: string
+  reason: string
+  enabled?: string
+}
+
+export interface DingNotices {
+  enabled: boolean
+  ready: boolean
+  count: number
+  rows: { created: number; person: string; title: string; state: string; kind: string }[]
+}

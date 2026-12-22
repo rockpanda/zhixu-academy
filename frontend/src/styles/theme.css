@@ -2775,3 +2775,41 @@ dialog .quiz-answer {
   .admin-overview .overview-stat span .icon { width: 22px; height: 22px; padding: 3px; border-radius: 6px; }
   .admin-course-page .catalog-grid { grid-template-columns: minmax(0,1fr); }
 }
+
+/* 用户管理：人员导入与批量核对 */
+.accounts-panel .personnel-name.check { margin: 0; font-weight: 600; color: var(--ink); }
+.accounts-panel .sec-title .check { margin: 0; white-space: nowrap; }
+.personnel-form { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.personnel-form .actions { flex-wrap: wrap; }
+.personnel-form input[type=file] { width: 100%; min-width: 0; }
+.personnel-preview { max-height: 42vh; overflow: auto; }
+.personnel-preview > div { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 12px; overflow-wrap: anywhere; }
+.personnel-preview > div + div { border-top: 1px solid var(--line); }
+.personnel-preview small { display: block; color: var(--muted); line-height: 1.6; }
+
+@media (max-width: 640px) {
+  .introhead .actions.personnel-actions.has-selection {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+}
+.personnel-form .ui-dialog-footer button:disabled { opacity: .5; box-shadow: none; }
+
+/* Windows 本地用户清单 */
+.windows-roster { max-height: 42vh; overflow: auto; }
+.windows-roster > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 42%);
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.windows-roster > div + div { border-top: 1px solid var(--line); }
+.windows-roster .check { margin: 0; font-weight: 600; }
+.windows-roster small { color: var(--muted); }
+.windows-roster .chip { justify-self: start; max-width: 100%; white-space: normal; }
+@media (max-width: 480px) {
+  .windows-roster > div { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+}

@@ -1,11 +1,11 @@
-"""Background iLink session activation and learning reminder delivery."""
+"""Background iLink activation and WeChat/DingTalk learning reminders."""
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
-from threading import Event
 
+import ding_notices
 import wechat
 import weixin
 from model import database
@@ -104,7 +104,9 @@ def maintain(db, now):
                                                 WHERE b.id=wechat_outbox.binding AND b.state!='expired'))""",
                (now, now - wechat.SEND_TTL))
     db.execute("DELETE FROM wechat_outbox WHERE created<?", (now - 30 * 86400,))
-    wechat.schedule_due(db)
+    ding_notices.maintain(db, now)
+    if wechat.ENABLED or ding_notices.settings():
+        wechat.schedule_due(db)
 
 
 def run(root, owner):
@@ -125,9 +127,9 @@ def run(root, owner):
                 if now >= next_maintenance:
                     maintain(db, now)
                     next_maintenance = now + 60
-                row = claim_message(db, now)
+                row = claim_message(db, now) if wechat.ENABLED else None
                 capacity = POLL_WORKERS - len(polls)
-                if capacity > 0:
+                if wechat.ENABLED and capacity > 0:
                     candidates = db.execute("""SELECT b.* FROM wechat_bindings b JOIN users u ON u.id=b.person
                                                WHERE b.state='needs-message' AND u.status='active'
                                                  AND b.next_poll<=? AND NOT (b.id=ANY(?))
@@ -142,16 +144,22 @@ def run(root, owner):
                 polls[candidate["id"]] = pool.submit(refresh_context, root, candidate)
             if row:
                 deliver(root, row)
+            try:
+                sent = ding_notices.process_one()
+            except Exception as error:
+                LOG.warning("钉钉提醒处理失败 (%s)", type(error).__name__)
+                sent = False
             # Check the leader connection so a failover cannot leave a stale leader running.
             owner.execute("SELECT 1").fetchone()
             owner.commit()
-            time.sleep(0.5 if row else 2)
+            time.sleep(0.5 if row or sent else 2)
 
 
 def main(root):
-    if not wechat.ENABLED:
-        Event().wait()
     while True:
+        if not wechat.ENABLED and not ding_notices.settings():
+            time.sleep(30)
+            continue
         try:
             with closing(database()) as owner:
                 locked = owner.execute("SELECT pg_try_advisory_lock(?)", (LOCK_ID,)).fetchone()[0]
@@ -159,7 +167,7 @@ def main(root):
                 if locked:
                     run(root, owner)
         except Exception as error:
-            LOG.warning("微信提醒服务将自动重试 (%s)", type(error).__name__)
+            LOG.warning("提醒服务将自动重试 (%s)", type(error).__name__)
         time.sleep(10)
 
 

@@ -201,8 +201,10 @@ def task_notice(db, person, kind, task, course, offset=0):
     else:
         tag = None
     notify(db, person, title, body, tag)
+    import ding_notices
+    key = (kind, task["id"], task["due"], today() if kind == "remind" else offset)
+    ding_notices.enqueue(db, person, kind, task, description, key)
     if ENABLED:
-        key = (kind, task["id"], task["due"], today() if kind == "remind" else offset)
         enqueue(db, person, kind, task, description, key)
 
 

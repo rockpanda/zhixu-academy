@@ -1028,6 +1028,255 @@ class PilotWorkflow(unittest.TestCase):
         self.assertIn("window.academyServer=",self.req("/legacy","pilot-import")[2].decode())
         self.assertIn("试点一部",self.req("/api/state","pilot-import")[2].decode())
 
+    def test_windows_sync(self):
+        import secrets
+        from unittest.mock import patch
+        self.login("admin")
+        sid = "S-1-5-21-1-2-3-1001"
+        other = "S-1-5-21-1-2-3-1002"
+        cfg = dict(syncEnabled=True, bindings={sid:"student", other:"syncnew"})
+        path = server.CONFIG/"windows-login.json"
+        path.write_text(json.dumps(cfg))
+        key = secrets.token_urlsafe(32)
+        (server.CONFIG/".secrets").mkdir(exist_ok=True)
+        (server.CONFIG/".secrets/windows-sync").write_text(key)
+        row = dict(sid=sid, name="同步学员", dept="解决方案部", enabled=True)
+        new = dict(row, sid=other, name="新人")
+        def sync(rows, offset, code=200, auth=key):
+            with patch.object(server,"PUBLIC_ORIGIN","https://test.local"):
+                status,_,body = self.req("/integrations/windows/sync",method="POST",
+                    data=dict(timestamp=int(time.time())+offset,rows=rows),
+                    headers={"HTTP_AUTHORIZATION":"Bearer "+auth})
+            self.assertEqual(status,code,body)
+            return json.loads(body).get("changed")
+        sync([row],0,403,"wrong")
+        sync([row],-400,400)
+        sync([row,dict(new,sid="unknown")],0,403)
+        self.assertEqual(sync([row,new],0),["student"])
+        self.assertEqual(sync([dict(row,name="过期")],-10),[])
+        cfg.update(syncCreate=True,syncDisable=True)
+        path.write_text(json.dumps(cfg))
+        self.assertEqual(sync([row,new],10),["syncnew"])
+        self.assertEqual(sync([dict(new,enabled=False)],20),["syncnew"])
+        self.assertEqual(sync([new],30),[])
+        cfg["bindings"][other]="admin"
+        path.write_text(json.dumps(cfg))
+        self.assertEqual(sync([dict(new,enabled=False)],40),[])
+        accounts={a["id"]:a for a in self.state("admin")["accounts"]}
+        self.assertEqual(accounts["student"]["name"],"同步学员")
+        self.assertEqual(accounts["syncnew"]["status"],"disabled")
+
+    def test_ding_notices(self):
+        from contextlib import closing
+        from datetime import date,timedelta
+        from unittest.mock import patch
+        import ding_notices as queue
+        import wechat
+        from model import database
+        self.login("admin")
+        self.login("student")
+        self.assertEqual(self.req("/api/ding-notices","student")[0],403)
+        cfg=dict(enabled=True,corpId="demo-corp",appKey="demo-app",agentId=42,recipients={"student":"staff1"})
+        path=server.CONFIG/"dingtalk-notices.json"
+        path.write_text(json.dumps(cfg))
+        due=(date.fromisoformat(today())+timedelta(days=1)).isoformat()
+        args=dict(id="ding-assignment",course="cloud",people=["student"],due=due)
+        app=dict(cfg,appSecret="demo-secret")
+        with patch.object(queue,"ROOT",server.CONFIG), patch.object(queue.ding,"SSO_MOCK",False), \
+             patch.object(queue.ding,"active_config",return_value=app), patch.object(queue.ding,"_http_json") as api:
+            self.post("admin","task",args)
+            for _ in range(2):
+                self.post("admin","remind",{"id":args["id"]})
+            with closing(database()) as db,db:
+                wechat.schedule_due(db)
+                wechat.schedule_due(db)
+                self.assertEqual(db.execute("SELECT count(*) FROM ding_outbox").fetchone()[0],3)
+            api.side_effect=[{"access_token":"test"},{"task_id":123}]
+            self.assertTrue(queue.process_one())
+            payload=api.call_args.args[1]
+            self.assertEqual(payload["userid_list"],"staff1")
+            self.assertFalse(payload["to_all_user"])
+            for flag in ("unread","read"):
+                with closing(database()) as db,db:
+                    db.execute("UPDATE ding_outbox SET next_check=0 WHERE remote='123'")
+                api.side_effect=[{"access_token":"test"},{"send_result":{flag+"_user_id_list":["staff1"]}}]
+                self.assertTrue(queue.process_one())
+                with closing(database()) as db,db:
+                    self.assertEqual(db.execute("SELECT state FROM ding_outbox WHERE remote='123'").fetchone()[0],flag)
+            api.side_effect=[{"access_token":"test"},TimeoutError()]
+            self.assertTrue(queue.process_one())
+            cfg["recipients"]["student"]="changed"
+            path.write_text(json.dumps(cfg))
+            api.reset_mock()
+            self.assertTrue(queue.process_one())
+            self.assertFalse(queue.process_one())
+            api.assert_not_called()
+            status,_,body=self.req("/api/ding-notices","admin")
+            self.assertEqual(status,200)
+            self.assertEqual({item["state"] for item in json.loads(body)["rows"]},{"已读","结果未知","已取消"})
+            self.assertNotIn(b"staff1",body)
+
+    def test_windows_login(self):
+        from unittest.mock import patch
+        import secrets
+        import sso_windows
+        sid = "S-1-5-21-111-222-333-1001"
+        cfg = dict(enabled=True, endpoint="https://files.test/Login.ashx",bindings={sid:"student"})
+        settings = server.CONFIG/"windows-login.json"
+        settings.write_text(json.dumps(cfg))
+        key = secrets.token_urlsafe(32)
+        (server.CONFIG/".secrets").mkdir(exist_ok=True)
+        (server.CONFIG/".secrets"/"windows-bridge").write_text(key)
+        callback = "/auth/windows/callback?code="
+        origin = "/auth/windows"
+        self.assertEqual(self.req(origin)[0],503)
+        def start():
+            status,headers,_ = self.req(origin)
+            self.assertEqual(status,303)
+            self.assertTrue(headers["Location"].startswith(cfg["endpoint"]+"?state="))
+            self.assertIn("Secure", headers["Set-Cookie"])
+            return headers["Location"].split("state=")[1], headers["Set-Cookie"].split(";")[0]
+
+        def attest(state, status=200, auth=key):
+            result,_,body = self.req(origin+"/attest",method="POST",data=dict(sid=sid,state=state),
+                                     headers={"HTTP_AUTHORIZATION":"Bearer "+auth})
+            self.assertEqual(result,status,body)
+            return json.loads(body).get("code")
+
+        with patch.object(server,"PUBLIC_ORIGIN","https://test.local"):
+            page = self.req("/login")[2]
+            self.assertIn(b"/auth/windows",page)
+            self.assertNotIn(key.encode(),page)
+            state,cookie = start()
+            cfg["bindings"] = {sid+"2":"student"}
+            settings.write_text(json.dumps(cfg))
+            attest(state,403)
+            cfg["bindings"] = {sid:"student"}
+            settings.write_text(json.dumps(cfg))
+            attest(state,403,"invalid")
+            code = attest(state)
+            attest(state,401)
+            self.assertEqual(self.req(callback+code)[0],401)
+            headers = {"HTTP_COOKIE":cookie}
+            status,result,_ = self.req(callback+code,headers=headers)
+            self.assertEqual(status,303)
+            self.cookies["student"]=result["Set-Cookie"].split(";")[0]
+            self.assertEqual(json.loads(self.req("/api/state","student")[2])["user"]["id"],"student")
+            self.assertEqual(self.req(callback+code,headers=headers)[0],401)
+            state,cookie = start()
+            code = attest(state)
+            with patch.object(sso_windows.time,"time",return_value=time.time()+60):
+                self.assertEqual(self.req(callback+code,headers={"HTTP_COOKIE":cookie})[0],401)
+            state,cookie = start()
+            code = attest(state)
+            cfg["bindings"][sid]="admin"
+            settings.write_text(json.dumps(cfg))
+            self.assertEqual(self.req(callback+code,headers={"HTTP_COOKIE":cookie})[0],401)
+            state,cookie = start()
+            self.assertEqual(self.req(callback+attest(state),headers={"HTTP_COOKIE":cookie})[0],401)
+            cfg["bindings"][sid]="student"
+            settings.write_text(json.dumps(cfg))
+            state,cookie = start()
+            code = attest(state)
+            self.login("admin")
+            current = next(a for a in self.state("admin")["accounts"] if a["id"]=="student")
+            self.post("admin","account",dict(id="student",revision=current["revision"],status="disabled"))
+            self.assertEqual(self.req(callback+code,headers={"HTTP_COOKIE":cookie})[0],401)
+            settings.write_text("{")
+            self.assertNotIn(b"/auth/windows",self.req("/login")[2])
+            self.assertEqual(self.req(origin)[0],503)
+            self.login("engineer")
+
+    def test_personnel_windows(self):
+        import base64
+        self.login("admin")
+        self.login("student")
+        text = ("名称\t全名\t描述\r\nGuest\t\t来宾\r\nADMIN\t\t\r\n"
+                "case1\t\t解决方案部\r\ncase2\t小李\t\r\nrepeat\t\t\r\nREPEAT\t\t\r\n")
+        def encoded(text, encoding="utf-16"):
+            return base64.b64encode(text.encode(encoding)).decode()
+        content = encoded(text)
+        lookup = dict(action="windows-list", content=content)
+        self.post("student","personnel",lookup,403)
+        for encoding in ("utf-16","utf-8-sig","gb18030"):
+            rows = self.post("admin","personnel",dict(lookup,content=encoded(text,encoding)))["rows"]
+            self.assertEqual([bool(r["reason"]) for r in rows],[True,True,False,False,True,True])
+            self.assertEqual(rows[2]["dept"],"解决方案部")
+            self.assertEqual(rows[2]["name"],"case1")
+            self.assertEqual(rows[3]["dept"],"")
+        bad = encoded("Name,FullName,Description,Enabled\ncase1,Test,Sales,False")
+        self.assertTrue(self.post("admin","personnel",dict(lookup,content=bad))["rows"][0]["reason"])
+        self.post("admin","personnel",dict(lookup,content=encoded("名称,全名,描述,密码")),400)
+        data = dict(action="preview", content=content, windows={"4":"解决方案部","5":"解决方案部"})
+        self.post("admin","personnel",dict(data,windows={"2":"解决方案部"}),409)
+        self.post("admin","personnel",dict(data,windows={"4":""}),400)
+        self.post("admin","personnel",dict(data,windows={"50":"解决方案部"}),400)
+        check = self.post("admin","personnel",data)
+        self.assertEqual([r["action"] for r in check["rows"]],["新增","新增"])
+        confirm = dict(data,action="apply",token=check["token"])
+        self.post("admin","personnel",dict(confirm,windows={"4":"解决方案部"}),409)
+        self.post("admin","personnel",confirm)
+        self.post("admin","personnel",confirm,409)
+        self.assertTrue(all(row["reason"] for row in self.post("admin","personnel",lookup)["rows"]))
+        user = next(u for u in self.state("admin")["accounts"] if u["id"]=="case2")
+        self.assertEqual((user["name"],user["roles"]),("小李",["普通用户"]))
+
+    def test_personnel(self):
+        import base64
+        from unittest.mock import patch
+        import personnel
+        from model import Problem
+        from personnel_file import read_rows
+        self.login("admin")
+        self.login("student")
+        self.post("student","personnel",{"action":"export","ids":["admin"]},403)
+
+        def request(action, code=200, **params):
+            return self.post("admin","personnel",dict(action=action, **params),code)
+
+        def sheet(body):
+            return base64.b64encode(("账号,姓名,部门,岗位,角色,管辖部门,状态\n"+body).encode()).decode()
+
+        def account(uid):
+            return next((r for r in self.state("admin")["accounts"] if r["id"] == uid), None)
+
+        original_file = request("export",ids=["manager","author","student"])["content"]
+        self.assertEqual([r["action"] for r in request("preview", content=original_file)["rows"]], ["跳过"]*3)
+        request("preview",400,content=sheet("one,一,解决方案部\n"*201))
+        request("preview",400,content=base64.b64encode(b"PK broken").decode())
+        bad = sheet("one,一,解决方案部\nONE,二,解决方案部\nthree,三,不存在\nfour,四,解决方案部")
+        view = request("preview",content=bad)
+        self.assertEqual([i["action"] for i in view["rows"]],["错误","错误","错误","新增"])
+        request("apply",400,content=bad,token=view["token"])
+        self.assertIsNone(account("four"))
+        source = sheet("one,一,解决方案部\ntwo,二,解决方案部,助理")
+        token = request("preview",content=source)["token"]
+        self.assertIsNone(account("one"))
+        original = personnel.save_account
+
+        def fail_second(db, actor, data, **kwargs):
+            if data["id"] == "two" and not kwargs.get("validate_only"):
+                raise Problem(409,"模拟并发修改")
+            return original(db,actor,data,**kwargs)
+
+        with patch.object(personnel,"save_account",fail_second):
+            request("apply",409,content=source,token=token)
+        self.assertIsNone(account("one"))
+        request("apply",content=source,token=token)
+        exported = request("export",ids=["one","two"])["content"]
+        self.assertEqual(read_rows(exported)[1][1]["岗位"], "助理")
+        self.assertTrue(all(i["action"]=="跳过" for i in request("preview",content=exported)["rows"]))
+        edit = sheet("two,新名字,解决方案部")
+        stale = request("preview",content=edit)["token"]
+        batch = dict(ids=["one","two"],batch={"状态":"停用"})
+        request("apply",token=request("preview",**batch)["token"],**batch)
+        request("apply",409,content=edit,token=stale)
+        self.assertEqual(account("two")["status"],"disabled")
+        request("apply",content=edit,token=request("preview",content=edit)["token"])
+        self.assertEqual(account("two")["name"],"新名字")
+        self.assertEqual(account("two")["jobTitle"],"助理")
+        request("preview",400,ids=["admin"],batch={"状态":"停用"})
+
     def test_account_and_department_boundaries(self):
         s,_,_=self.req("/api/state");self.assertEqual(s,401)
         for p in ("student","auditor","manager","trainer"):self.login(p)

@@ -109,3 +109,25 @@ Mac 本地预览：
 - `AGENTS.md` 是 Agent 通用开发入口；本文记录相对稳定的架构及业务契约。
 - `ROADMAP.md` 记录任务、责任范围、状态与交接。涉及任务状态的更新随代码一起完成。
 - `CHANGELOG.md` 描述实际版本功能变化；`README.md` 和试点说明描述真实可运行的操作流程；`ui设计/规范.md` 描述公共组件与视觉验收标准。
+
+### 人员批量管理
+
+超级管理员通过 `POST /api/personnel` 调用。使用 `action=template` 下载空模板，`export` 提交账号数组 `ids`，均返回 Base64 编码的 XLSX。导入传 `content`（单表 XLSX 或 UTF-8 CSV 的 Base64，2 MB、200 人以内），批量修改传 `ids` 和 `batch`（部门、角色或状态）。`preview` 返回逐行结果和变更摘要 `token`，`apply` 携原数据和摘要，服务端重验权限、账号版本和变更内容后在一次事务中写入。摘要仅用于比较两次结果。
+
+按账号匹配，空白字段保留原值。新账号必填账号、姓名、已有部门，默认启用和普通用户。角色列替换原角色，多值用顿号分隔。已删除账号须先单独恢复。导入不接收密码，新账号使用独立随机密码，管理员需重置后再通知本人。无表结构变更。
+
+### Windows 本地用户清单
+
+`POST /api/personnel` 的 `windows-list` 操作接收 Base64 编码的 `content`，返回候选人、来源行号、匹配部门及不可选原因。`preview` 和 `apply` 携带原始文件与 `windows` 对象（行号到部门名的映射）。服务端重新解析、检查同名冲突与可选性，复用人员预览和事务写入。清单不落盘，无跨服务器请求。此入口不绑定 Windows 身份。
+
+### Windows 身份验证
+
+学堂与 IIS 通过两个独立的 HTTPS 站点协作，详见[部署说明](windows-login.md)。`GET /auth/windows` 创建 180 秒内有效的请求，给浏览器设置独立的 Secure、HttpOnly、SameSite=Lax Cookie。IIS 使用本机身份认证结果经服务端 `POST /auth/windows/attest` 递交 SID，每个请求仅允许确认一次。学堂返回的随机码最长有效 45 秒。`GET /auth/windows/callback` 匹配发起登录的浏览器，原子消费回调码并复核 SID、用户状态与角色。Windows 与钉钉共用 SSO 会话创建逻辑，登录审计区分来源。
+
+启动时幂等添加 windows_login 表及过期时间索引，保存短期请求的摘要、绑定身份与过期时间，下一次发起登录时清理过期记录。无历史账号回填。回退时旧版忽略该表。
+
+### Windows 同步与钉钉通知
+
+`POST /integrations/windows/sync` 使用独立于登录的同步密钥。Windows 只上送已授权 SID、全名、描述、启用状态及批次时间。按 SID 在 windows_sync 内原子推进时间戳，与账号写入同一事务。仅处理已有绑定，管理员、已停用、已删除用户均跳过。
+
+任务指派、催办和到期提醒通过 task_notice 统一入队，ding_outbox 独立保存去重键、人员映射快照、状态与远端任务号。notification-worker 在事务外执行网络请求，发送前认领并复核权限。超级管理员专用 `GET /api/ding-notices` 只返回开关、配置状态、对应人数与最近 20 条摘要。两张表在启动时幂等创建。

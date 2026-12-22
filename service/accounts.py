@@ -91,7 +91,7 @@ def reset_account_password(db, actor, data):
     return save_account(db, actor, {"id": account, "revision": revision, "password": password})
 
 
-def save_account(db, actor, data):
+def save_account(db, actor, data, *, validate_only=False):
     require(all(isinstance(data[key], str) for key in ("id", "name", "dept", "role", "jobTitle") if key in data),
             "账号信息格式无效。")
     account = data.get("id", "").strip()
@@ -151,6 +151,10 @@ def save_account(db, actor, data):
     require(department in catalog_names(db, "department"), "请选择已维护的部门。")
     if actor["id"] == account:
         require(SUPER in roles and status == "active", "当前登录的超级管理员必须保持启用及原角色。", 409)
+
+    if validate_only:
+        return dict(id=account, name=name, dept=department, jobTitle=job_title, roles=roles,
+                    managedDepts=managed, status=status, revision=revision)
 
     password = data.get("password", "")
     require(isinstance(password, str), "密码格式无效。")

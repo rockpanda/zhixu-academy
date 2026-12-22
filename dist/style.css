@@ -5046,3 +5046,17 @@ input[type="radio"] {
   border: 0;
   box-shadow: none;
 }
+
+/* 学堂登录页的可选身份入口 */
+.loginpage .login-alternatives { display: flex; gap: 10px; flex-wrap: wrap; }
+.loginpage .login-alternatives .login-sso-btn { flex: 1 1 128px; white-space: nowrap; }
+.loginpage .loginform .login-sso-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0;
+  color: var(--muted);
+}
+.loginpage .login-sso-divider::before,
+.loginpage .login-sso-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.loginpage .loginform .login-alternatives .btn { margin: 0; }

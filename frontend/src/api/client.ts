@@ -1,8 +1,8 @@
 import type {
-  AuditEvent, Page, Snapshot, AccountCommand, RolePolicy, CatalogReference, CatalogKind,
+  WindowsRosterRow, PersonnelPreview, PersonnelSource, AuditEvent, Page, Snapshot, AccountCommand, RolePolicy, CatalogReference, CatalogKind,
   ResourceItem, ResourceCatalog, ResourcePreview, Course, QuizView, ChapterRecord,
   TaskAssignmentOptions, TaskAssignmentCommand, TaskAssignmentPreviewCourse, TaskDetail, OnboardingPacksResponse,
-  ProfileInfo, WechatStatus, WechatBindResult, WechatPollResult, DingtalkRemoteDept, DingtalkDeptMapItem,
+  DingNotices, ProfileInfo, WechatStatus, WechatBindResult, WechatPollResult, DingtalkRemoteDept, DingtalkDeptMapItem,
 } from './types.ts'
 
 export class ApiError extends Error {
@@ -42,6 +42,10 @@ function command<T>(operation: string, payload: object) {
 }
 
 export const academyApi = {
+  windowsList: (content: string) => command<{ rows: WindowsRosterRow[] }>('personnel', { action: 'windows-list', content }),
+  personnelFile: (ids?: string[]) => command<{content: string}>('personnel', { action: ids ? 'export' : 'template', ids }),
+  personnelPreview: (source: PersonnelSource) => command<PersonnelPreview>('personnel', { ...source, action: 'preview' }),
+  personnelApply: (source: PersonnelSource, token: string) => command<PersonnelPreview>('personnel', { ...source, token, action: 'apply' }),
   rejectCourse: (id:string,revision:number,reason:string) => command<{ok:boolean}>('reject-course',{id,revision,reason}),
   saveCourse: (course:Course,publish:boolean) => command<{ok:boolean;status:string;conversion?:string|null}>('course',{course,publish,saveIfConverting:publish}),
   quiz: (course:string,edit=false,signal?:AbortSignal) => requestJson<QuizView>(`/api/quiz?course=${encodeURIComponent(course)}${edit?'&edit=1':''}`,{signal}),
@@ -128,6 +132,7 @@ export const academyApi = {
     command<{ ok: boolean }>('login-copy', payload),
   saveDingtalkConfig: (payload: { enabled: boolean; appKey: string; appSecret: string; corpId: string }) =>
     command<{ ok: boolean }>('dingtalk-config', payload),
+  dingNotices: () => requestJson<DingNotices>('/api/ding-notices'),
   testDingtalk: () =>
     command<{ ok?: boolean; message?: string }>('dingtalk-test', {}),
   dingtalkDepartments: () =>

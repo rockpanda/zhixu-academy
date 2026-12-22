@@ -32,6 +32,7 @@ import onboarding
 import operations
 import report_export
 import sso_dingtalk
+import sso_windows
 import task_admin
 import task_assign
 import wechat
@@ -110,11 +111,13 @@ def login_page(db,error="",status=200):
     if settings["hasPanel"]:
         scene.append(f'.loginintro,.loginpage .loginintro{{background-image:url("/login-panel.jpg?v={revision}")}}')
     scene_css = f"<style>{''.join(scene)}</style>" if scene else ""
-    dingtalk = (
-        '<p class="footnote login-sso-divider">或</p>'
-        '<a class="btn login-sso-btn" href="/auth/dingtalk">钉钉登录</a>'
-        if sso_dingtalk.configured(db) else ""
-    )
+    links = []
+    if sso_windows.configuration(CONFIG, PUBLIC_ORIGIN):
+        links.append('<a class="btn login-sso-btn" href="/auth/windows">Windows 登录</a>')
+    if sso_dingtalk.configured(db):
+        links.append('<a class="btn login-sso-btn" href="/auth/dingtalk">钉钉登录</a>')
+    alternatives = ('<p class="footnote login-sso-divider">或</p><div class="login-alternatives">'
+                    + "".join(links) + "</div>") if links else ""
     body = f"""<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -139,7 +142,7 @@ def login_page(db,error="",status=200):
     {alert}
     <button type="submit" class="btn primary">登录</button>
    </form>
-   {dingtalk}
+   {alternatives}
   </section>
  </main>
  <script>
@@ -542,6 +545,9 @@ EXTRA_COMMANDS = {
 }
 
 def command(db,u,name,v):
+    if name == "personnel":
+        from personnel import personnel_command
+        return personnel_command(db, u, v)
     if name == "task-assignment-preview":
         return task_assign.preview(db, u, v)
     if name == "task-assignment":
@@ -664,6 +670,34 @@ def routes(db,env):
         db.execute("SELECT 1 FROM users LIMIT 1").fetchone()
         return json_reply({"ready":True})
     if path=="/login":return login(db,env) if method=="POST" else login_page(db)
+    if path == "/integrations/windows/sync":
+        from windows_sync import synchronize
+        require(method == "POST", "请求方法无效。", 405)
+        require(env.get("CONTENT_TYPE","").split(";")[0] == "application/json", "请提交 JSON。")
+        return json_reply(synchronize(db, CONFIG, env, PUBLIC_ORIGIN, json.loads(data_in(env, 512*1024))))
+    if path in ("/auth/windows", "/auth/windows/attest", "/auth/windows/callback"):
+        cfg = sso_windows.configuration(CONFIG, PUBLIC_ORIGIN)
+        require(cfg, "未启用 Windows 登录。", 503)
+        require("https://" + env.get("HTTP_HOST", "").lower() == PUBLIC_ORIGIN.lower(),
+                "请从学堂正式地址登录。", 403)
+        if path == "/auth/windows/attest":
+            require(method == "POST", "请求方法无效。", 405)
+            require(env.get("CONTENT_TYPE", "").split(";")[0] == "application/json", "请提交 JSON。")
+            return json_reply(sso_windows.attest(db, cfg, env, json.loads(data_in(env, 2048))))
+        require(method == "GET", "请求方法无效。", 405)
+        if path == "/auth/windows":
+            endpoint, cookie = sso_windows.start(db, cfg)
+            return redirect(endpoint, [cookie, ("Referrer-Policy", "no-referrer")])
+        code = parse_qs(env.get("QUERY_STRING", "")).get("code", [""])[0]
+        user = sso_windows.finish(db, cfg, env, code)
+        if not user:
+            status, headers, body = login_page(db, "Windows 登录已失效或账号不可用，请重试或联系管理员。", 401)
+        else:
+            status, headers, body = redirect("/", create_sso_session(
+                db, user, env, PUBLIC_ORIGIN, action="Windows 登录"))
+        headers.insert(0, ("Set-Cookie", sso_windows.COOKIE + "=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0"))
+        headers.append(("Referrer-Policy", "no-referrer"))
+        return status, headers, body
     if path=="/auth/dingtalk" and method!="POST":
         require(sso_dingtalk.configured(db), "未启用钉钉登录。", 503)
         origin = request_origin(env)
@@ -684,7 +718,7 @@ def routes(db,env):
         try:
             profile = sso_dingtalk.exchange_user(code, sso_dingtalk.active_config(db))
             user = sso_dingtalk.upsert_user(db, profile)
-            status, headers, body = redirect("/", sso_dingtalk.create_session(db, user, env, PUBLIC_ORIGIN))
+            status, headers, body = redirect("/", create_sso_session(db, user, env, PUBLIC_ORIGIN, action="钉钉登录"))
             headers.append(sso_dingtalk.clear_state_cookie())
             return status, headers, body
         except Problem as err:
@@ -756,6 +790,10 @@ def routes(db,env):
         if next_index.is_file():
             return vue_entry(next_index)
         return legacy_entry()
+    if path == "/api/ding-notices" and method == "GET":
+        import ding_notices
+        require(is_super(u), "仅超级管理员可查看工作通知。", 403)
+        return json_reply(ding_notices.status(db))
     if path=="/api/state" and method=="GET":return json_reply(site_snapshot(db,u,request_origin(env)))
     if path == "/api/wechat/status" and method == "GET":
         require(wechat.ENABLED, "微信提醒尚未启用。", 404)

@@ -17,6 +17,7 @@ import UiRowActions from '../components/UiRowActions.vue'
 import UiBanner from '../components/UiBanner.vue'
 import UiPagination from '../components/UiPagination.vue'
 import UiSelect from '../components/UiSelect.vue'
+import PersonnelTools from '../components/PersonnelTools.vue'
 import OnboardingPacksDialog from '../components/OnboardingPacksDialog.vue'
 
 const session = useSessionStore()
@@ -28,6 +29,12 @@ const filters = reactive({ query: '', dept: '', role: '', status: 'current' })
 const rows = computed(() => filterAccounts(state.value?.accounts || [], filters))
 const page = ref(1)
 const pageRows = computed(() => rows.value.slice((page.value - 1) * 12, page.value * 12))
+const selected = ref<string[]>([])
+const eligible = computed(() => pageRows.value.filter(u => u.status !== 'removed' && u.id !== self.value).map(u => u.id))
+function select(ids: string[], checked: boolean) {
+  selected.value = checked ? [...new Set([...selected.value, ...ids])] : selected.value.filter(id => !ids.includes(id))
+}
+watch([filters, state], () => { selected.value = [] })
 watch(filters, () => { page.value = 1 })
 watch(() => rows.value.length, total => { page.value = Math.min(page.value, Math.max(1, Math.ceil(total / 12))) })
 const deptChoices = computed(() => [{ value: '', label: '所属部门' }, ...depts.value.map(value => ({ value, label: value }))])
@@ -76,14 +83,17 @@ async function submit() {
 }
 </script>
 <template>
-  <PageHeader title="用户管理" description="维护账号、部门归属与角色。"><UiButton primary icon="plus" :disabled="!!session.error" @click="open('edit')">新增用户</UiButton></PageHeader>
+  <PageHeader title="用户管理" description="维护账号、部门归属与角色。"><div class="actions personnel-actions" :class="{ 'has-selection': selected.length }"><PersonnelTools :ids="rows.map(u => u.id)" :selected="selected" @done="success = $event" /><UiButton primary icon="plus" :disabled="!!session.error" @click="open('edit')">新增用户</UiButton></div></PageHeader>
   <UiBanner v-if="success">{{ success }}</UiBanner>
   <section class="panel pad accounts-panel list-panel">
-    <div class="sec-title"><h2>用户列表 <span class="count">{{ rows.length }}</span></h2></div>
+    <div class="sec-title"><h2>用户列表 <span class="count">{{ rows.length }}</span></h2>
+      <UiCheck v-if="eligible.length" label="全选本页" :model-value="eligible.every(id => selected.includes(id))" @update:model-value="select(eligible, $event)" />
+      <UiButton v-if="selected.length" @click="selected = []">清空选择</UiButton>
+    </div>
     <div class="list-toolbar-actions"><UiSearch v-model="filters.query" label="搜索姓名、账号或岗位" /></div>
     <div class="list-table"><div class="tablewrap"><table class="mobile-table mobile-accounts" role="table"><thead><tr><th>姓名 / 账号</th><th><UiHeadFilter v-model="filters.dept" label="所属部门" :choices="deptChoices" :active="!!filters.dept" /></th><th><UiHeadFilter v-model="filters.role" label="角色" :choices="roleChoices" :active="!!filters.role" /></th><th><UiHeadFilter v-model="filters.status" label="状态" :choices="statusChoices" :active="filters.status !== 'current'" /></th><th>操作</th></tr></thead><tbody>
       <tr v-for="user in pageRows" :key="user.id" role="row">
-        <UiCell><strong>{{ user.name }}</strong> <span v-if="user.id === self" class="chip neutral account-self-chip">当前账号</span><small class="account-id">{{ user.id }}</small></UiCell>
+        <UiCell><UiCheck v-if="eligible.includes(user.id)" class="personnel-name" :label="user.name" :model-value="selected.includes(user.id)" @update:model-value="select([user.id], $event)" /><strong v-else>{{ user.name }}</strong> <span v-if="user.id === self" class="chip neutral account-self-chip">当前账号</span><small class="account-id">{{ user.id }}</small></UiCell>
         <UiCell label="所属部门">{{ user.dept }}<small v-if="user.jobTitle" class="account-id">{{ user.jobTitle }}</small><small v-if="departmentScoped(user.roles, policies)" class="account-id">管辖 {{ (user.managedDepts || [user.dept]).join('、') }}</small></UiCell>
         <UiCell label="角色">{{ shownRoles(user.roles).join('、') }}</UiCell>
         <UiCell><span class="chip" :class="user.status === 'active' ? 'success' : user.status === 'disabled' ? 'amber' : 'neutral'">{{ accountStates[user.status] }}</span></UiCell>

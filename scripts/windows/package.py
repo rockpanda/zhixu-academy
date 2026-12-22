@@ -98,6 +98,11 @@ def bundle(version, revision, archive_hash):
     files = {name: windows_text(template.replace('__ACTION__',action)) for name,action in LAUNCHERS.items()}
     note = (HERE/'README.txt').read_text(encoding='utf-8')
     files['README.txt'] = windows_text(note.replace('__VERSION__',version).replace('__COMMIT__',revision), True)
+    files['dingtalk-notices.md'] = windows_text((ROOT/'docs/dingtalk-notices.md').read_text(encoding='utf-8'), True)
+    files['windows-login/Sync-Academy.ps1'] = windows_text((HERE/'Sync-Academy.ps1').read_text(encoding='utf-8'), True)
+    for name in ('Login.ashx', 'Web.config'):
+        files['windows-login/iis/'+name] = windows_text((HERE/'iis'/name).read_text(encoding='utf-8'))
+    files['windows-login/README.md'] = windows_text((ROOT/'docs/windows-login.md').read_text(encoding='utf-8'), True)
     runtime = {'VERSION':(version+'\n').encode(), 'COMMIT':(revision+'\n').encode(),
                'compose.yaml':(ROOT/'compose.yaml').read_bytes(), '04-start.bat':files['04-start.bat'],
                'images.tar.sha256':(archive_hash+'  images.tar\n').encode()}

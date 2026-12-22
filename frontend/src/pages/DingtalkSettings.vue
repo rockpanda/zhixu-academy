@@ -1,14 +1,30 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch, onMounted } from 'vue'
 import { academyApi } from '../api/client'
-import type { DingtalkDeptMapItem, DingtalkRemoteDept } from '../api/types'
+import type { DingNotices, DingtalkDeptMapItem, DingtalkRemoteDept } from '../api/types'
 import { useSessionStore } from '../stores/session'
 import PageHeader from '../components/PageHeader.vue'
+import UiDataTable from '../components/UiDataTable.vue'
 import UiBanner from '../components/UiBanner.vue'
 import UiButton from '../components/UiButton.vue'
 import UiCheck from '../components/UiCheck.vue'
 import UiField from '../components/UiField.vue'
 import UiSelect from '../components/UiSelect.vue'
+
+const notices = ref<DingNotices>()
+const loadingNotices = ref(false)
+const noticeError = ref('')
+const deliveries = computed(() => (notices.value?.rows || []).map((row, key) => ({
+  key, cells: [row.title, row.kind, row.person, row.state, new Date(row.created * 1000).toLocaleString('zh-CN')]
+})))
+async function refreshNotices() {
+  loadingNotices.value = true
+  noticeError.value = ''
+  try { notices.value = await academyApi.dingNotices() }
+  catch (e) { noticeError.value = (e as Error).message }
+  finally { loadingNotices.value = false }
+}
+onMounted(refreshNotices)
 
 const session = useSessionStore()
 const snapshot = computed(() => session.snapshot)
@@ -169,7 +185,7 @@ async function saveDeptMapping() {
 
 <template>
   <template v-if="snapshot">
-    <PageHeader title="钉钉设置" description="员工可以用钉钉扫码登录。按顺序做完三步即可。" />
+    <PageHeader title="钉钉设置" description="配置扫码登录、部门对应，查看学习任务通知。" />
 
     <UiBanner v-if="feedback">{{ feedback }}</UiBanner>
     <UiBanner v-if="error" tone="danger">{{ error }}</UiBanner>
@@ -292,6 +308,17 @@ async function saveDeptMapping() {
         <div class="actions">
           <RouterLink class="btn" :to="{ name: 'departments' }">去部门管理</RouterLink>
         </div>
+      </template>
+    </section>
+    <section class="panel pad platform-section">
+      <div class="sec-title"><h2>工作通知</h2><UiButton :disabled="loadingNotices" @click="refreshNotices">刷新记录</UiButton></div>
+      <UiBanner v-if="noticeError" tone="danger">{{ noticeError }}</UiBanner>
+      <template v-else-if="notices">
+        <p v-if="!notices.enabled" class="footnote">未开启。请在服务器配置通知接收人，开启后可发送任务指派、催办和到期提醒。</p>
+        <UiBanner v-else-if="!notices.ready" tone="warn">请核对应用密钥、企业 ID 和通知配置，并启用钉钉应用。</UiBanner>
+        <p v-else class="footnote">已配置 {{ notices.count }} 人。下方显示最近 20 条记录，已受理表示钉钉已接收请求。</p>
+        <UiDataTable v-if="deliveries.length" :headers="['任务','类型','学堂账号','回执','创建时间']" :rows="deliveries" />
+        <p v-else-if="notices.ready" class="footnote">暂无工作通知记录。</p>
       </template>
     </section>
   </template>

@@ -20,6 +20,12 @@ class OfflinePackage(unittest.TestCase):
             script = files[name].decode('ascii')
             self.assertIn('-Action ' + action + '\r\n', script)
             self.assertNotIn('__ACTION__', script)
+        from xml.etree import ElementTree
+        config = ElementTree.fromstring(files["windows-login/iis/Web.config"])
+        self.assertEqual(config.find("./system.web/authentication").get("mode"), "Windows")
+        self.assertIn(b"/integrations/windows/sync", files["windows-login/Sync-Academy.ps1"])
+        self.assertIn(b"LogonUserIdentity", files["windows-login/iis/Login.ashx"])
+        self.assertIn(b"windows-login.json", files["windows-login/README.md"])
         self.assertEqual(files['04-start.bat'], files['runtime/04-start.bat'])
         self.assertTrue(files['runtime/deploy.ps1'].startswith(b'\xef\xbb\xbf'))
         self.assertNotIn(b'\r', files['runtime/rotate.sh'])

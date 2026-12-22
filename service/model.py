@@ -132,6 +132,19 @@ def initialize(url=None, demo=True, admin_password=None, media_root=None, *, res
             site_title TEXT NOT NULL, form_title TEXT NOT NULL, message TEXT NOT NULL,
             revision INTEGER NOT NULL, logo BYTEA, logo_mime TEXT
         );
+        CREATE TABLE IF NOT EXISTS windows_sync (sid TEXT PRIMARY KEY, stamp BIGINT NOT NULL);
+        CREATE TABLE IF NOT EXISTS ding_outbox (
+            id TEXT PRIMARY KEY, person TEXT NOT NULL, recipient TEXT NOT NULL, scope TEXT NOT NULL,
+            kind TEXT NOT NULL, task TEXT NOT NULL, due TEXT NOT NULL, title TEXT NOT NULL,
+            state TEXT NOT NULL DEFAULT 'pending', remote TEXT, attempts INTEGER DEFAULT 0,
+            created DOUBLE PRECISION NOT NULL, next_check DOUBLE PRECISION NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ding_queue ON ding_outbox(state,next_check);
+        CREATE TABLE IF NOT EXISTS windows_login (
+            state_hash TEXT PRIMARY KEY, browser_hash TEXT NOT NULL, code_hash TEXT UNIQUE,
+            sid TEXT, user_id TEXT, expires DOUBLE PRECISION NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS windows_login_expiry ON windows_login(expires);
         CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT REFERENCES users(id), expires DOUBLE PRECISION);
         CREATE TABLE IF NOT EXISTS throttle (key TEXT PRIMARY KEY, count INTEGER, expires DOUBLE PRECISION);
         CREATE TABLE IF NOT EXISTS courses (
@@ -511,6 +524,23 @@ def catalog_manager(u, kind):
 
 def audit(db,user,action,target):
     db.execute("INSERT INTO events(actor,action,object,created) VALUES(?,?,?,?)",(user["id"],action,target,dt.datetime.now(dt.timezone.utc).isoformat()))
+
+def create_sso_session(db, user, env, public_origin, *, action):
+    now = time.time()
+    db.execute("DELETE FROM sessions WHERE expires<=?", (now,))
+    token = secrets.token_urlsafe(36)
+    db.execute(
+        "INSERT INTO sessions(token,user_id,expires,via_sso) VALUES(?,?,?,TRUE)",
+        (hashlib.sha256(token.encode()).hexdigest(), user["id"], now + 12 * 3600),
+    )
+    audit(db, user, action, user["id"])
+    secure = ""
+    scheme = env.get("wsgi.url_scheme", "http")
+    if scheme == "https" or (public_origin or "").startswith("https://"):
+        secure = "; Secure"
+    return [
+        ("Set-Cookie", "academy_session=" + token + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200" + secure)
+    ]
 
 def cover_matches(content, mime):
     if mime == "image/jpeg":

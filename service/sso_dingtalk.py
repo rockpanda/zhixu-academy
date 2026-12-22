@@ -190,6 +190,10 @@ def authorize_url(public_origin="", state="", config=None):
     return "https://login.dingtalk.com/oauth2/auth?" + urllib.parse.urlencode(params)
 
 
+class ProviderRejected(RuntimeError):
+    """DingTalk explicitly returned an application error."""
+
+
 def _http_json(url, data=None, headers=None, method=None):
     body = None if data is None else json.dumps(data).encode()
     req = urllib.request.Request(
@@ -208,7 +212,7 @@ def _http_json(url, data=None, headers=None, method=None):
         raise RuntimeError("无法连接钉钉") from err
     code = payload.get("code", payload.get("errcode")) if isinstance(payload, dict) else None
     if code not in (None, 0, "0"):
-        raise RuntimeError("钉钉接口返回错误")
+        raise ProviderRejected("钉钉接口返回错误")
     return payload
 
 
@@ -529,21 +533,3 @@ def upsert_user(db, profile):
     user = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
     require(user and user["status"] == "active", "账号不可用。", 403)
     return user
-
-
-def create_session(db, user, env, public_origin=""):
-    now = time.time()
-    db.execute("DELETE FROM sessions WHERE expires<=?", (now,))
-    token = secrets.token_urlsafe(36)
-    db.execute(
-        "INSERT INTO sessions(token,user_id,expires,via_sso) VALUES(?,?,?,TRUE)",
-        (hashlib.sha256(token.encode()).hexdigest(), user["id"], now + 12 * 3600),
-    )
-    audit(db, user, "钉钉登录", user["id"])
-    secure = ""
-    scheme = env.get("wsgi.url_scheme", "http")
-    if scheme == "https" or (public_origin or "").startswith("https://"):
-        secure = "; Secure"
-    return [
-        ("Set-Cookie", "academy_session=" + token + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200" + secure)
-    ]
