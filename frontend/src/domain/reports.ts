@@ -300,20 +300,6 @@ export function recommendedCourses(
   return [...pinned, ...(fresh.length ? fresh : unpinned.filter(course => featuredIds.has(course.id)))].slice(0, 3)
 }
 
-export function hasManagementWorkspace(snapshot: Snapshot): boolean {
-  const { state } = snapshot
-  const permissions = state.permissions || []
-  const canManageUsers = Array.isArray(state.accounts) && Array.isArray(state.rolePolicies)
-  const hasCatalog = Boolean(state.catalogKinds?.length)
-  return (
-    permissions.includes('course.edit') ||
-    permissions.includes('task.assign') ||
-    permissions.includes('report.view') ||
-    canManageUsers ||
-    Boolean(state.operationsManager) ||
-    hasCatalog
-  )
-}
 
 export function courseVideoLengthLabel(course: Course): string {
   const seconds = course.chapters.filter(ch => ch.kind === 'video').reduce((sum, ch) => sum + (ch.duration || 0), 0)
@@ -325,4 +311,22 @@ export function shownRoles(roles: string[] = []): string[] {
   const clean = roles.filter(Boolean)
   const duties = clean.filter(role => role !== '普通用户')
   return duties.length ? duties : ['普通用户']
+}
+
+// Count chapter completions only within the report's authorized learner/course pairs.
+export function completionTrend(state: Snapshot['state'], items: ReportItem[], days: number, today = todayShanghai()) {
+  const end = Date.parse(today + 'T00:00:00Z')
+  const counts = new Map<string, number>()
+  for (let i = days - 1; i >= 0; i--) {
+    counts.set(new Date(end - i * 86400000).toISOString().slice(0, 10), 0)
+  }
+  for (const { c, p } of items) {
+    for (const chapter of c.chapters) {
+      const mark = state.records?.[`${p[0]}:${c.id}:${chapter.id}`]
+      if (mark?.done && mark.completedAt && counts.has(mark.completedAt)) {
+        counts.set(mark.completedAt, counts.get(mark.completedAt)! + 1)
+      }
+    }
+  }
+  return Array.from(counts, ([date, count]) => ({ date, count }))
 }

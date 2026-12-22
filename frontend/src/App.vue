@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSessionStore } from './stores/session'
-import { navigation, canAccessRoute } from './domain/navigation'
+import { workspaceGroups, hasManagementWorkspace, canAccessRoute } from './domain/navigation'
 import { shownRoles } from './domain/reports'
 import { flushStudyBeforeLogout } from './domain/study'
 import UiIcon from './components/UiIcon.vue'
@@ -13,21 +13,23 @@ import EmptyState from './components/EmptyState.vue'
 const session = useSessionStore()
 const route = useRoute()
 const router = useRouter()
-const groups = computed(() => session.snapshot ? navigation(session.snapshot) : [])
+const groups = computed(() => session.snapshot ? workspaceGroups(session.snapshot, Boolean(route.meta.management)) : [])
+const canSwitch = computed(() => session.snapshot && hasManagementWorkspace(session.snapshot))
+const workspaceHome = computed(() => route.meta.management ? 'admin-home' : 'home')
 const user = computed(() => session.snapshot?.user)
 const brand = computed(() => session.snapshot?.state.loginCopy?.siteTitle || '知序学堂')
 const brandLogo = computed(() => session.snapshot?.state.brandLogo || session.snapshot?.state.loginCopy?.hasLogo ? (session.snapshot?.state.loginCopy?.revision || session.snapshot?.state.brandLogo || 1) : 0)
 const allowed = computed(() => session.snapshot && canAccessRoute(session.snapshot, String(route.name)))
 const breadcrumbs = computed(() => {
   const mgmt = Boolean(route.meta.management)
-  const rootLabel = mgmt ? '管理后台' : '学习空间'
+  const rootLabel = mgmt ? '管理中心' : '学习空间'
   const rootRoute = mgmt && session.snapshot && canAccessRoute(session.snapshot, 'admin-home') ? 'admin-home' : 'home'
   const name = String(route.name || '')
   const currentTitle = String(route.meta.title || '')
   const list: { label: string; to?: string }[] = [{ label: rootLabel, to: rootRoute }]
   if (name === 'course-detail' || name === 'learn') {
     list.push({ label: '课程中心', to: 'courses' })
-  } else if (name === 'admin-course-detail' || name === 'course-editor' || name === 'catalog-settings') {
+  } else if (name === 'admin-course-detail' || name === 'course-editor' || (name === 'catalog-settings' && session.snapshot && canAccessRoute(session.snapshot, 'editor'))) {
     list.push({ label: '课程管理', to: 'editor' })
   } else if (name === 'task-detail') {
     list.push({ label: '任务管理', to: 'assign' })
@@ -98,12 +100,19 @@ onBeforeUnmount(() => {
     <div v-if="user" class="shell">
       <button type="button" class="mobileveil" aria-hidden="true" tabindex="-1" @click="mobileOpen = false" />
       <aside id="primary-sidebar" class="sidebar">
-        <RouterLink v-if="brandLogo" class="brand brand-logo" :to="{ name: 'home' }" :aria-label="`${brand}首页`"><img class="sidebar-logo" :src="`/login-logo?v=${brandLogo}`" alt="" /></RouterLink>
-        <RouterLink v-else class="brand oen-lockup" :to="{ name: 'home' }" :aria-label="`${brand}首页`"><span class="oen-wordmark"><strong>{{ brand }}</strong><small>ORANGE<br>ENGLISH</small></span></RouterLink>
+        <RouterLink v-if="brandLogo" class="brand brand-logo" :to="{ name: workspaceHome }" :aria-label="`${brand}首页`"><img class="sidebar-logo" :src="`/login-logo?v=${brandLogo}`" alt="" /></RouterLink>
+        <RouterLink v-else class="brand oen-lockup" :to="{ name: workspaceHome }" :aria-label="`${brand}首页`"><span class="oen-wordmark"><strong>{{ brand }}</strong><small>ORANGE<br>ENGLISH</small></span></RouterLink>
         <button class="iconbtn mobile-close" type="button" aria-label="收起导航" @click="mobileOpen = false"><UiIcon name="x" /></button>
         <nav class="side-scroll" aria-label="主导航">
+          <div v-if="canSwitch" class="workspace-switch" aria-label="切换空间" role="group">
+            <RouterLink v-for="space in [{ name: 'home', label: '学习空间', icon: 'book' }, { name: 'admin-home', label: '管理中心', icon: 'grid' }]"
+              :key="space.name" :to="{ name: space.name }" :aria-current="workspaceHome === space.name ? 'true' : undefined"
+              :aria-label="space.label" :title="space.label">
+              <UiIcon :name="space.icon" /><span>{{ space.label }}</span>
+            </RouterLink>
+          </div>
           <template v-for="group in groups" :key="group.title">
-            <div class="navgroup" :class="{ admin: group.title !== '学习空间' }"><span>{{ group.title }}</span></div>
+            <div v-if="group.title !== '管理中心' && (!canSwitch || group.title !== '学习空间')" class="navgroup" :class="{ admin: group.title !== '学习空间' }"><span>{{ group.title }}</span></div>
             <RouterLink
               v-for="item in group.items"
               :key="item.route"

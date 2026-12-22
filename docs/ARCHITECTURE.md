@@ -22,6 +22,9 @@ flowchart TD
 - 后端采用 Python WSGI（`service/server.py`，生产容器使用 Gunicorn），PostgreSQL 16 持久化数据。媒体转换及通知分别由 worker 进程执行。部署由 Docker Compose 管理。
 - 现有登录、首次改密、会话 Cookie、站内 `/api/` 接口保持兼容。Vue 与旧版共用会话及数据库。新页面使用 Vue Router 命名路由，菜单与访问规则由 `domain/navigation.ts` 统一维护。
 
+- 学习空间与管理中心共用会话。使用路由的 `management` 标记选择导航，个人设置与通知中心沿用来访空间。根入口使用当前账号在本浏览器的空间偏好，已有权限校验优先于偏好，直接访问命名路由保持目标页面。
+- 学员任务、管理任务分别通过 `learnerTasks` 和 `managedTaskRows` 与列表共用判定。工作台的章节完成人次仅统计报表可见范围内有完成日期的已完成章节，按上海日期展示。任务提醒以截止日为准，含未来三天内到期的任务。
+
 ## 2. 代码目录与职责
 
 | 位置 | 职责 |

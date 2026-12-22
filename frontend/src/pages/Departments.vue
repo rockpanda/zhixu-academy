@@ -22,7 +22,7 @@ function open(kind: 'create' | 'rename' | 'delete', target = '') { old.value=tar
 async function saved(){action.value=null;success.value='部门已更新。';await session.load()}
 </script>
 <template>
-  <PageHeader title="部门管理" description="部门决定账号归属，以及课程、任务和报表能看到的数据范围。"><UiButton primary icon="plus" :disabled="!!session.error" @click="open('create')">新增部门</UiButton></PageHeader>
+  <PageHeader title="部门管理" description="维护部门及账号归属，管理培训数据范围。"><UiButton primary icon="plus" :disabled="!!session.error" @click="open('create')">新增部门</UiButton></PageHeader>
   <UiBanner v-if="success">{{ success }}</UiBanner>
   <section class="panel pad accounts-panel">
     <div class="sec-title"><h2>部门列表 <span class="count">{{ rows.length }}</span></h2></div>

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import type { Announcement, Course } from '../api/types'
 import { canLearn, hasActivity, progress, record, courseTask } from '../domain/courses'
 import { formatVideoTime } from '../domain/study'
-import { courseVideoLengthLabel, featuredCourses, homeStudyParts, recommendedCourses } from '../domain/reports'
-import { taskDoneForPerson, taskOpen } from '../domain/tasks'
+import { featuredCourses, homeStudyParts, recommendedCourses } from '../domain/reports'
+import { learnerTasks } from '../domain/tasks'
 import { useSessionStore } from '../stores/session'
 import CourseCard from '../components/CourseCard.vue'
 import CourseCover from '../components/CourseCover.vue'
@@ -15,8 +15,6 @@ import UiIcon from '../components/UiIcon.vue'
 
 const session = useSessionStore()
 const snapshot = computed(() => session.snapshot)
-const heroIndex = ref(0)
-const heroPaused = ref(false)
 const selectedCategory = ref('全部')
 const activeAnnouncement = ref<Announcement | null>(null)
 
@@ -26,25 +24,23 @@ const visibleCourses = computed(() => {
 })
 
 const featured = computed(() => featuredCourses(visibleCourses.value, Boolean(snapshot.value?.state.featuredConfigured)))
-const activeHero = computed(() => (featured.value.length ? featured.value[heroIndex.value % featured.value.length] : undefined))
-
 const completedCount = computed(() => {
   if (!snapshot.value) return 0
   return visibleCourses.value.filter(course => progress(snapshot.value!.state, course) === 100).length
 })
 
-const pendingTasksCount = computed(() => {
-  if (!snapshot.value) return 0
-  const state = snapshot.value.state
-  const visibleIds = new Set(visibleCourses.value.map(course => course.id))
-  return (state.tasks || []).filter(
-    task =>
-      task.state !== 'withdrawn' &&
-      taskOpen(task) &&
-      task.people.includes('me') &&
-      visibleIds.has(task.course) &&
-      !taskDoneForPerson(state, task, 'me'),
-  ).length
+const pending = computed(() => {
+  const groups = learnerTasks(snapshot.value)
+  return [...groups.已逾期, ...groups.待完成]
+})
+const taskLink = computed(() => ({ name: 'tasks', query: pending.value[0]?.days < 0 ? { tab: 'late' } : {} }))
+const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit' }).format(new Date()))
+const greeting = hour < 12 ? '上午好' : hour < 18 ? '下午好' : '晚上好'
+const reminder = computed(() => {
+  const late = pending.value.filter(item => item.days < 0).length
+  if (late) return `有 ${late} 项任务已逾期，请查看任务详情。`
+  if (pending.value.length) return `还有 ${pending.value.length} 项学习任务待完成。`
+  return completedCount.value ? `已完成 ${completedCount.value} 门课程。` : undefined
 })
 
 const studyParts = computed(() =>
@@ -57,13 +53,33 @@ const inProgressCourses = computed(() => {
   return visibleCourses.value
     .filter(course => hasActivity(state, course) && progress(state, course) < 100)
     .sort((a, b) => (state.touch?.[b.id] || 0) - (state.touch?.[a.id] || 0))
-    .slice(0, 4)
 })
 
+const startedCount = computed(() => completedCount.value + inProgressCourses.value.length)
+const completionRate = computed(() => startedCount.value
+  ? Math.round(completedCount.value * 100 / startedCount.value) : 0)
+
+const nextTask = computed(() => {
+  const available = pending.value.filter(row => !row.missed && !row.quizPending)
+  return available.find(row => row.task.required !== false) || available[0]
+})
+const focusCourse = computed(() => inProgressCourses.value[0]
+  || nextTask.value?.course
+  || featured.value[0] || visibleCourses.value[0])
+const resume = computed(() => inProgressCourses.value.length ? resumeDetails(inProgressCourses.value[0]) : null)
+const focusLabel = computed(() => {
+  if (resume.value) return '继续学习'
+  if (nextTask.value) return nextTask.value.task.required === false ? '选修任务' : '必修课程'
+  return featured.value.length ? '本期精选' : '推荐课程'
+})
+const highlights = computed(() => featured.value.filter(course => course !== focusCourse.value).slice(0, 3))
+
+const candidates = computed(() => visibleCourses.value.filter(course =>
+  course !== focusCourse.value && !highlights.value.includes(course) && !hasActivity(snapshot.value!.state, course)))
+const categories = computed(() => ['全部', ...new Set(candidates.value.map(course => course.category).filter(Boolean))])
 const recommended = computed(() => {
   if (!snapshot.value) return []
-  const featuredIds = new Set(featured.value.map(course => course.id))
-  return recommendedCourses(snapshot.value.state, visibleCourses.value, featuredIds, selectedCategory.value)
+  return recommendedCourses(snapshot.value.state, candidates.value, new Set(), selectedCategory.value)
 })
 
 const publishedAnnouncements = computed(() =>
@@ -95,25 +111,6 @@ function shortDate(value?: string): string {
   return match ? `${match[2]}-${match[3]}` : plainText(value)
 }
 
-function heroDescription(course: Course): string {
-  const normalize = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[\p{P}\s]/gu, '')
-  const titleNorm = normalize(course.title)
-  const intro = course.intro?.trim()
-  if (intro && normalize(intro) !== titleNorm) return intro
-  const chapters = [...new Set(course.chapters.map(ch => ch.title.trim()).filter(name => name && normalize(name) !== titleNorm))].slice(0, 2)
-  return chapters.length ? `课程内容包括${chapters.join('、')}。` : ''
-}
-
-function heroMeta(course: Course): string[] {
-  const learners = snapshot.value?.state.courseStats?.[course.id]?.started || 0
-  return [
-    course.author ? `${course.author} 主讲` : '',
-    `${course.chapters.length} 个章节`,
-    courseVideoLengthLabel(course),
-    learners > 0 ? `${learners} 人已学习` : '',
-  ].filter(Boolean)
-}
-
 function resumeDetails(course: Course) {
   if (!snapshot.value) return { chapterId: course.chapters[0]?.id || '', chapterLabel: '', position: '', pct: 0 }
   const state = snapshot.value.state
@@ -135,107 +132,78 @@ function resumeDetails(course: Course) {
   }
 }
 
-function stepHero(delta: number) {
-  if (!featured.value.length) return
-  heroIndex.value = (heroIndex.value + delta + featured.value.length) % featured.value.length
-}
-
-let heroTimer: number | undefined
-onMounted(() => {
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
-  heroTimer = window.setInterval(() => {
-    if (
-      featured.value.length < 2 ||
-      document.hidden ||
-      reducedMotion.matches ||
-      heroPaused.value ||
-      document.querySelector('dialog[open]')
-    ) {
-      return
-    }
-    stepHero(1)
-  }, 6000)
-})
-
-onBeforeUnmount(() => {
-  if (heroTimer !== undefined) window.clearInterval(heroTimer)
-})
 </script>
 
 <template>
   <template v-if="snapshot">
     <PageHeader
-      :title="`欢迎回来，${snapshot.user.name}`"
-      :description="completedCount ? `你已完成 ${completedCount} 门课程。` : undefined"
+      :title="`${greeting}，${snapshot.user.name}`"
+      :description="reminder"
     >
       <span class="date home-date"><UiIcon name="cal" />{{ todayDisplay }}</span>
     </PageHeader>
 
-    <div class="overview home-overview">
-      <section
-        v-if="activeHero"
-        class="hero"
-        aria-label="本期精选"
-        @mouseenter="heroPaused = true"
-        @mouseleave="heroPaused = false"
-        @focusin="heroPaused = true"
-        @focusout="heroPaused = false"
-      >
-        <div class="hero-art" aria-hidden="true">
-          <CourseCover :course="activeHero" :state="snapshot.state" />
-        </div>
-        <div class="hero-content">
-          <span class="hero-tag"><UiIcon name="spark" />本期精选</span>
-          <h2>{{ activeHero.title }}</h2>
-          <p class="hero-desc">{{ heroDescription(activeHero) }}</p>
-          <div class="hero-meta">
-            <span v-for="item in heroMeta(activeHero)" :key="item">{{ item }}</span>
+    <div class="study-desk">
+      <section v-if="focusCourse" class="panel study-focus">
+        <div class="sec-title"><h2>{{ focusLabel }}</h2></div>
+        <div class="focus-main">
+          <div class="focus-cover"><CourseCover :course="focusCourse" :state="snapshot.state" /></div>
+          <div class="focus-copy">
+            <h3 :title="focusCourse.title">{{ focusCourse.title }}</h3>
+            <p>{{ resume ? [resume.chapterLabel, resume.position].filter(Boolean).join(' · ') : [focusCourse.author, focusCourse.category].filter(Boolean).join(' · ') }}</p>
+            <div v-if="resume" class="tinyrow">
+              <div class="track grow"><i :style="{ width: resume.pct + '%' }" /></div>{{ resume.pct }}%
+            </div>
+            <RouterLink class="btn primary" :to="resume ? { name: 'learn', params: { id: focusCourse.id, chapter: resume.chapterId } } : { name: 'course-detail', params: { id: focusCourse.id } }">
+              <UiIcon name="play" />{{ resume ? '继续学习' : '查看课程' }}
+            </RouterLink>
           </div>
-          <RouterLink class="btn primary" :to="{ name: 'course-detail', params: { id: activeHero.id } }">
-            <UiIcon name="book" />查看课程
-          </RouterLink>
-        </div>
-        <div v-if="featured.length > 1" class="hero-pager" role="group" aria-label="切换精选课程">
-          <button type="button" class="hero-arrow" aria-label="上一门精选课程" @click="stepHero(-1)">
-            <UiIcon name="left" />
-          </button>
-          <button
-            v-for="(item, index) in featured"
-            :key="item.id"
-            type="button"
-            class="hero-dot"
-            :class="{ sel: index === heroIndex % featured.length }"
-            :aria-current="index === heroIndex % featured.length"
-            :aria-label="`精选课程 ${index + 1}，${item.title}`"
-            @click="heroIndex = index"
-          >
-            <i />
-          </button>
-          <button type="button" class="hero-arrow" aria-label="下一门精选课程" @click="stepHero(1)">
-            <UiIcon name="chevr" />
-          </button>
         </div>
       </section>
-      <EmptyState v-else :message="visibleCourses.length ? '暂未设置精选课程' : '暂无可见课程'">
-        <RouterLink class="btn" :to="{ name: 'courses' }">浏览课程</RouterLink>
-      </EmptyState>
+      <EmptyState v-else message="暂无可见课程。" />
 
-      <section class="panel home-glance" aria-label="学习概览">
+      <section class="panel study-summary" aria-label="学习概览">
         <div class="sec-title"><h2>学习概览</h2></div>
-        <div class="home-glance-stats">
-          <RouterLink class="home-glance-stat" :to="{ name: 'tasks' }">
-            <span class="home-glance-label"><UiIcon name="task" /><small>待办</small></span>
-            <span class="home-glance-value"><b>{{ pendingTasksCount }}</b><em /></span>
+        <div class="summary-main">
+          <RouterLink class="completion-ring" :to="{ name: 'my-learning' }"
+            :aria-label="startedCount ? `已开始 ${startedCount} 门，已完成 ${completedCount} 门，完成率 ${completionRate}%` : '暂无学习记录'">
+            <svg viewBox="0 0 120 120" aria-hidden="true">
+              <defs>
+                <linearGradient id="completion-color" x1="0" y1="0" x2="1" y2="1">
+                  <stop stop-color="var(--brand)" />
+                  <stop offset="1" stop-color="var(--brand-mid)" />
+                </linearGradient>
+              </defs>
+              <circle cx="60" cy="60" r="54" stroke="var(--line)" />
+              <circle v-if="completionRate" cx="60" cy="60" r="54" pathLength="100"
+                stroke="url(#completion-color)" stroke-linecap="round" stroke-dasharray="100"
+                :stroke-dashoffset="100 - completionRate" transform="rotate(-90 60 60)" />
+            </svg>
+            <strong>{{ startedCount ? completionRate + '%' : '—' }}</strong>
+            <small>{{ startedCount ? '课程完成率' : '尚未开始' }}</small>
           </RouterLink>
-          <span class="home-glance-stat">
-            <span class="home-glance-label"><UiIcon name="clock" /><small>累计学习</small></span>
-            <span class="home-glance-value"><b>{{ studyParts[0] }}</b><em>{{ studyParts[1] }}</em></span>
-          </span>
-          <RouterLink class="home-glance-stat" :to="{ name: 'my-learning' }">
-            <span class="home-glance-label"><UiIcon name="check" /><small>已完成</small></span>
-            <span class="home-glance-value"><b>{{ completedCount }}</b><em>门</em></span>
-          </RouterLink>
+          <div class="summary-details">
+            <RouterLink :to="{ name: 'my-learning' }"><span>进行中</span><b>{{ inProgressCourses.length }} 门</b></RouterLink>
+            <RouterLink :to="{ name: 'my-learning', query: { tab: 'done' } }"><span>已完成</span><b>{{ completedCount }} 门</b></RouterLink>
+            <div><span>学习时长</span><b>{{ studyParts.join(' ') }}</b></div>
+          </div>
         </div>
+      </section>
+
+      <section class="panel pad study-tasks">
+        <div class="sec-title">
+          <h2>我的任务</h2>
+          <RouterLink class="linkbtn" :to="taskLink">全部任务<UiIcon name="chevr" /></RouterLink>
+        </div>
+        <RouterLink v-for="row in pending.slice(0, 3)" :key="row.task.id" class="desk-row"
+          :to="row.missed || row.quizPending ? { name: 'tasks', query: { tab: row.days < 0 ? 'late' : 'pending' } } : { name: 'course-detail', params: { id: row.course.id } }">
+          <span class="desk-symbol"><UiIcon name="task" /></span>
+          <b :title="row.task.title || row.course.title">{{ row.task.title || row.course.title }}</b>
+          <span class="chip" :class="row.tone">{{ row.label }}</span>
+          <small :class="{ 'task-alert': row.missed || row.quizPending }">{{ row.missed ? '已停止计入' : row.quizPending ? '待测验' : row.task.due }}</small>
+          <UiIcon name="chevr" />
+        </RouterLink>
+        <p v-if="!pending.length" class="overview-empty">暂无待完成任务。</p>
       </section>
 
       <section class="panel home-board">
@@ -254,6 +222,7 @@ onBeforeUnmount(() => {
               class="home-news-item"
               @click="activeAnnouncement = post"
             >
+              <span class="desk-symbol"><UiIcon name="notice" /></span>
               <span class="home-news-copy">
                 <b>{{ plainText(post.title) || '公告' }}</b>
                 <span v-if="plainText(post.content) && plainText(post.content) !== plainText(post.title)" class="home-news-excerpt">
@@ -270,6 +239,7 @@ onBeforeUnmount(() => {
               class="home-news-item"
               :to="{ name: 'notifications' }"
             >
+              <span class="desk-symbol"><UiIcon name="notice" /></span>
               <span class="home-news-copy">
                 <b>{{ plainText(notice.title) || '通知' }}</b>
               </span>
@@ -284,48 +254,21 @@ onBeforeUnmount(() => {
       </section>
     </div>
 
-    <section class="section resume-section">
-      <div class="sec-title">
-        <h2>继续学习 <span v-if="inProgressCourses.length" class="count">{{ inProgressCourses.length }}</span></h2>
-        <RouterLink class="linkbtn" :to="{ name: 'my-learning' }">
-          我的学习<UiIcon name="chevr" />
+    <section v-if="highlights.length" class="section panel study-picks">
+      <div class="sec-title"><h2>精选课程</h2><RouterLink class="linkbtn" :to="{ name: 'courses' }">课程中心<UiIcon name="chevr" /></RouterLink></div>
+      <div class="coursegrid recommend-grid">
+        <RouterLink v-for="course in highlights" :key="course.id" class="course course-tile" :to="{ name: 'course-detail', params: { id: course.id } }">
+          <CourseCard :course="course" :state="snapshot.state" :context="courseTask(snapshot.state, course, true) ? '必修' : '选修'" show-length featured />
         </RouterLink>
       </div>
-      <div v-if="inProgressCourses.length" class="resumelist">
-        <RouterLink
-          v-for="course in inProgressCourses"
-          :key="course.id"
-          class="resume"
-          :to="{ name: 'learn', params: { id: course.id, chapter: resumeDetails(course).chapterId } }"
-        >
-          <span class="resume-art"><CourseCover :course="course" :state="snapshot.state" /></span>
-          <div class="grow">
-            <h3 :title="course.title">{{ course.title }}</h3>
-            <small class="meta resume-chapter" :title="resumeDetails(course).chapterLabel">
-              {{ resumeDetails(course).chapterLabel }}
-            </small>
-            <small v-if="resumeDetails(course).position" class="resume-position">
-              {{ resumeDetails(course).position }}
-            </small>
-          </div>
-          <div class="resume-footer">
-            <div class="tinyrow">
-              <div class="track grow"><i :style="{ width: `${resumeDetails(course).pct}%` }" /></div>
-              <small>{{ resumeDetails(course).pct }}%</small>
-            </div>
-            <span class="resume-play"><UiIcon name="play" />继续</span>
-          </div>
-        </RouterLink>
-      </div>
-      <EmptyState v-else message="还没有进行中的课程。" />
     </section>
 
-    <section class="section">
+    <section v-if="candidates.length" class="section">
       <div class="sec-title">
         <h2>推荐课程</h2>
         <div class="sectabs">
           <button
-            v-for="category in ['全部', ...snapshot.subjects]"
+            v-for="category in categories"
             :key="category"
             type="button"
             class="pill"

@@ -175,25 +175,27 @@ async function saveDeptMapping() {
     <UiBanner v-if="error" tone="danger">{{ error }}</UiBanner>
 
     <section class="panel pad platform-section">
-      <div class="sec-title"><h2>1. 填写钉钉应用</h2></div>
+      <div class="sec-title"><h2>1. 配置钉钉应用</h2></div>
       <form class="platform-form" @submit.prevent="saveConfig">
         <UiCheck v-model="configForm.enabled" label="允许用钉钉登录" />
-        <UiField label="应用 Key" hint="打开钉钉应用，复制 AppKey。">
-          <input v-model="configForm.appKey" maxlength="128" autocomplete="off" />
-        </UiField>
-        <UiField label="应用密钥" hint="复制 AppSecret。保存后不再显示。">
-          <input
-            v-model="configForm.appSecret"
-            type="password"
-            maxlength="256"
-            autocomplete="new-password"
-            :placeholder="secretHint"
-          />
-        </UiField>
-        <UiField label="企业 ID" hint="复制 CorpId。填上以后，只有本公司员工能登录。">
-          <input v-model="configForm.corpId" maxlength="128" autocomplete="off" placeholder="选填" />
-        </UiField>
-        <p v-if="status.enabled && status.hasSecret && !status.mock" class="footnote">登录页已经会出现「钉钉登录」。</p>
+        <div class="integration-keys">
+          <UiField label="应用 Key" hint="打开钉钉应用，复制 AppKey。">
+            <input v-model="configForm.appKey" maxlength="128" autocomplete="off" />
+          </UiField>
+          <UiField label="应用密钥" hint="复制 AppSecret。保存后不再显示。">
+            <input
+              v-model="configForm.appSecret"
+              type="password"
+              maxlength="256"
+              autocomplete="new-password"
+              :placeholder="secretHint"
+            />
+          </UiField>
+          <UiField label="企业 ID" hint="复制 CorpId。填上以后，只有本公司员工能登录。">
+            <input v-model="configForm.corpId" maxlength="128" autocomplete="off" placeholder="选填" />
+          </UiField>
+        </div>
+        <p v-if="status.enabled && status.hasSecret && !status.mock" class="footnote">已在登录页启用钉钉登录。</p>
         <p v-if="status.mock" class="footnote">当前是演示，不会连接真正的钉钉。</p>
         <div class="actions">
           <a class="btn" href="https://open-dev.dingtalk.com/" target="_blank" rel="noopener noreferrer">打开钉钉开放平台</a>
@@ -203,7 +205,7 @@ async function saveDeptMapping() {
     </section>
 
     <section class="panel pad platform-section">
-      <div class="sec-title"><h2>2. 把地址交给钉钉</h2></div>
+      <div class="sec-title"><h2>2. 设置回调地址</h2></div>
       <div v-if="status.redirectUri" class="dingtalk-copy">
         <label class="field">
           回调地址
@@ -213,17 +215,17 @@ async function saveDeptMapping() {
       </div>
       <p v-else class="footnote">请用员工实际打开的网址进入本页，地址会显示在这里。</p>
       <ol class="dingtalk-guide">
-        <li>打开刚才那个钉钉应用。</li>
+        <li>在钉钉开放平台打开已配置的应用。</li>
         <li>找到回调地址，粘贴上面的地址并保存。</li>
         <li>打开通讯录的读取权限。</li>
       </ol>
       <div class="actions">
-        <UiButton :disabled="busy" @click="testConnection">检查是否连上</UiButton>
+        <UiButton :disabled="busy" @click="testConnection">测试连接</UiButton>
       </div>
     </section>
 
     <section class="panel pad platform-section">
-      <div class="sec-title"><h2>3. 对应部门</h2></div>
+      <div class="sec-title"><h2>3. 关联部门</h2></div>
       <p class="footnote">读取钉钉里的部门，再选择它对应到本平台的哪个部门。没选上的员工暂时不能登录。</p>
 
       <template v-if="depts.length">

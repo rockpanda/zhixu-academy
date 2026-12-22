@@ -18,7 +18,7 @@ x-runtime: &runtime
         create_host_path: false
 
 x-image-labels: &image-labels
-  org.opencontainers.image.version: "${ACADEMY_VERSION:-v0.5.11}"
+  org.opencontainers.image.version: "${ACADEMY_VERSION:-v0.5.12}"
 
 x-db-env: &db-env
   DATABASE_URL: "${DATABASE_URL:-}"
@@ -52,7 +52,7 @@ services:
       start_period: 10s
   academy:
     <<: *runtime
-    image: &academy-image "zhixu-academy-academy:${ACADEMY_VERSION:-v0.5.11}"
+    image: &academy-image "zhixu-academy-academy:${ACADEMY_VERSION:-v0.5.12}"
     build:
       context: .
       target: academy
@@ -83,7 +83,7 @@ services:
       start_period: 40s
   media-worker:
     <<: *runtime
-    image: "zhixu-academy-media-worker:${ACADEMY_VERSION:-v0.5.11}"
+    image: "zhixu-academy-media-worker:${ACADEMY_VERSION:-v0.5.12}"
     build:
       context: .
       target: media-worker

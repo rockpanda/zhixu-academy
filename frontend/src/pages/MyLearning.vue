@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRoute } from 'vue-router'
 import {computed,ref,watch} from 'vue'
 import {useSessionStore} from '../stores/session'
 import {canLearn,courseTask,hasActivity,progress} from '../domain/courses'
@@ -10,7 +11,7 @@ import UiCell from '../components/UiCell.vue'
 const session=useSessionStore(),snapshot=computed(()=>session.snapshot)
 const all=computed(()=>snapshot.value?.state.courses?.filter(course=>canLearn(course,snapshot.value!.user.dept))||[])
 const groups=computed(()=>{const state=snapshot.value?.state;return {'进行中':state?all.value.filter(course=>hasActivity(state,course)&&progress(state,course)<100):[],'已完成':state?all.value.filter(course=>progress(state,course)===100):[],'必修任务':state?all.value.filter(course=>courseTask(state,course,true)):[]}})
-const certificates=computed(()=>snapshot.value?.state.certificates||[]),tab=ref<'进行中'|'已完成'|'必修任务'|'结业证书'>('进行中'),page=ref(1)
+const certificates=computed(()=>snapshot.value?.state.certificates||[]),tab=ref<'进行中'|'已完成'|'必修任务'|'结业证书'> (useRoute().query.tab === 'done' ? '已完成' : '进行中'),page=ref(1)
 const tabs=computed(()=>[{name:'进行中' as const,count:groups.value['进行中'].length},{name:'已完成' as const,count:groups.value['已完成'].length},{name:'必修任务' as const,count:groups.value['必修任务'].length},{name:'结业证书' as const,count:certificates.value.length}])
 const courses=computed(()=>tab.value==='结业证书'?[]:groups.value[tab.value]);watch(tab,()=>{page.value=1});watch(()=>certificates.value.length,total=>{page.value=Math.min(page.value,Math.max(1,Math.ceil(total/12)))})
 </script>

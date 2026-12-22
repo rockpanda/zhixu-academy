@@ -103,7 +103,7 @@ async function submit() {
 
 <template>
   <template v-if="snapshot">
-    <PageHeader title="运营管理" description="向学员发布公告。">
+    <PageHeader title="运营管理" description="管理公告的发布状态和可见范围。">
       <UiButton primary icon="plus" :disabled="!!session.error" @click="openEdit(null)">新建公告</UiButton>
     </PageHeader>
 
@@ -147,7 +147,7 @@ async function submit() {
         </div>
         <UiPagination :page="page" :total="announcements.length" :page-size="12" @change="page = $event" />
       </template>
-      <EmptyState v-else message="暂无公告。" />
+      <EmptyState v-else icon="notice" message="暂无公告。新建公告后，可选择接收部门并发布。" />
     </section>
 
     <UiDialog

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRoute } from 'vue-router'
 import { computed, reactive, ref, watch } from 'vue'
 import {
   buildReportRows,
@@ -29,7 +30,8 @@ const filters = reactive({
   reportFrom: '',
   reportTo: '',
 })
-const activeTab = ref<ReportTab>('部门汇总')
+const initialTab = useRoute().query.tab
+const activeTab = ref<ReportTab>(initialTab === 'people' ? '人员明细' : initialTab === 'courses' ? '课程明细' : '部门汇总')
 const reportPage = ref(1)
 const deptPage = ref(1)
 
@@ -156,7 +158,9 @@ function removeTag(key: 'reportDept' | 'reportCourse' | 'reportTask' | 'date') {
 
 <template>
   <template v-if="snapshot">
-    <PageHeader title="学习报表" description="汇总当前可见范围内的学习记录和任务完成情况。" />
+    <PageHeader title="学习报表" description="汇总当前可见范围内的学习记录和任务完成情况。">
+      <a class="btn primary" :href="exportUrl"><UiIcon name="download" />导出 Excel</a>
+    </PageHeader>
 
     <div class="panel filterbar report-filterbar" role="group" aria-label="报表筛选">
       <div class="report-filter-main">
@@ -195,12 +199,11 @@ function removeTag(key: 'reportDept' | 'reportCourse' | 'reportTask' | 'date') {
             @change="filters.reportFrom = $event.from; filters.reportTo = $event.to"
           />
         </div>
-        <div class="report-toolbar-actions">
-          <button v-if="activeTags.length" type="button" class="linkbtn" @click="resetFilters">重置</button>
-          <a class="btn primary" :href="exportUrl"><UiIcon name="download" />导出 Excel</a>
-        </div>
       </div>
-      <p class="footnote report-date-hint">日期按章节最近一次学习记录及任务截止日期筛选。</p>
+      <div class="report-filter-note">
+        <p class="footnote">日期按章节最近一次学习记录及任务截止日期筛选。</p>
+        <button v-if="activeTags.length" type="button" class="linkbtn" @click="resetFilters">重置</button>
+      </div>
     </div>
 
     <div v-if="activeTags.length" class="filter-tags" role="group" aria-label="已选筛选条件">

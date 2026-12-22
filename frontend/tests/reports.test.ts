@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { learnerTasks, managedTaskRows } from '../src/domain/tasks.ts'
 import { academyApi } from '../src/api/client.ts'
 import type { Snapshot } from '../src/api/types.ts'
-import { canAccessRoute } from '../src/domain/navigation.ts'
+import { canAccessRoute, hasManagementWorkspace } from '../src/domain/navigation.ts'
 import {
+  completionTrend,
   buildReportRows,
   computeReportData,
   featuredCourses,
-  hasManagementWorkspace,
   homeStudyParts,
   recommendedCourses,
   reportDuration,
@@ -177,4 +178,26 @@ test('profile, wechat, operations and settings API endpoints match contract', as
       '/api/dingtalk-dept-map',
     ],
   )
+})
+
+test('chapter completions use the report scope and include both ends of the date window', () => {
+  const report = computeReportData(snapshot, {reportDept:'', reportCourse:'', reportTask:'', reportFrom:'', reportTo:''})
+  const trend = completionTrend(snapshot.state, report.items, 7, '2026-12-18')
+  assert.equal(trend.length, 7)
+  assert.deepEqual(trend[0], {date:'2026-12-12', count:1})
+  assert.deepEqual(trend.at(-1), {date:'2026-12-18', count:0})
+  assert.equal(trend.reduce((sum, day) => sum + day.count, 0), 1)
+})
+
+test('learner and manager queues respect task deadlines, completion and visibility', () => {
+  const sample = structuredClone(snapshot)
+  const tasks = sample.state.tasks!
+  tasks[0].people.push('me')
+  tasks[1].people.push('me')
+  tasks.push({...tasks[0], id:'hidden', state:'withdrawn'})
+  const groups = learnerTasks(sample, '2026-12-19')
+  assert.equal(groups.已逾期[0].missed, true)
+  assert.equal(groups.已完成.length, 1)
+  assert.equal(groups.已逾期.length, 1)
+  assert.deepEqual(managedTaskRows(sample.state, tasks, '2026-12-19').map(row => row.phase), ['late','due','withdrawn'])
 })

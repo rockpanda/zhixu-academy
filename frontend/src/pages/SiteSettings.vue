@@ -243,16 +243,18 @@ function onPickAsset(key: 'logo' | 'panel' | 'backdrop', event: Event) {
             <input v-model.number="rulesForm.dwell" type="number" min="1" max="120" required />
           </UiField>
         </div>
-        <UiField label="任务催办提前天数（逗号分隔）">
-          <input v-model="rulesForm.reminderDays" placeholder="3,1" required />
-        </UiField>
-        <UiField label="课程回收站保留天数">
-          <UiSelect
-            v-model="rulesForm.courseTrashRetentionDays"
-            aria-label="课程回收站保留天数"
-            :options="[0, 7, 30, 90].map(day => ({ value: day, label: day ? `${day} 天` : '关闭自动清理' }))"
-          />
-        </UiField>
+        <div class="formgrid">
+          <UiField label="任务催办提前天数（逗号分隔）">
+            <input v-model="rulesForm.reminderDays" placeholder="3,1" required />
+          </UiField>
+          <UiField label="课程回收站保留天数">
+            <UiSelect
+              v-model="rulesForm.courseTrashRetentionDays"
+              aria-label="课程回收站保留天数"
+              :options="[0, 7, 30, 90].map(day => ({ value: day, label: day ? `${day} 天` : '关闭自动清理' }))"
+            />
+          </UiField>
+        </div>
         <div class="actions account-form-actions">
           <UiButton primary type="submit" :disabled="busy">{{ busy ? '正在提交…' : '保存学习规则' }}</UiButton>
         </div>
@@ -262,13 +264,14 @@ function onPickAsset(key: 'logo' | 'panel' | 'backdrop', event: Event) {
     <section v-else-if="activeTab === 'login' && loginCopy" class="panel pad platform-section">
       <div class="sec-title"><h2>登录页</h2></div>
       <form id="login-copy-form" @submit.prevent="submitLoginCopy">
-        <UiField label="平台标题">
-          <input v-model="loginForm.siteTitle" maxlength="32" required />
-        </UiField>
-        <UiField label="登录标题">
-          <input v-model="loginForm.formTitle" maxlength="40" />
-        </UiField>
-        <p class="footnote">可以留空。留空后登录页不显示这一行。</p>
+        <div class="formgrid">
+          <UiField label="平台标题">
+            <input v-model="loginForm.siteTitle" maxlength="32" required />
+          </UiField>
+          <UiField label="登录标题（选填）">
+            <input v-model="loginForm.formTitle" maxlength="40" placeholder="留空则不显示登录标题" />
+          </UiField>
+        </div>
         <UiField label="登录提示或寄语">
           <input v-model="loginForm.message" maxlength="160" required />
         </UiField>

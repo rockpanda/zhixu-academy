@@ -39,7 +39,7 @@ onBeforeUnmount(() => controller?.abort())
 <template>
   <PageHeader title="操作日志" description="查看账号、课程和设置的变更记录。" />
   <section class="panel pad" :aria-busy="loading">
-    <div class="sec-title"><h2>操作记录</h2></div>
+    <div class="sec-title"><h2>操作记录 <span v-if="result" class="count">{{ result.total }}</span></h2></div>
     <UiBanner v-if="error" tone="danger">
       {{ error }} <UiButton :disabled="loading" @click="load()">重试</UiButton>
     </UiBanner>

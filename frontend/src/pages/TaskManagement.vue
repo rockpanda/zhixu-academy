@@ -1,17 +1,15 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useSessionStore } from '../stores/session'
 import {
   TASK_PHASES,
-  assignmentPhase,
+  managedTaskRows,
   assignmentTitle,
   filterManagedTasks,
   phaseLabel,
   phaseTone,
   scopedTasks,
-  taskDoneForPerson,
-  taskOpen,
-  type ManagedTaskRow,
 } from '../domain/tasks'
 import BatchAssignDialog from '../components/BatchAssignDialog.vue'
 import EmptyState from '../components/EmptyState.vue'
@@ -29,9 +27,11 @@ import UiSelect from '../components/UiSelect.vue'
 const session = useSessionStore()
 const snapshot = computed(() => session.snapshot)
 
+const phaseOptions = [TASK_PHASES[0], { value: 'ongoing', label: '进行中（含即将截止）' }, ...TASK_PHASES.slice(1)]
+const initialPhase = useRoute().query.phase
 const filters = reactive({
   query: '',
-  phase: '',
+  phase: initialPhase === 'late' || initialPhase === 'ongoing' ? initialPhase : '',
   course: '',
   from: '',
   to: '',
@@ -55,23 +55,7 @@ const courseOptions = computed(() => {
   return [...map.entries()]
 })
 
-const allRows = computed<ManagedTaskRow[]>(() => {
-  if (!snapshot.value) return []
-  const state = snapshot.value.state
-  const courses = state.courses || []
-  return sourceTasks.value
-    .map(task => {
-      const finished = task.people.filter(person => taskDoneForPerson(state, task, person)).length
-      const courseTitle = courses.find(item => item.id === task.course)?.title || task.courseTitle || ''
-      return {
-        task,
-        courseTitle,
-        finished,
-        phase: assignmentPhase(task, task.people.length, finished),
-      }
-    })
-    .sort((a, b) => Number(taskOpen(b.task)) - Number(taskOpen(a.task)) || a.task.due.localeCompare(b.task.due))
-})
+const allRows = computed(() => snapshot.value ? managedTaskRows(snapshot.value.state, sourceTasks.value) : [])
 
 const filtered = computed(() => filterManagedTasks(allRows.value, filters))
 const paged = computed(() => filtered.value.slice((page.value - 1) * 12, page.value * 12))
@@ -161,7 +145,7 @@ async function handleAssigned(message: string) {
           v-model="filters.phase"
           aria-label="任务状态"
           :active="Boolean(filters.phase)"
-          :options="TASK_PHASES"
+          :options="phaseOptions"
         />
         <UiSelect
           v-model="filters.course"

@@ -24,8 +24,7 @@ import SiteSettings from './pages/SiteSettings.vue'
 import TaskDetail from './pages/TaskDetail.vue'
 import TaskManagement from './pages/TaskManagement.vue'
 import Users from './pages/Users.vue'
-import { canAccessRoute } from './domain/navigation'
-import { hasManagementWorkspace } from './domain/reports'
+import { canAccessRoute, preferredWorkspace } from './domain/navigation'
 import { useSessionStore } from './stores/session'
 
 export const router = createRouter({
@@ -33,7 +32,7 @@ export const router = createRouter({
   routes: [
     { path: '/', name: 'root', component: Home, meta: { title: '知序学堂' } },
     { path: '/home', name: 'home', component: Home, meta: { title: '学习首页' } },
-    { path: '/admin-home', name: 'admin-home', component: AdminHome, meta: { title: '管理概览', management: true } },
+    { path: '/admin-home', name: 'admin-home', component: AdminHome, meta: { title: '工作台', management: true } },
     { path: '/reports', name: 'reports', component: Reports, meta: { title: '学习报表', management: true } },
     { path: '/operations', name: 'operations', component: Operations, meta: { title: '运营管理', management: true } },
     { path: '/operations/audit', redirect: '/audit' },
@@ -65,17 +64,27 @@ export const router = createRouter({
   ],
 })
 
-router.beforeEach(async to => {
+router.beforeEach(async (to, from) => {
   const session = useSessionStore()
   if (!session.snapshot) await session.load()
   if (to.name === 'root') {
-    return session.snapshot && hasManagementWorkspace(session.snapshot) ? { name: 'admin-home' } : { name: 'home' }
+    return { name: session.snapshot ? preferredWorkspace(session.snapshot) : 'home' }
+  }
+  if (session.snapshot && (to.name === 'notifications' || to.name === 'profile')) {
+    to.meta.management = from.name ? Boolean(from.meta.management) : preferredWorkspace(session.snapshot) === 'admin-home'
   }
   if (session.snapshot && !canAccessRoute(session.snapshot, String(to.name))) {
     return { name: 'home' }
   }
 })
 
-router.afterEach(to => {
+router.afterEach((to, _from, failure) => {
+  if (failure) return
+  const account = useSessionStore().snapshot?.user
+  if (account && to.name !== 'notifications' && to.name !== 'profile') {
+    try {
+      localStorage.setItem('zhixu.workspace.' + account.id, to.meta.management ? 'admin-home' : 'home')
+    } catch { /* 禁用存储时仍可正常切换 */ }
+  }
   document.title = `${String(to.meta.title || '知序学堂')} · 知序学堂`
 })

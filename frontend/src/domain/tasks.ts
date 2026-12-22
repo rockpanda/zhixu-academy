@@ -1,5 +1,5 @@
 import type { AcademyState, Course, LearningTask, Snapshot, TaskDetail } from '../api/types.ts'
-import { progress, record, todayShanghai } from './courses.ts'
+import { canLearn, progress, record, todayShanghai } from './courses.ts'
 
 export type TaskPhase = 'open' | 'due' | 'late' | 'done' | 'ended' | 'withdrawn'
 
@@ -115,7 +115,7 @@ export function filterManagedTasks(rows: ManagedTaskRow[], filters: TaskListFilt
       .filter(Boolean)
       .join(' ')
       .toLowerCase()
-    return (!filters.phase || filters.phase === phase) &&
+    return (!filters.phase || filters.phase === phase || (filters.phase === 'ongoing' && (phase === 'open' || phase === 'due'))) &&
       (!filters.course || filters.course === task.course) &&
       (!filters.from || task.due >= filters.from) &&
       (!filters.to || task.due <= filters.to) &&
@@ -148,4 +148,42 @@ export function formatReminderTime(remindedAt?: string, reminded?: string): stri
     if (!Number.isNaN(parsed.getTime())) return reminderTimeFormat.format(parsed)
   }
   return reminded || ''
+}
+
+export function learnerTasks(snapshot?: Snapshot | null, today = todayShanghai()) {
+  const rows = (snapshot?.state.tasks || []).flatMap(task => {
+    if (!snapshot || task.state === 'withdrawn' || !task.people.includes('me')) return []
+    const { state, user } = snapshot
+    const course = state.courses?.find(item => item.id === task.course)
+    if (!course || !canLearn(course, user.dept)) return []
+    const closed = !taskOpen(task)
+    const done = taskDoneForPerson(state, task, 'me', today)
+    const days = daysUntilDue(task.due, today)
+    const pct = closed ? task.myTaskProgress || 0 : progress(state, course)
+    const missed = !closed && days < 0 && !task.late && !done
+    return [{
+      task, course, closed, done, days, pct, missed,
+      quizPending: Boolean(task.quizRevision && !closed && !done && !missed && pct === 100),
+      label: closed ? '已结束' : done ? '已完成' : days < 0 ? `逾期 ${-days} 天` : days === 0 ? '今日截止' : `剩余 ${days} 天`,
+      tone: closed ? 'neutral' : done ? 'success' : days < 0 ? 'danger' : days <= 3 ? 'amber' : '',
+    }]
+  }).sort((a, b) => a.days - b.days)
+  return {
+    待完成: rows.filter(row => !row.closed && !row.done && row.days >= 0),
+    已逾期: rows.filter(row => !row.closed && !row.done && row.days < 0),
+    已完成: rows.filter(row => !row.closed && row.done),
+    已结束: rows.filter(row => row.closed),
+  }
+}
+
+export function managedTaskRows(state: AcademyState, tasks: LearningTask[], today = todayShanghai()): ManagedTaskRow[] {
+  const titles = new Map(state.courses?.map(course => [course.id, course.title]))
+  return tasks.map(task => {
+    const finished = task.people.filter(person => taskDoneForPerson(state, task, person, today)).length
+    return {
+      task, finished,
+      courseTitle: titles.get(task.course) || task.courseTitle || '',
+      phase: assignmentPhase(task, task.people.length, finished, today),
+    }
+  }).sort((a, b) => Number(taskOpen(b.task)) - Number(taskOpen(a.task)) || a.task.due.localeCompare(b.task.due))
 }

@@ -244,6 +244,7 @@ async function submitDialog() {
     </section>
 
     <section v-else class="panel pad">
+      <div class="sec-title"><h2>路径列表 <span class="count">{{ items.length }}</span></h2></div>
       <template v-if="pagedItems.length">
         <div class="tablewrap">
           <table class="mobile-table mobile-records" role="table">
@@ -285,7 +286,7 @@ async function submitDialog() {
         </div>
         <UiPagination :page="page" :total="items.length" :page-size="10" @change="page = $event" />
       </template>
-      <EmptyState v-else message="暂无学习路径。" />
+      <EmptyState v-else icon="layers" message="暂无学习路径。新建路径后，可按学习顺序添加课程。" />
     </section>
 
     <UiDialog
