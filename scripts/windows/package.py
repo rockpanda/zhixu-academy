@@ -63,6 +63,23 @@ def verify_archive(path, version, revision):
     check(seen == {*tags, PG}, 'Missing required image')
 
 
+def verify_vue(path, version):
+    # Dockerfile copies dist last. Compare bytes, not just the presence of an entry.
+    built = ROOT / 'dist/next'
+    assets = [p for p in built.rglob('*') if p.is_file()]
+    check((built/'index.html').is_file() and any(p.suffix == '.js' for p in assets), 'Missing Vue build')
+    with tarfile.open(path) as archive:
+        entries = json.load(archive.extractfile('manifest.json'))
+        layer = next(entry['Layers'][-1] for entry in entries if any(
+            tag.removeprefix('docker.io/library/') == 'zhixu-academy-academy:' + version
+            for tag in entry['RepoTags'] or []))
+        with tarfile.open(fileobj=archive.extractfile(layer)) as files:
+            for asset in assets:
+                with asset.open('rb') as source:
+                    check(digest(files.extractfile('app/' + asset.relative_to(ROOT).as_posix())) == digest(source),
+                          'Stale Vue asset: ' + asset.name)
+
+
 def docker_build(path, version, revision):
     run('docker','pull','--platform','linux/amd64',PG)
     for tag, target in images(version).items():
@@ -97,7 +114,7 @@ def bundle(version, revision, archive_hash):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output',type=Path,default=ROOT.parent)
-    parser.add_argument('--reuse-rc3',type=Path,help='Verified v0.4.20-rc.3 slim ZIP or its images.tar')
+    parser.add_argument('--reuse-rc3','--reuse-runtime',type=Path,help='Verified v0.4.20-rc.3 / rc.6 slim ZIP or its images.tar')
     args=parser.parse_args()
     check(not git('status','--porcelain','--untracked-files=all'), 'Commit pending changes before packaging')
     revision=git('rev-parse','HEAD')
@@ -106,6 +123,9 @@ def main():
     check(set(re.findall(r'ACADEMY_VERSION:-([^}]+)', (ROOT/'compose.yaml').read_text())) == {version},
           'Compose default must match VERSION')
     run('docker','compose','--env-file',os.devnull,'config','--quiet')
+    run('npm', '--prefix', 'frontend', 'ci', '--no-audit', '--no-fund')
+    run('npm', '--prefix', 'frontend', 'test')
+    run('npm', '--prefix', 'frontend', 'run', 'build')
     run('node','--test','tests/frontend.test.cjs')
     run(sys.executable,'-B','-m','unittest','discover','-s','tests','-p','test_windows*.py','-q')
     args.output.mkdir(parents=True,exist_ok=True)
@@ -121,6 +141,7 @@ def main():
         else:
             docker_build(images_tar,version,revision)
         verify_archive(images_tar,version,revision)
+        verify_vue(images_tar,version)
         with images_tar.open('rb') as stream:
             files=bundle(version,revision,digest(stream))
         check(git('rev-parse','HEAD')==revision and not git('status','--porcelain','--untracked-files=all'),

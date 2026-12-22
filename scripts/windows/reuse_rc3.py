@@ -1,4 +1,4 @@
-"""Rebuild only tracked application layers from the pinned offline amd64 runtime."""
+"""Rebuild application layers and the freshly built Vue entry from the pinned offline amd64 runtime."""
 from datetime import datetime, timezone
 import gzip
 import hashlib
@@ -15,12 +15,15 @@ BASE = '6adeab0ad1c1051540c4c1b004e35c2462c11fc3'
 ARCHIVE = '1d5e16c57b83a7f1c090467b43112cf377d31984cd55878f2b00f301dc55e1af'
 
 
+RC6_ARCHIVE = "a72ebbd5845fec98a0a126135b8229873252ffc7129145923611764e8255c76d"
+
+
 def checked_source(path, folder):
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as z:
             choices = [n for n in z.namelist() if n.endswith('/runtime/images.tar')]
-            if len(choices) != 1 or z.getinfo(choices[0]).file_size != 542228480:
-                raise ValueError('Expected the rc.3 slim package')
+            if len(choices) != 1 or z.getinfo(choices[0]).file_size > 600 * 1024**2:
+                raise ValueError('Expected the rc.3 or rc.6 slim package')
             path = folder/'base.tar'
             with z.open(choices[0]) as src, path.open('xb') as out:
                 shutil.copyfileobj(src, out, 1024**2)
@@ -28,8 +31,8 @@ def checked_source(path, folder):
     with path.open('rb') as f:
         for data in iter(lambda: f.read(1024**2), b''):
             sha.update(data)
-    if sha.hexdigest() != ARCHIVE:
-        raise ValueError('Only the verified rc.3 image archive can be used')
+    if sha.hexdigest() not in (ARCHIVE, RC6_ARCHIVE):
+        raise ValueError('Only the verified rc.3 or rc.6 image archive can be used')
     return path
 
 
@@ -69,6 +72,21 @@ def rebuild(source, target, version, revision):
         with tarfile.open(fileobj=io.BytesIO(raw)) as files:
             if any(not (item.isdir() or item.isfile()) for item in files):
                 raise ValueError('Unexpected link in application files')
+        if part == 'dist':
+            built = ROOT / 'dist/next'
+            if not (built / 'index.html').is_file():
+                raise ValueError('Missing Vue build')
+            contents = io.BytesIO(raw)
+            with tarfile.open(fileobj=contents, mode='a') as files:
+                for item in sorted(built.rglob('*')):
+                    if item.is_symlink():
+                        raise ValueError('Unexpected link in frontend build')
+                    if item.is_file():
+                        info = tarfile.TarInfo('app/' + item.relative_to(ROOT).as_posix())
+                        info.size, info.mtime = item.stat().st_size, stamp
+                        with item.open('rb') as stream:
+                            files.addfile(info, stream)
+            raw = contents.getvalue()
         return blob(gzip.compress(raw,mtime=0),'layer.v1.tar+gzip'), 'sha256:'+hashlib.sha256(raw).hexdigest()
 
     base = checked_source(source, target.parent)

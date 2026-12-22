@@ -15,3 +15,6 @@ __pycache__/
 .DS_Store
 /frontend/node_modules/
 /dist/next/
+
+/upgrade-history/
+/data.launch-lock/

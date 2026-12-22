@@ -1,5 +1,7 @@
 """Small helper run inside the verified release image, without Docker socket access."""
+import hashlib
 import json
+import shutil
 import ntpath
 import os
 from pathlib import Path
@@ -71,8 +73,17 @@ def preflight(site, root, version, config, containers):
     port = next(p for p in services['academy']['ports'] if int(p['target']) == 8765)
     host, number = port.get('host_ip') or '0.0.0.0', str(port['published'])
     source_version = (site / 'VERSION').read_text(encoding='utf-8-sig').strip().lstrip('v')
-    supported = {'0.4.14', '0.4.20-rc.3', '0.4.20-rc.4', '0.4.20-rc.5', version.lstrip('v')}
-    require(source_version in supported, '当前升级仅支持 0.4.14、0.4.20-rc.3、0.4.20-rc.4、0.4.20-rc.5 和目标版本重试。')
+    target = version.lstrip('v')
+    supported = {'0.4.14', *(f'0.4.20-rc.{i}' for i in range(3, 7))}
+    def stable_patch(value):
+        match = re.fullmatch(r'0\.5\.(0|[1-9][0-9]*)', value)
+        return int(match[1]) if match else None
+
+    old, new = stable_patch(source_version), stable_patch(target)
+    require(source_version == target or
+            (source_version in supported and (new is not None or target == '0.4.20-rc.6')) or
+            (old is not None and new is not None and old < new),
+            f'不支持从 {source_version} 升级至 {target}，请检查版本，禁止降级。')
     actual = [c['Config']['Labels'].get('com.docker.compose.service') for c in containers]
     require(actual.count('academy') == actual.count('postgres') == 1 and len(actual) == len(set(actual)),
             '无法唯一识别原应用和数据库容器。请保留容器，勿先执行 down。')
@@ -114,11 +125,116 @@ def replace_small(path, content):
     os.replace(out.name, path)
 
 
+DESCRIPTORS = ('compose.yaml', 'COMMIT', 'deploy.ps1', '04-start.bat', 'env.example', 'rotate.sh', 'VERSION')
+
+
+def fingerprint(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def inventory(root):
+    """Only regular files and directories. Never follow links outside the site."""
+    for name in (*DESCRIPTORS, '.env', 'data'):
+        path = root / name
+        if path.is_symlink():
+            raise ValueError('不支持符号链接 ' + name)
+        if name != 'data':
+            if path.exists():
+                require(path.is_file(), '部署文件异常 ' + name)
+                yield path
+            continue
+        require(path.is_dir(), '缺少 data')
+        def fail(error):
+            raise error
+        for parent, dirs, files in os.walk(path, onerror=fail):
+            yield Path(parent)
+            for child in dirs + files:
+                item = Path(parent) / child
+                require(not item.is_symlink(), '不支持符号链接 ' + str(item))
+            for child in files:
+                item = Path(parent) / child
+                require(item.is_file(), '不支持特殊文件 ' + str(item))
+                yield item
+
+
+def manifest(root):
+    return {str(p.relative_to(root)): None if p.is_dir() else fingerprint(p)
+            for p in inventory(root)}
+
+
+def cold_copy(src, dest):
+    dest.mkdir(mode=0o700)
+    for item in inventory(src):
+        target = dest / item.relative_to(src)
+        if item.is_dir():
+            target.mkdir(mode=0o700)
+        else:
+            shutil.copyfile(item, target)
+        # The Linux helper runs as root. Preserve PostgreSQL ownership on native mounts.
+        stat = item.stat()
+        if hasattr(os, 'chown') and os.geteuid() == 0:
+            os.chown(target, stat.st_uid, stat.st_gid)
+        shutil.copymode(item, target)
+
+
+def checkpoint(site, token, action, windows=True):
+    require(re.fullmatch('[0-9a-f]{32}', token), '无效备份编号')
+    history = site / 'upgrade-history'
+    require(not history.is_symlink(), '备份目录不能为链接')
+    backup = history / token
+    data = site / 'data'
+    if action != 'space':
+        require(not (data / 'postgres/postmaster.pid').exists(), '数据库未完全停止')
+    if action in ('space', 'backup'):
+        check_database(site)
+        require(not (data / '.install-pending').exists(), '请先完成站点初始化')
+        size = sum(p.stat().st_size for p in inventory(site))
+        require(shutil.disk_usage(site).free > 2 * size + 64 * 1024**2,
+                '备份与回退空间不足，需预留两份数据及 64 MiB 余量')
+        if action == 'space':
+            print(f'预计需预留 {(2 * size + 64 * 1024**2) / 1024**3:.2f} GiB，磁盘空间检查通过。')
+            return
+        history.mkdir(mode=0o700, exist_ok=True)
+        cold_copy(site, backup)
+        files = manifest(backup)
+        require(files == manifest(site), '备份校验失败，未切换版本')
+        check_database(backup)
+        replace_small(backup / 'verified.json', json.dumps(files, sort_keys=True).encode())
+        print('备份校验通过 upgrade-history/' + token)
+        return
+    require(action == 'rollback' and not backup.is_symlink(), '无效回退请求')
+    expected = json.loads((backup / 'verified.json').read_text())
+    require(manifest(backup) == expected, '备份已变化，禁止自动恢复')
+    check_database(backup)
+    stage = history / (token + '-restore')
+    cold_copy(backup, stage)
+    require(manifest(stage) == expected, '恢复副本校验失败')
+    failed = history / (token + '-failed')
+    failed.mkdir(mode=0o700)
+    data.rename(failed / 'data')
+    try:
+        (stage / 'data').rename(data)
+    except OSError:
+        (failed / 'data').rename(data)
+        raise
+    if windows:
+        for name in (*DESCRIPTORS, '.env'):
+            if (site / name).exists():
+                (site / name).rename(failed / name)
+            if (stage / name).exists():
+                (stage / name).rename(site / name)
+    print('已还原升级前数据，失败现场保留于 ' + failed.name)
+
+
 def activate(site, release, recover_bind=False):
     check_database(site)
     data = site / 'data'
     require(not (data / 'postgres/postmaster.pid').exists(), '数据库尚未完全停止，请检查。')
-    files = ('compose.yaml', 'COMMIT', 'deploy.ps1', '04-start.bat', 'env.example', 'rotate.sh', 'VERSION')
+    files = DESCRIPTORS
     for name in files:
         require((release / name).is_file(), '升级包缺少 ' + name)
     backup = site / 'upgrade-history' / (datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S') + '-' + secrets.token_hex(3))
@@ -148,6 +264,8 @@ if __name__ == '__main__':
             payload = json.load(sys.stdin)
             config, containers = payload['config'], payload['containers']
             preflight(site, os.environ['UPGRADE_ROOT'], (release / 'VERSION').read_text().strip(), config, containers)
+        elif sys.argv[1] in ('space', 'backup', 'rollback'):
+            checkpoint(site, sys.argv[2], sys.argv[1], windows='--git' not in sys.argv)
         elif sys.argv[1] == 'activate':
             activate(site, release, os.environ.get('UPGRADE_BIND') == 'legacy')
         else:

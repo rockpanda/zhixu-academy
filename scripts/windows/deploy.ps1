@@ -28,6 +28,7 @@ function Get-ProjectContainers {
             $legacy = $urls.Count -eq 1 -and $urls[0] -ceq 'DATABASE_URL=postgresql://zhixu:zhixu@postgres:5432/zhixu'
             $labels = $item.Config.Labels
             @{
+                Image=$item.Image; Tag=$item.Config.Image; Id=$item.Id; Running=$item.State.Running
                 Config = @{Labels=@{
                     'com.docker.compose.project'=$labels.'com.docker.compose.project'
                     'com.docker.compose.service'=$labels.'com.docker.compose.service'
@@ -62,7 +63,7 @@ function Import-Images {
     Assert-Package
     Invoke-Docker load -i (Join-Path $release 'images.tar')
     Assert-ImageRevision $release
-    Invoke-Docker run --rm --network none --pull never $app python -c "import gunicorn,psycopg,qrcode.image.svg,cryptography,server,wechat;from pathlib import Path;assert Path('/app/dist/ui.js').is_file()"
+    Invoke-Docker run --rm --network none --pull never $app python -c "import gunicorn,psycopg,qrcode.image.svg,cryptography,server,wechat;from pathlib import Path;assert Path('/app/dist/next/index.html').is_file() and list(Path('/app/dist/next/assets').glob('*.js'))"
     Invoke-Docker run --rm --network none --pull never $worker sh -ec "python -c 'import worker,psycopg,cryptography'; command -v ffmpeg; command -v pdftoppm; command -v soffice"
     Invoke-Docker run --rm --network none --pull never postgres:16-alpine postgres --version
 }
@@ -123,7 +124,7 @@ function Rotate-PendingPassword {
     Remove-Item -LiteralPath 'data\.secrets\rotate-postgres'
 }
 function Start-Site {
-    Invoke-Docker @compose up -d --no-build --pull never --wait
+    Invoke-Docker @compose up -d --no-build --pull never --wait --wait-timeout 180
     Invoke-Docker @compose ps
     Invoke-Docker @compose images
     Write-Host '实际发布地址'
@@ -157,28 +158,72 @@ function New-Site {
     Start-Site
     Write-Host '管理员临时密码保存在 data\initial-passwords\admin.txt。'
 }
+function Invoke-Checkpoint($operation, $token) {
+    Invoke-Docker run --rm --network none --pull never --user 0:0 --mount $siteMount --mount $releaseMount $app python /release/upgrade.py $operation $token
+}
 function Update-Site {
     Import-Images
     $legacy = Test-Upgrade
+    $token = [Guid]::NewGuid().ToString('N')
+    Invoke-Docker run --rm --network none --pull never --user 0:0 --mount "$siteMount,readonly" --mount $releaseMount $app python /release/upgrade.py space $token
     if ($Action -eq 'check') { Write-Host '预检通过。未停止服务，未修改站点文件。'; return }
-    if ((Read-Host '确认已有可恢复备份，允许短暂停机和数据库迁移？输入 Y 确认') -ne 'Y') { return }
+    $previous = Read-Version $root
+    Write-Host "升级 $previous → $version。请暂停使用站点，预留两份 data 的空间，保留独立备份。"
+    if ((Read-Host '允许停机、校验自动备份、升级及失败时还原快照？输入 Y 确认') -ne 'Y') { return }
     $lock = Join-Path $root 'data.launch-lock'
     New-Item -ItemType Directory -Path $lock | Out-Null
     try {
         Assert-ProjectPath $root
-        if ((Test-Upgrade) -ne $legacy) { throw '预检后监听地址发生变化，已取消。' }
-        Invoke-Docker @compose stop --timeout 120 academy media-worker notification-worker
-        Invoke-Docker @compose stop --timeout 120 postgres
-        $env:UPGRADE_BIND = if ($legacy) { 'legacy' } else { 'keep' }
-        Invoke-Docker run --rm --network none --pull never --env UPGRADE_BIND --mount $siteMount --mount $releaseMount $app python /release/upgrade.py activate
-        $compose = @('compose','--project-directory',$root,'-f',(Join-Path $root 'compose.yaml'))
-        $null = Read-Config
-        Assert-ImageRevision $root
-        Rotate-PendingPassword
-        Start-Site
-        Write-Host "升级完成。后续修改 $root\.env 后，在该目录运行 04-start.bat。"
+        if ((Test-Upgrade) -ne $legacy -or (Read-Version $root) -ne $previous) { throw '预检后配置变化，已取消。' }
+        $old = @(Get-ProjectContainers)
+        $running = @($old | Where-Object { $_.Running } | ForEach-Object { $_.Id })
+        # Pin the exact old images, including PostgreSQL, before Compose replaces containers.
+        $images = @{}
+        foreach ($item in $old) {
+            $name = $item.Config.Labels.'com.docker.compose.service'
+            $pin = "zhixu-rollback-${name}:$token"
+            Invoke-Docker image tag $item.Image $pin
+            $images[$item.Tag] = $pin
+        }
+        $verified = $false
+        try {
+            Invoke-Docker @compose stop --timeout 120 academy media-worker notification-worker
+            Invoke-Docker @compose stop --timeout 120 postgres
+            Invoke-Checkpoint backup $token
+            $verified = $true
+            $env:UPGRADE_BIND = if ($legacy) { 'legacy' } else { 'keep' }
+            Invoke-Docker run --rm --network none --pull never --env UPGRADE_BIND --mount $siteMount --mount $releaseMount $app python /release/upgrade.py activate
+            $compose = @('compose','--project-directory',$root,'-f',(Join-Path $root 'compose.yaml'))
+            $null = Read-Config
+            Assert-ImageRevision $root
+            Rotate-PendingPassword
+            Start-Site
+        } catch {
+            $reason = $_.Exception.Message
+            if (!$verified) {
+                if ($running.Count) { Invoke-Docker start @running }
+                throw "未切换版本，已请求重启原容器。$reason"
+            }
+            Write-Host "升级未通过，正在还原。备份目录 $root\upgrade-history\$token"
+            try {
+                # Use the verified release descriptor even if activation was interrupted.
+                $compose = @('compose','--project-directory',$root,'-f',(Join-Path $release 'compose.yaml'))
+                Invoke-Docker @compose stop --timeout 120 academy media-worker notification-worker
+                Invoke-Docker @compose stop --timeout 120 postgres
+                Invoke-Checkpoint rollback $token
+                foreach ($tag in $images.Keys) { Invoke-Docker image tag $images[$tag] $tag }
+                $env:ACADEMY_VERSION = $previous
+                $compose = @('compose','--project-directory',$root,'-f',(Join-Path $root 'compose.yaml'))
+                Invoke-Docker @compose up -d --no-build --pull never --wait --wait-timeout 180 --force-recreate
+            } catch {
+                throw "升级失败 $reason。自动回退未完成，请停止操作，保留 $root\upgrade-history\$token 并检查日志。$($_.Exception.Message)"
+            }
+            throw "升级失败，已回退至 $previous。$reason"
+        }
+        Write-Host "升级完成。备份编号 $token。后续请在 $root 运行 04-start.bat。"
     } finally { Remove-Item -LiteralPath $lock }
 }
+
 try {
     foreach ($key in @('COMPOSE_FILE','COMPOSE_PROJECT_NAME','COMPOSE_ENV_FILES','COMPOSE_DISABLE_ENV_FILE','COMPOSE_PROFILES',
         'ACADEMY_HOST','ACADEMY_PORT','ACADEMY_WECHAT_NOTICES','ACADEMY_PUBLIC_ORIGIN','ACADEMY_COURSE_UPLOAD_MAX_GIB',

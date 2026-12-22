@@ -182,3 +182,65 @@ class WindowsUpgrade(unittest.TestCase):
         self.assertFalse((self.site/'upgrade-history').exists())
         self.assertFalse((self.data/'.secrets').exists())
         self.assertEqual((self.site/'VERSION').read_text(),'v0.4.14')
+
+    def set_current_site(self, tag='v0.4.20-rc.6'):
+        (self.site/'VERSION').write_text(tag)
+        (self.data/'.secrets').mkdir(exist_ok=True)
+        (self.data/'.secrets/postgres').write_text('1'*64)
+        self.version = 'v0.5.11'
+        (self.release/'VERSION').write_text(self.version)
+        for svc in ('academy','notification-worker','media-worker'):
+            self.cfg['services'][svc]['image'] = svc + ':' + self.version
+
+    def test_stable_upgrade_matrix(self):
+        for tag in ('v0.4.20-rc.6','v0.5.0','v0.5.9','v0.5.10','v0.5.11'):
+            self.set_current_site(tag)
+            self.check()
+        for tag in ('v0.5.12','v0.6.0','v0.4.20-rc.7','v0.5.1-dev'):
+            self.set_current_site(tag)
+            with self.assertRaises(ValueError):
+                self.check()
+
+    def test_recover_data_env_and_descriptors_after_failed_start(self):
+        self.set_current_site()
+        marker = self.data/'media/课程.mp4'
+        marker.write_bytes(b'original')
+        (self.site/'.env').write_bytes(b'ACADEMY_PORT=8765\r\n')
+        token = 'b'*32
+        before = upgrade.manifest(self.site)
+        upgrade.checkpoint(self.site, token, 'space')
+        self.assertFalse((self.site/'upgrade-history').exists())
+        upgrade.checkpoint(self.site, token, 'backup')
+        upgrade.activate(self.site, self.release)
+        marker.write_bytes(b'changed')
+        (self.data/'.secrets/postgres').write_text('2'*64)
+        (self.site/'.env').unlink()
+        upgrade.checkpoint(self.site, token, 'rollback')
+        self.assertEqual(before, upgrade.manifest(self.site))
+        self.assertEqual((self.site/'upgrade-history'/(token+'-failed')/'data/media/课程.mp4').read_bytes(),b'changed')
+
+    def test_verified_backup_required_before_restore(self):
+        self.set_current_site()
+        token = 'c'*32
+        upgrade.checkpoint(self.site, token, 'backup')
+        (self.site/'upgrade-history'/token/'data/postgres/PG_VERSION').write_text('17')
+        before = upgrade.manifest(self.site)
+        with self.assertRaises(ValueError):
+            upgrade.checkpoint(self.site, token, 'rollback')
+        self.assertEqual(before, upgrade.manifest(self.site))
+
+    def test_running_site_cannot_be_copied(self):
+        self.set_current_site()
+        (self.data/'postgres/postmaster.pid').touch()
+        with self.assertRaises(ValueError):
+            upgrade.checkpoint(self.site, 'c'*32, 'backup')
+
+    def test_preflight_space_and_invalid_paths(self):
+        from unittest.mock import patch
+        self.set_current_site()
+        with patch.object(upgrade.shutil, 'disk_usage') as usage:
+            usage.return_value.free = 0
+            with self.assertRaisesRegex(ValueError, '空间不足'):
+                upgrade.checkpoint(self.site, 'c'*32, 'space')
+        with self.assertRaises(ValueError):
+            upgrade.checkpoint(self.site, '../oops', 'backup')
