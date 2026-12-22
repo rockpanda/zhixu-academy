@@ -45,8 +45,11 @@ const showManual = ref(false)
 const manualRows = ref<{ ding_dept_id: string; dept_name: string }[]>([])
 
 const busy = ref(false)
-const feedback = ref('')
-const error = ref('')
+const message = reactive({ config: '', callback: '', departments: '' })
+const issue = reactive({ config: '', callback: '', departments: '' })
+const receiptTone: Record<string, string> = {
+  已读: 'success', 未读: 'amber', 失败: 'red', 结果未知: 'amber',
+}
 const callbackInputRef = ref<HTMLInputElement | null>(null)
 
 watch(
@@ -72,8 +75,8 @@ const secretHint = computed(() => (status.value.hasSecret ? '已保存，不修�
 async function saveConfig() {
   if (busy.value) return
   busy.value = true
-  error.value = ''
-  feedback.value = ''
+  issue.config = ''
+  message.config = ''
   try {
     await academyApi.saveDingtalkConfig({
       enabled: configForm.enabled,
@@ -83,9 +86,9 @@ async function saveConfig() {
     })
     configForm.appSecret = ''
     await session.load()
-    feedback.value = '已保存。接下来把地址贴到钉钉。'
+    message.config = '已保存。接下来把地址贴到钉钉。'
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : '保存失败，请重试。'
+    issue.config = reason instanceof Error ? reason.message : '保存失败，请重试。'
   } finally {
     busy.value = false
   }
@@ -101,19 +104,20 @@ async function copyCallback() {
     callbackInputRef.value?.select()
     document.execCommand('copy')
   }
-  feedback.value = '地址已复制'
+  issue.callback = ''
+  message.callback = '地址已复制'
 }
 
 async function testConnection() {
   if (busy.value) return
   busy.value = true
-  error.value = ''
-  feedback.value = ''
+  issue.callback = ''
+  message.callback = ''
   try {
     const result = await academyApi.testDingtalk()
-    feedback.value = result.message || '已连上钉钉'
+    message.callback = result.message || '已连上钉钉'
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : '连接检查失败。'
+    issue.callback = reason instanceof Error ? reason.message : '连接检查失败。'
   } finally {
     busy.value = false
   }
@@ -122,8 +126,8 @@ async function testConnection() {
 async function fetchRemoteDepts() {
   if (busy.value) return
   busy.value = true
-  error.value = ''
-  feedback.value = ''
+  issue.departments = ''
+  message.departments = ''
   try {
     const result = await academyApi.dingtalkDepartments()
     const list = result.departments || []
@@ -134,12 +138,17 @@ async function fetchRemoteDepts() {
       nextMap[String(item.id)] = saved.get(String(item.id)) || (depts.value.includes(item.name) ? item.name : '')
     }
     remoteMapping.value = nextMap
-    feedback.value = list.length ? `读到 ${list.length} 个部门` : '没有读到部门'
+    message.departments = list.length ? `已读取 ${list.length} 个部门` : ''
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : '读取钉钉部门失败。'
+    issue.departments = reason instanceof Error ? reason.message : '读取钉钉部门失败。'
   } finally {
     busy.value = false
   }
+}
+
+function toggleManual() {
+  showManual.value = !showManual.value
+  if (showManual.value && !manualRows.value.length) addManualRow()
 }
 
 function addManualRow() {
@@ -149,8 +158,8 @@ function addManualRow() {
 async function saveDeptMapping() {
   if (busy.value) return
   busy.value = true
-  error.value = ''
-  feedback.value = ''
+  issue.departments = ''
+  message.departments = ''
   try {
     const seen = new Set<string>()
     const items: DingtalkDeptMapItem[] = []
@@ -174,9 +183,9 @@ async function saveDeptMapping() {
     }
     await academyApi.saveDingtalkDeptMap(items)
     await session.load()
-    feedback.value = '部门对应已保存'
+    message.departments = '部门对应已保存'
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : '保存对应失败。'
+    issue.departments = reason instanceof Error ? reason.message : '保存对应失败。'
   } finally {
     busy.value = false
   }
@@ -185,13 +194,10 @@ async function saveDeptMapping() {
 
 <template>
   <template v-if="snapshot">
-    <PageHeader title="钉钉设置" description="配置扫码登录、部门对应，查看学习任务通知。" />
+    <PageHeader title="钉钉设置" description="配置员工扫码登录和部门对应关系，查看学习任务通知。" />
 
-    <UiBanner v-if="feedback">{{ feedback }}</UiBanner>
-    <UiBanner v-if="error" tone="danger">{{ error }}</UiBanner>
-
-    <section class="panel pad platform-section">
-      <div class="sec-title"><h2>1. 配置钉钉应用</h2></div>
+    <section class="panel pad platform-section ding-section">
+      <div class="sec-title"><h2><span class="count">1</span>配置钉钉应用</h2></div>
       <form class="platform-form" @submit.prevent="saveConfig">
         <UiCheck v-model="configForm.enabled" label="允许用钉钉登录" />
         <div class="integration-keys">
@@ -207,7 +213,7 @@ async function saveDeptMapping() {
               :placeholder="secretHint"
             />
           </UiField>
-          <UiField label="企业 ID" hint="复制 CorpId。填上以后，只有本公司员工能登录。">
+          <UiField label="企业 ID" hint="填写 CorpId，限制为本企业员工登录。">
             <input v-model="configForm.corpId" maxlength="128" autocomplete="off" placeholder="选填" />
           </UiField>
         </div>
@@ -215,13 +221,15 @@ async function saveDeptMapping() {
         <p v-if="status.mock" class="footnote">当前是演示，不会连接真正的钉钉。</p>
         <div class="actions">
           <a class="btn" href="https://open-dev.dingtalk.com/" target="_blank" rel="noopener noreferrer">打开钉钉开放平台</a>
-          <UiButton primary type="submit" :disabled="busy">{{ busy ? '正在提交…' : '保存' }}</UiButton>
+          <UiButton primary type="submit" :disabled="busy">{{ busy ? '正在提交…' : '保存配置' }}</UiButton>
         </div>
+        <UiBanner v-if="issue.config" tone="danger">{{ issue.config }}</UiBanner>
+        <UiBanner v-else-if="message.config">{{ message.config }}</UiBanner>
       </form>
     </section>
 
-    <section class="panel pad platform-section">
-      <div class="sec-title"><h2>2. 设置回调地址</h2></div>
+    <section class="panel pad platform-section ding-section">
+      <div class="sec-title"><h2><span class="count">2</span>设置回调地址</h2></div>
       <div v-if="status.redirectUri" class="dingtalk-copy">
         <label class="field">
           回调地址
@@ -230,28 +238,28 @@ async function saveDeptMapping() {
         <UiButton @click="copyCallback">复制地址</UiButton>
       </div>
       <p v-else class="footnote">请用员工实际打开的网址进入本页，地址会显示在这里。</p>
-      <ol class="dingtalk-guide">
-        <li>在钉钉开放平台打开已配置的应用。</li>
-        <li>找到回调地址，粘贴上面的地址并保存。</li>
-        <li>打开通讯录的读取权限。</li>
-      </ol>
-      <div class="actions">
+      <div class="ding-guide">
+        <p class="footnote">在钉钉开放平台保存应用的回调地址，开通通讯录读取权限后测试连接。</p>
         <UiButton :disabled="busy" @click="testConnection">测试连接</UiButton>
       </div>
+      <UiBanner v-if="issue.callback" tone="danger">{{ issue.callback }}</UiBanner>
+      <UiBanner v-else-if="message.callback">{{ message.callback }}</UiBanner>
     </section>
 
-    <section class="panel pad platform-section">
-      <div class="sec-title"><h2>3. 关联部门</h2></div>
-      <p class="footnote">读取钉钉里的部门，再选择它对应到本平台的哪个部门。没选上的员工暂时不能登录。</p>
+    <section class="panel pad platform-section ding-section">
+      <div class="sec-title"><h2><span class="count">3</span>关联部门</h2></div>
+      <p class="footnote">为钉钉部门选择对应的学堂部门。未关联部门的员工暂时无法通过钉钉登录。</p>
 
       <template v-if="depts.length">
         <div class="actions">
-          <UiButton :primary="!remoteDepts" :disabled="busy" @click="fetchRemoteDepts">读取钉钉部门</UiButton>
-          <UiButton @click="showManual = !showManual">{{ showManual ? '收起手动填写' : '手动填写编号' }}</UiButton>
+          <UiButton :primary="!remoteDepts?.length && !showManual" :disabled="busy" @click="fetchRemoteDepts">读取钉钉部门</UiButton>
+          <UiButton :aria-expanded="showManual" @click="toggleManual">{{ showManual ? '收起手动填写' : '手动填写编号' }}</UiButton>
         </div>
 
+        <UiBanner v-if="issue.departments" tone="danger">{{ issue.departments }}</UiBanner>
+        <UiBanner v-else-if="message.departments">{{ message.departments }}</UiBanner>
         <template v-if="remoteDepts">
-          <template v-if="remoteDepts.length">
+          <div v-if="remoteDepts.length" class="ding-mappings">
             <div class="dingtalk-dept-head">
               <span>钉钉里的部门</span>
               <span>本平台的部门</span>
@@ -267,26 +275,22 @@ async function saveDeptMapping() {
                 ]"
               />
             </div>
-            <div class="actions">
-              <UiButton primary icon="save" :disabled="busy" @click="saveDeptMapping">保存对应</UiButton>
-            </div>
-          </template>
+          </div>
           <p v-else class="footnote">没有读到部门。</p>
         </template>
-        <ul v-else-if="deptMap.length" class="dingtalk-current">
+        <ul v-else-if="deptMap.length && !showManual" class="dingtalk-current">
           <li v-for="item in deptMap" :key="item.ding_dept_id">
             {{ item.dept_name }}<span>钉钉部门 {{ item.ding_dept_id }}</span>
           </li>
         </ul>
-        <p v-else class="footnote">还没有对应。读取部门后，在下拉里选择。</p>
 
-        <div v-if="showManual" id="dingtalk-manual">
+        <div v-if="showManual" id="dingtalk-manual" class="ui-surface">
           <div id="dingtalk-map-list">
-            <div v-for="(row, index) in manualRows" :key="index" class="formgrid dingtalk-map-row">
+            <div v-for="(row, index) in manualRows" :key="index" class="dingtalk-map-row">
               <UiField label="钉钉部门编号">
                 <input v-model="row.ding_dept_id" maxlength="64" />
               </UiField>
-              <UiField label="对应到">
+              <UiField label="学堂部门">
                 <UiSelect
                   v-model="row.dept_name"
                   aria-label="对应部门"
@@ -296,10 +300,10 @@ async function saveDeptMapping() {
               <button type="button" class="linkbtn" @click="manualRows.splice(index, 1)">移除</button>
             </div>
           </div>
-          <div class="actions">
-            <UiButton icon="plus" @click="addManualRow">添加一行</UiButton>
-            <UiButton primary icon="save" :disabled="busy" @click="saveDeptMapping">保存对应</UiButton>
-          </div>
+        </div>
+        <div v-if="showManual || remoteDepts?.length" class="actions ding-save">
+          <UiButton v-if="showManual" icon="plus" @click="addManualRow">添加一行</UiButton>
+          <UiButton primary icon="save" :disabled="busy" @click="saveDeptMapping">保存对应</UiButton>
         </div>
       </template>
 
@@ -310,14 +314,19 @@ async function saveDeptMapping() {
         </div>
       </template>
     </section>
-    <section class="panel pad platform-section">
-      <div class="sec-title"><h2>工作通知</h2><UiButton :disabled="loadingNotices" @click="refreshNotices">刷新记录</UiButton></div>
+    <section class="panel pad platform-section ding-section">
+      <div class="sec-title"><h2>工作通知<span v-if="notices" class="chip" :class="notices.ready ? 'success' : 'neutral'">{{ notices.ready ? '已开启' : notices.enabled ? '待配置' : '未开启' }}</span></h2><UiButton :disabled="loadingNotices" @click="refreshNotices">刷新记录</UiButton></div>
       <UiBanner v-if="noticeError" tone="danger">{{ noticeError }}</UiBanner>
       <template v-else-if="notices">
-        <p v-if="!notices.enabled" class="footnote">未开启。请在服务器配置通知接收人，开启后可发送任务指派、催办和到期提醒。</p>
+        <p v-if="!notices.enabled" class="footnote">请在服务器配置接收人并开启工作通知，即可发送任务指派、催办和到期提醒。</p>
         <UiBanner v-else-if="!notices.ready" tone="warn">请核对应用密钥、企业 ID 和通知配置，并启用钉钉应用。</UiBanner>
         <p v-else class="footnote">已配置 {{ notices.count }} 人。下方显示最近 20 条记录，已受理表示钉钉已接收请求。</p>
-        <UiDataTable v-if="deliveries.length" :headers="['任务','类型','学堂账号','回执','创建时间']" :rows="deliveries" />
+        <UiDataTable v-if="deliveries.length" :headers="['任务','类型','学堂账号','回执','创建时间']" :rows="deliveries">
+          <template #cell="{ column, value }">
+            <span v-if="column === 3" class="chip" :class="receiptTone[value] || 'neutral'">{{ value }}</span>
+            <template v-else>{{ value }}</template>
+          </template>
+        </UiDataTable>
         <p v-else-if="notices.ready" class="footnote">暂无工作通知记录。</p>
       </template>
     </section>

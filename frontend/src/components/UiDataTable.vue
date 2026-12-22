@@ -13,7 +13,7 @@ defineProps<{
         <tr v-for="row in rows" :key="row.key" role="row">
           <td v-for="(cell, index) in row.cells" :key="index" role="cell">
             <span v-if="index > 0" class="mobile-cell-label" aria-hidden="true">{{ headers[index] }}</span>
-            <div class="mobile-cell-content">{{ cell }}</div>
+            <div class="mobile-cell-content"><slot name="cell" :value="cell" :column="index">{{ cell }}</slot></div>
           </td>
         </tr>
       </tbody>

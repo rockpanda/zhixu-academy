@@ -2813,3 +2813,79 @@ dialog .quiz-answer {
 @media (max-width: 480px) {
   .windows-roster > div { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 }
+
+/* 钉钉设置：标题、表单、操作区共享垂直间距。 */
+.management-space #main .ding-section,
+.ding-section .platform-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.ding-section .sec-title,
+.ding-section .platform-form .check,
+.ding-section .dingtalk-copy .field,
+.ding-section .dingtalk-map-row .field,
+.ding-section .dingtalk-current,
+.ding-section .dingtalk-dept-head,
+.ding-section .footnote { margin: 0; }
+.ding-section .sec-title h2 { display: flex; align-items: center; gap: 10px; }
+.ding-section .sec-title .count { margin: 0; min-width: 26px; text-align: center; }
+.ding-section .footnote { line-height: 1.65; }
+.ding-section .actions { gap: 10px; flex-wrap: wrap; }
+.ding-section .dingtalk-copy { gap: 12px; }
+.ding-section .dingtalk-copy .btn { min-height: 38px; }
+.ding-section .ding-guide {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+}
+.ding-section .ding-guide .btn { flex: none; }
+.ding-section .ding-save,
+.ding-section .platform-form > .actions { padding-top: 16px; border-top: 1px solid var(--line); justify-content: flex-end; }
+.ding-section .dingtalk-map-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr)) auto;
+  gap: 14px;
+  align-items: end;
+  padding: 14px;
+}
+.ding-section .dingtalk-map-row + .dingtalk-map-row { border-top: 1px solid var(--line); }
+.ding-section .dingtalk-map-row .linkbtn { min-height: 38px; color: var(--muted); }
+.ding-section .dingtalk-map-row .linkbtn:hover { color: #d70015; }
+.ding-section :is(.dingtalk-map-row, .dingtalk-dept-row) > * { min-width: 0; overflow-wrap: anywhere; }
+.ding-section .dingtalk-dept-row { padding: 10px 0; }
+.ding-section .dingtalk-dept-row:last-child { border-bottom: 0; }
+.ding-section .dingtalk-dept-head { padding-bottom: 4px; }
+.ding-section #dingtalk-manual { padding: 0; }
+.ding-section #dingtalk-manual:has(#dingtalk-map-list:empty) { display: none; }
+
+.learner-overview .detailart { flex: none; align-self: center; aspect-ratio: 16/10; min-height: 0; width: 36%; }
+.learner-overview .grow { min-width: 0; overflow-wrap: anywhere; }
+.learner-overview .grow .footnote { margin-top: 8px; font-size: 13px; }
+.learnlist .learn-course-progress-label { margin-bottom: 6px; }
+@media (max-width: 700px) {
+  .learner-overview.detailhead { display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .learner-overview .detailart { width: 100%; aspect-ratio: 16/9; }
+  .ding-section .ding-guide { flex-direction: column; align-items: stretch; }
+  .ding-section .dingtalk-map-row { grid-template-columns: minmax(0,1fr) auto; gap: 12px; }
+  .ding-section .dingtalk-map-row .field:last-of-type { grid-column: 1 / -1; }
+  .ding-section .dingtalk-map-row .linkbtn { grid-column: 2; grid-row: 1; }
+  .ding-section .actions > .btn { flex: 1 1 auto; }
+  .ding-section .sec-title { flex-wrap: wrap; gap: 10px; }
+}
+
+/* 人员导入：文件选择按钮沿用主题，避免字段的默认外边距叠加。 */
+#dialog .personnel-form > .field { min-width: 0; margin: 0; }
+#dialog .personnel-form input[type="file"] { padding: 4px; height: auto; color: var(--muted); text-overflow: ellipsis; }
+.personnel-form input[type="file"]::file-selector-button {
+  margin-right: 10px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--pale);
+  color: var(--accent-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}

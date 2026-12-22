@@ -29,6 +29,11 @@ import { useSessionStore } from './stores/session'
 
 export const router = createRouter({
   history: createWebHashHistory(),
+  scrollBehavior(to, from, savedPosition) {
+    if (savedPosition) return savedPosition
+    if (to.name !== from.name || to.params.id !== from.params.id) return { top: 0, left: 0 }
+    return false
+  },
   routes: [
     { path: '/', name: 'root', component: Home, meta: { title: '知序学堂' } },
     { path: '/home', name: 'home', component: Home, meta: { title: '学习首页' } },
