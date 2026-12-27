@@ -4,6 +4,8 @@ import { academyApi, ApiError } from '../src/api/client.ts'
 import type { ChapterRecord, Course } from '../src/api/types.ts'
 import {
   createStudyCoordinator,
+  cacheStudyRecord,
+  videoProgressChanged,
   formatNoteTime,
   formatVideoTime,
   mergeRanges,
@@ -174,4 +176,29 @@ test('study and note API methods target expected endpoints with keepalive on pro
   assert.equal(fetch.mock.calls[1].arguments[0], '/api/progress')
   assert.equal(fetch.mock.calls[1].arguments[1].keepalive, true)
   assert.equal(fetch.mock.calls[2].arguments[0], '/api/note')
+})
+
+test('leaving a lesson updates the shared resume record for the original session only', () => {
+  const target = { course: 'c1', chapter: 'v1', version: 2 }
+  const state = { courses: [sampleCourse], records: {
+    'me:c1:v1': { position: 41.78 },
+    'me:c1:s1': { page: 1 },
+  } }
+  const live: ChapterRecord = { position: 61.68, seconds: 70, ranges: [[0, 61.68]] }
+  cacheStudyRecord(state, target, live)
+  const saved = state.records['me:c1:v1']
+  assert.equal(saved.position, 61.68)
+  live.ranges![0][1] = 90
+  assert.deepEqual((saved as ChapterRecord).ranges, [[0, 61.68]])
+  assert.deepEqual(state.records['me:c1:s1'], { page: 1 })
+  cacheStudyRecord(state, { ...target, version: 1 }, { position: 41.78 })
+  assert.equal(state.records['me:c1:v1'].position, 61.68)
+})
+
+test('idle video and metadata do not overwrite a newer checkpoint, deliberate rewind still saves', () => {
+  const previous = { position: 61.687409, seconds: 70 }
+  assert.equal(videoProgressChanged({}, { duration: 2153, position: 0 }), false)
+  assert.equal(videoProgressChanged(previous, { ...previous, position: 61.687408 }), false)
+  assert.equal(videoProgressChanged(previous, { ...previous, position: 21 }), true)
+  assert.equal(videoProgressChanged(previous, { ...previous, seconds: 71 }), true)
 })

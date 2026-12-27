@@ -5,7 +5,9 @@ import { academyApi } from '../api/client'
 import type { ChapterRecord, LessonNote } from '../api/types'
 import { canLearn, fraction, progress, record } from '../domain/courses'
 import {
+  cacheStudyRecord,
   cloneChapterRecord,
+  videoProgressChanged,
   createStudyCoordinator,
   mergeRanges,
   notesForChapter,
@@ -58,6 +60,7 @@ const videoStageRef = ref<InstanceType<typeof VideoPlayerStage> | null>(null)
 
 let lastErrorAt = 0
 let activeSession: ActiveStudySession | null = null
+let videoCheckpoint: ChapterRecord | null = null
 let wall = performance.now()
 let lastPageTime = performance.now()
 let lastWrite = 0
@@ -106,18 +109,20 @@ const readPagesCount = computed(() => {
   return (liveMark.value.times || []).filter(seconds => seconds >= dwell).length
 })
 
-function commitLiveMarkToSnapshot(key: string) {
-  if (!snapshot.value || !key) return
-  snapshot.value.state.records = {
-    ...(snapshot.value.state.records || {}),
-    [key]: cloneChapterRecord(liveMark.value),
-  }
-}
-
 function saveProgress() {
-  if (!activeSession) return
-  studyCoordinator.queueWrite(activeSession)
+  if (!activeSession?.clock.ready || !snapshot.value) return
   lastWrite = performance.now()
+  const mark = liveMark.value
+  if (videoCheckpoint) {
+    // Opening a paused player must never write an old resume point back.
+    if (!videoProgressChanged(videoCheckpoint, mark)) {
+      if (studyCoordinator.pendingCount()) void studyCoordinator.flush()
+      return
+    }
+    videoCheckpoint = { position: mark.position, seconds: mark.seconds }
+  }
+  cacheStudyRecord(snapshot.value.state, activeSession, mark)
+  void studyCoordinator.queueWrite(activeSession)
 }
 
 function checkCompletion() {
@@ -137,13 +142,13 @@ function confirmCompletion(serverRecord: ChapterRecord) {
     done: true,
     completedAt: serverRecord.completedAt,
   }
-  commitLiveMarkToSnapshot(activeRecordKey.value)
+  if (snapshot.value) cacheStudyRecord(snapshot.value.state, activeSession, liveMark.value)
   completionNotice.value =
     coursePercent.value === 100 ? '课程已完成，学习任务与报表已更新' : '本章节已完成'
 }
 
 function tick() {
-  if (!activeSession || !course.value || !chapter.value) return
+  if (!activeSession) return
   const nowPerf = performance.now()
   if (!activeSession.clock.ready) {
     wall = nowPerf
@@ -152,7 +157,7 @@ function tick() {
     return
   }
 
-  if (chapter.value.kind === 'video') {
+  if (videoCheckpoint) {
     const state = videoStageRef.value?.snapshotState()
     if (state && Number.isFinite(state.currentTime)) {
       const now = state.currentTime
@@ -168,7 +173,7 @@ function tick() {
         liveMark.value.ranges = mergeRanges(liveMark.value.ranges || [], prevVideoTime, now)
         liveMark.value.seconds = (liveMark.value.seconds || 0) + Math.min(dt, delta / (state.playbackRate || 1))
       }
-      if (state.readyState > 0) liveMark.value.position = now
+      if (state.readyState > 0 && !state.seeking) liveMark.value.position = now
       if (Number.isFinite(state.duration) && state.duration > 0) liveMark.value.duration = state.duration
       prevVideoTime = now
       wall = nowPerf
@@ -186,7 +191,7 @@ function tick() {
     }
   }
 
-  checkCompletion()
+  if (course.value?.id === activeSession.course && chapter.value?.id === activeSession.chapter) checkCompletion()
   if (nowPerf - lastWrite > 15000) saveProgress()
 }
 
@@ -243,20 +248,18 @@ function handleNoteSaved(payload: { key: string; note: LessonNote }) {
   }
 }
 
-function teardownSession(previousKey?: string) {
+function teardownSession() {
   if (!activeSession) return
   tick()
   saveProgress()
-  if (previousKey) commitLiveMarkToSnapshot(previousKey)
   studyCoordinator.end(activeSession)
   activeSession = null
 }
 
 watch(
   () => (course.value && chapter.value ? `${course.value.id}:${chapter.value.id}:${course.value.version ?? 0}` : ''),
-  (nextKey, _prevKey) => {
-    const oldSessionKey = activeSession ? `me:${activeSession.course}:${activeSession.chapter}` : ''
-    teardownSession(oldSessionKey)
+  nextKey => {
+    teardownSession()
     catalogExpanded.value = false
     syncError.value = ''
     completionNotice.value = ''
@@ -268,6 +271,7 @@ watch(
       const total = chapter.value.slides?.length || 0
       seeded.page = total ? Math.max(0, Math.min(seeded.page || 0, total - 1)) : 0
     }
+    videoCheckpoint = chapter.value.kind === 'video' ? { position: seeded.position, seconds: seeded.seconds } : null
     liveMark.value = seeded
     wall = performance.now()
     lastPageTime = performance.now()
@@ -308,7 +312,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', handlePageHide)
   window.removeEventListener('online', handleOnline)
   registerStudyLogoutFlusher(null)
-  teardownSession(activeRecordKey.value)
+  teardownSession()
 })
 </script>
 
