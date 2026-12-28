@@ -56,14 +56,26 @@ const statusChoices=[{value:'',label:'状态'},...Object.entries(resourceStates)
 const active=computed(()=>items.value.filter(item=>item.attachable&&['queued','working','failed'].includes(item.storage)))
 let controller:AbortController|undefined,previewController:AbortController|undefined,timer:ReturnType<typeof setInterval>|undefined
 function protectUpload(event:BeforeUnloadEvent){if(uploading.value){event.preventDefault();event.returnValue=''}}
+watch(categoryChoices, choices => {
+  if (!choices.some(item => item.value === filter.category)) filter.category = ''
+})
 watch(filter,()=>{page.value=1});watch(()=>rows.value.length,count=>{page.value=Math.min(page.value,Math.max(1,Math.ceil(count/8)))})
 async function load(){
-  if(loading.value)return
+  // A completed edit must supersede an earlier conversion poll.
+  controller?.abort()
   const request=new AbortController();controller=request;loading.value=true;error.value=''
-  try{const files=await academyApi.library(request.signal);if(!request.signal.aborted){items.value=files;loaded.value=true}const categories=await academyApi.libraryCategories(request.signal);if(!request.signal.aborted)catalog.value=categories}
+  try {
+    const [files, categories] = await Promise.all([
+      academyApi.library(request.signal), academyApi.libraryCategories(request.signal),
+    ])
+    if (request.signal.aborted) return
+    items.value = files
+    catalog.value = categories
+    loaded.value = true
+  }
   catch(reason){if(!request.signal.aborted)error.value=(reason as Error).message}finally{if(!request.signal.aborted)loading.value=false}
 }
-onMounted(()=>{window.addEventListener('beforeunload',protectUpload);void load();timer=setInterval(()=>{if(!action.value&&!busy.value&&!uploading.value&&!manageCategories.value&&active.value.some(item=>['queued','working'].includes(item.storage)))void load()},5000)})
+onMounted(()=>{window.addEventListener('beforeunload',protectUpload);void load();timer=setInterval(()=>{if(!loading.value&&!action.value&&!busy.value&&!uploading.value&&!manageCategories.value&&items.value.some(item=>['queued','working'].includes(item.storage)))void load()},5000)})
 onBeforeUnmount(()=>{window.removeEventListener('beforeunload',protectUpload);controller?.abort();previewController?.abort();uploadController?.abort();if(timer)clearInterval(timer)})
 function close(){previewController?.abort();action.value=null;preview.value=null}
 async function open(kind:NonNullable<typeof action.value>,item:ResourceItem){

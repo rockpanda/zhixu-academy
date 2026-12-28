@@ -63,7 +63,21 @@ function onGlobalKeyDown(event: KeyboardEvent) {
     globalSearchRef.value?.focus()
   }
 }
-onMounted(() => window.addEventListener('keydown', onGlobalKeyDown))
+// Refresh read-only views on return, without reinitializing open forms or the player.
+function refreshVisiblePage() {
+  if (document.hidden || document.querySelector('dialog[open]')) return
+  if (['home', 'my-learning', 'courses', 'course-detail', 'tasks', 'paths', 'notifications',
+    'admin-home', 'reports', 'assign', 'operations'].includes(String(route.name))) {
+    void session.ensureFresh(15000)
+  }
+}
+onMounted(() => {
+  window.addEventListener('keydown', onGlobalKeyDown)
+  document.addEventListener('visibilitychange', refreshVisiblePage)
+})
+watch(() => route.query.q, value => {
+  globalQuery.value = typeof value === 'string' ? value : ''
+}, { immediate: true })
 async function handleLogout() {
   logoutError.value = ''
   const synced = await flushStudyBeforeLogout()
@@ -89,6 +103,7 @@ watch(mobileOpen, value => document.body.classList.toggle('menuopen', value))
 watch(() => route.fullPath, () => { mobileOpen.value = false })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKeyDown)
+  document.removeEventListener('visibilitychange', refreshVisiblePage)
   viewport.removeEventListener('change', onResize)
   document.body.classList.remove('menuopen')
 })

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { resumeChapter } from '../src/domain/courses.ts'
 import { academyApi, ApiError } from '../src/api/client.ts'
 import type { ChapterRecord, Course } from '../src/api/types.ts'
 import {
@@ -201,4 +202,19 @@ test('idle video and metadata do not overwrite a newer checkpoint, deliberate re
   assert.equal(videoProgressChanged(previous, { ...previous, position: 61.687408 }), false)
   assert.equal(videoProgressChanged(previous, { ...previous, position: 21 }), true)
   assert.equal(videoProgressChanged(previous, { ...previous, seconds: 71 }), true)
+})
+
+test('home and detail resume the latest unfinished chapter and keep the order on idle writes', () => {
+  const state = { courses: [sampleCourse], permissions: [], notices: [], touch: { c1: 20, c2: 30 },
+    records: { 'me:c1:v1': { seconds: 5, updated: 20 } } }
+  const target = { course: 'c1', chapter: 's1', version: 2 }
+  assert.equal(resumeChapter(state, sampleCourse)?.id, 'v1')
+  cacheStudyRecord(state, target, { seconds: 3, page: 1 })
+  const last = state.touch.c1
+  assert.ok(last > state.touch.c2)
+  assert.equal(resumeChapter(state, sampleCourse)?.id, 's1')
+  cacheStudyRecord(state, target, { seconds: 3, page: 1 })
+  assert.equal(state.touch.c1, last)
+  cacheStudyRecord(state, target, { seconds: 3, done: true })
+  assert.equal(resumeChapter(state, sampleCourse)?.id, 'v1')
 })

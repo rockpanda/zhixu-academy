@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { academyApi } from '../api/client'
 import type { ChapterRecord, LessonNote } from '../api/types'
-import { canLearn, fraction, progress, record } from '../domain/courses'
+import { resumeChapter, canLearn, fraction, progress, record } from '../domain/courses'
 import {
   cacheStudyRecord,
   cloneChapterRecord,
@@ -41,7 +41,7 @@ const chapter = computed(() => {
   if (!course.value || !snapshot.value || !visible.value) return undefined
   const requested = route.params.chapter ? String(route.params.chapter) : ''
   if (requested) return course.value.chapters.find(item => item.id === requested)
-  return course.value.chapters.find(item => !record(snapshot.value!.state, course.value!, item).done) || course.value.chapters[0]
+  return resumeChapter(snapshot.value.state, course.value)
 })
 
 const chapterIndex = computed(() => (course.value && chapter.value ? course.value.chapters.indexOf(chapter.value) : -1))
@@ -63,6 +63,7 @@ let activeSession: ActiveStudySession | null = null
 let videoCheckpoint: ChapterRecord | null = null
 let wall = performance.now()
 let lastPageTime = performance.now()
+let hasWrites = false
 let lastWrite = 0
 let prevVideoTime: number | null = null
 let completionSent = false
@@ -122,6 +123,7 @@ function saveProgress() {
     videoCheckpoint = { position: mark.position, seconds: mark.seconds }
   }
   cacheStudyRecord(snapshot.value.state, activeSession, mark)
+  hasWrites = true
   void studyCoordinator.queueWrite(activeSession)
 }
 
@@ -313,6 +315,10 @@ onBeforeUnmount(() => {
   window.removeEventListener('online', handleOnline)
   registerStudyLogoutFlusher(null)
   teardownSession()
+  if (hasWrites) {
+    // The server also updates certificates, assignment status and aggregate counts.
+    session.finishStudy(studyCoordinator.flush().then(() => !studyCoordinator.pendingCount()))
+  }
 })
 </script>
 

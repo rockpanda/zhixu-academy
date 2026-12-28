@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useSessionStore } from '../stores/session'
-import { canLearn, courseTask, hasActivity, progress, record, taskDone, todayShanghai } from '../domain/courses'
+import { resumeChapter, canLearn, courseTask, hasActivity, progress, record, taskDone, todayShanghai } from '../domain/courses'
 import PageHeader from '../components/PageHeader.vue'
 import CourseCover from '../components/CourseCover.vue'
 import UiIcon from '../components/UiIcon.vue'
@@ -14,11 +14,11 @@ const session=useSessionStore(), route=useRoute()
 const snapshot=computed(()=>session.snapshot)
 const course=computed(()=>snapshot.value?.state.courses?.find(course=>course.id===route.params.id))
 const visible=computed(()=>course.value && snapshot.value && canLearn(course.value,snapshot.value.user.dept))
-const tab=ref('课程介绍');watch(()=>route.params.id,()=>{tab.value='课程介绍'})
+const tab=ref('课程介绍');watch(()=>route.params.id,()=>{tab.value='课程介绍';showQuiz.value=false})
 const pct=computed(()=>course.value&&snapshot.value?progress(snapshot.value.state,course.value):0)
 const task=computed(()=>course.value&&snapshot.value?courseTask(snapshot.value.state,course.value):undefined)
 const required=computed(()=>course.value&&snapshot.value?Boolean(courseTask(snapshot.value.state,course.value,true)):false)
-const nextChapter=computed(()=>course.value&&snapshot.value?(course.value.chapters.find(ch=>!record(snapshot.value!.state,course.value!,ch).done)||course.value.chapters[0]):undefined)
+const nextChapter=computed(()=>course.value&&snapshot.value?(resumeChapter(snapshot.value.state,course.value)):undefined)
 const taskMessage=computed(()=>{if(!course.value||!snapshot.value||!task.value)return '';const days=Math.round((Date.parse(task.value.due+'T00:00:00Z')-Date.parse(todayShanghai()+'T00:00:00Z'))/86400000);return taskDone(snapshot.value.state,course.value,task.value)?'任务已完成':days<0?`逾期 ${-days} 天`:days===0?'今日截止':`剩余 ${days} 天`})
 function duration(seconds=0){return `${Math.floor(seconds/60)}:${String(Math.floor(seconds%60)).padStart(2,'0')}`}
 </script>

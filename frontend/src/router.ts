@@ -71,7 +71,12 @@ export const router = createRouter({
 
 router.beforeEach(async (to, from) => {
   const session = useSessionStore()
-  if (!session.snapshot) await session.load()
+  // Avoid replacing a playing lesson or an editor on a query-only change.
+  if (!session.snapshot) await session.ensureFresh()
+  else if (from.name && from.name !== 'learn' && from.name !== to.name) {
+    const live = ['notifications', 'reports', 'admin-home', 'task-detail', 'assign', 'tasks']
+    await session.ensureFresh(live.includes(String(to.name)) ? 0 : 30000)
+  }
   if (to.name === 'root') {
     return { name: session.snapshot ? preferredWorkspace(session.snapshot) : 'home' }
   }

@@ -49,6 +49,7 @@ const courses = computed(() => {
 const deleted=computed(()=>snapshot.value?(snapshot.value.state.deletedCourses||[]).filter(course=>managedCourse(course,snapshot.value!)).sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt)):[])
 const total=computed(()=>trash.value?deleted.value.length:courses.value.length)
 watch([sort,trash,keyword,status],()=>{page.value=1});watch(total,count=>{page.value=Math.min(page.value,Math.max(1,Math.ceil(count/12)))})
+watch(options, choices => { if (!choices.some(item => item.value === status.value)) status.value = '' })
 watch(canTrash,available=>{if(!available)trash.value=false})
 type Operation='pin'|'unpin'|'delete'|'restore'|'purge'|'unpublish'|'republish'|'course-review-publish'|'featured'
 const action=ref<Operation|null>(null),target=ref<Course|DeletedCourse|null>(null)

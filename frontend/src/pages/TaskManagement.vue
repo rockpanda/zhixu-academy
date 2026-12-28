@@ -28,14 +28,17 @@ const session = useSessionStore()
 const snapshot = computed(() => session.snapshot)
 
 const phaseOptions = [TASK_PHASES[0], { value: 'ongoing', label: '进行中（含即将截止）' }, ...TASK_PHASES.slice(1)]
-const initialPhase = useRoute().query.phase
+const route = useRoute()
 const filters = reactive({
   query: '',
-  phase: initialPhase === 'late' || initialPhase === 'ongoing' ? initialPhase : '',
+  phase: '',
   course: '',
   from: '',
   to: '',
 })
+watch(() => route.query.phase, phase => {
+  filters.phase = phase === 'late' || phase === 'ongoing' ? phase : ''
+}, { immediate: true })
 const page = ref(1)
 const showAssign = ref(false)
 const showOnboarding = ref(false)

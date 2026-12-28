@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { academyApi } from '../api/client'
+import { academyApi } from '../api/client.ts'
+import { latestRefresh } from '../domain/refresh.ts'
 import type { Snapshot } from '../api/types'
 
 export const useSessionStore = defineStore('session', () => {
@@ -8,25 +9,40 @@ export const useSessionStore = defineStore('session', () => {
   const loading = ref(false)
   const error = ref('')
   const unread = computed(() => snapshot.value?.state.notices.filter(notice => !notice.read).length ?? 0)
-  let pending: Promise<void> | undefined
+  let fetchedAt = 0
+  const refresh = latestRefresh(() => academyApi.snapshot(), value => {
+    snapshot.value = value
+    fetchedAt = Date.now()
+    error.value = ''
+    loading.value = false
+  }, reason => {
+    error.value = reason instanceof Error ? reason.message : '无法加载账户信息。'
+    loading.value = false
+  })
 
-  function load(): Promise<void> {
-    if (pending) return pending
+  function load(afterWrite = true) {
     loading.value = true
     error.value = ''
-    pending = academyApi.snapshot().then(value => {
-      snapshot.value = value
-    }).catch(reason => {
-      error.value = reason instanceof Error ? reason.message : '无法加载账户信息。'
-    }).finally(() => {
-      loading.value = false
-      pending = undefined
-    })
-    return pending
+    return refresh(afterWrite)
+  }
+
+  let finishing: Promise<void> | undefined
+  function finishStudy(saved: Promise<boolean>) {
+    finishing = saved.then(async ok => {
+      if (ok) await load()
+      else error.value = '学习进度尚未同步，请检查网络后重新打开章节。'
+    }).finally(() => { finishing = undefined })
+  }
+
+  async function ensureFresh(maxAge = 30000) {
+    if (finishing) return finishing
+    if (!snapshot.value || loading.value || error.value || Date.now() - fetchedAt >= maxAge) await load(false)
   }
 
   async function readNotice(id: string | null) {
     await academyApi.readNotice(id)
+    if (finishing) await finishing
+    if (loading.value) return load()
     if (snapshot.value) {
       snapshot.value.state.notices.forEach(notice => {
         if (id === null || notice.id === id) notice.read = true
@@ -34,5 +50,5 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
-  return { snapshot, loading, error, unread, load, readNotice }
+  return { snapshot, loading, error, unread, load, ensureFresh, finishStudy, readNotice }
 })

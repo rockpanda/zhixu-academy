@@ -12,6 +12,19 @@ export function managedCourse(course: Pick<Course,'owner'|'dept'>, snapshot: Sna
 export function record(state: AcademyState, course: Course, chapter: Chapter, person = 'me'): ChapterRecord {
   return state.records?.[`${person}:${course.id}:${chapter.id}`] || {}
 }
+/** Resume the most recently studied unfinished chapter, then follow catalog order. */
+export function resumeChapter(state: AcademyState, course: Course) {
+  let next: Chapter | undefined
+  let latest = -1
+  for (const chapter of course.chapters) {
+    const mark = record(state, course, chapter)
+    if (!mark.done && (mark.updated || 0) > latest) {
+      next = chapter
+      latest = mark.updated || 0
+    }
+  }
+  return next || course.chapters[0]
+}
 export function fraction(course: Course, chapter: Chapter, mark: ChapterRecord) {
   if (mark.done) return 1
   if (chapter.kind === 'video') return Math.min(.99, (mark.ranges || []).reduce((sum, [start,end]) => sum + end - start, 0) / (mark.duration || chapter.duration || 1))

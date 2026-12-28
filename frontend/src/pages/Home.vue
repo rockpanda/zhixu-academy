@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { Announcement, Course } from '../api/types'
-import { canLearn, hasActivity, progress, record, courseTask } from '../domain/courses'
+import { resumeChapter, canLearn, hasActivity, progress, record, courseTask } from '../domain/courses'
 import { formatVideoTime } from '../domain/study'
 import { featuredCourses, homeStudyParts, recommendedCourses } from '../domain/reports'
 import { learnerTasks } from '../domain/tasks'
@@ -114,7 +114,7 @@ function shortDate(value?: string): string {
 function resumeDetails(course: Course) {
   if (!snapshot.value) return { chapterId: course.chapters[0]?.id || '', chapterLabel: '', position: '', pct: 0 }
   const state = snapshot.value.state
-  const ch = course.chapters.find(item => !record(state, course, item).done) || course.chapters[0]
+  const ch = resumeChapter(state, course)
   if (!ch) return { chapterId: '', chapterLabel: '', position: '', pct: 0 }
   const mark = record(state, course, ch)
   const index = course.chapters.indexOf(ch)

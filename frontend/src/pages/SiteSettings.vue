@@ -52,8 +52,9 @@ const assetFiles = reactive<{ logo: File | null; panel: File | null; backdrop: F
 })
 
 watch(
-  rules,
-  value => {
+  () => rules.value?.revision,
+  () => {
+    const value = rules.value
     if (!value) return
     rulesForm.revision = value.revision || 1
     rulesForm.threshold = value.threshold ?? 90
@@ -65,8 +66,9 @@ watch(
 )
 
 watch(
-  loginCopy,
-  value => {
+  () => loginCopy.value?.revision,
+  () => {
+    const value = loginCopy.value
     if (!value) return
     loginForm.revision = value.revision || 1
     loginForm.siteTitle = value.siteTitle || ''

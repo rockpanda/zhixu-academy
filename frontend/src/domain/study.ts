@@ -53,11 +53,19 @@ export function isRejectedStudyStatus(error: unknown): boolean {
 }
 
 // Route params can already refer to the destination during teardown.
-export function cacheStudyRecord(state: Pick<AcademyState, 'courses' | 'records'>, target: StudyTarget, mark: ChapterRecord) {
+export function cacheStudyRecord(state: Pick<AcademyState, 'courses' | 'records' | 'touch'>, target: StudyTarget, mark: ChapterRecord) {
   const course = state.courses?.find(item => item.id === target.course)
   if (!course || (course.version ?? 0) !== target.version || !course.chapters.some(ch => ch.id === target.chapter)) return
   const key = `me:${target.course}:${target.chapter}`
-  state.records = { ...state.records, [key]: cloneChapterRecord(mark) }
+  const previous = state.records?.[key]
+  const saved = cloneChapterRecord(mark)
+  if ((mark.seconds || 0) > (previous?.seconds || 0)) {
+    saved.updated = Date.now() / 1000
+    state.touch = { ...state.touch, [target.course]: saved.updated }
+  } else if (previous?.updated) {
+    saved.updated = previous.updated
+  }
+  state.records = { ...state.records, [key]: saved }
 }
 
 export function videoProgressChanged(previous: ChapterRecord, current: ChapterRecord) {

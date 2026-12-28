@@ -87,20 +87,25 @@ watch(rosterTab, () => {
   rosterPage.value = 1
 })
 
+watch(() => filteredRoster.value.length, total => {
+  rosterPage.value = Math.min(rosterPage.value, Math.max(1, Math.ceil(total / 12)))
+})
+
 async function loadDetail(pickDefaultTab = false) {
+  controller?.abort()
+  controller = undefined
   if (!scopedTask.value) {
     detail.value = null
     loading.value = false
     return
   }
-  controller?.abort()
   const request = new AbortController()
   controller = request
   loading.value = true
   loadError.value = ''
   try {
     const data = await academyApi.taskDetail(scopedTask.value.id, request.signal)
-    if (controller !== request) return
+    if (controller !== request || request.signal.aborted) return
     detail.value = data
     if (pickDefaultTab) {
       const firstNonEmpty = ROSTER_TABS.find(tab => data.people.some(person => person.state === tab.key))?.key || 'done'
@@ -117,6 +122,7 @@ async function loadDetail(pickDefaultTab = false) {
 }
 
 watch(taskId, () => {
+  detail.value = null
   feedback.value = ''
   actionError.value = ''
   modalKind.value = null
@@ -128,12 +134,14 @@ async function remind() {
   busy.value = true
   actionError.value = ''
   feedback.value = ''
+  const id = detail.value.id
   try {
-    const result = await academyApi.remindTask(detail.value.id)
+    const result = await academyApi.remindTask(id)
+    if (taskId.value !== id) return await session.load()
     feedback.value = `已向 ${result.count} 名未完成人员发出站内催办`
     await Promise.all([loadDetail(false), session.load()])
   } catch (reason) {
-    actionError.value = reason instanceof Error ? reason.message : '催办失败，请重试。'
+    if (taskId.value === id) actionError.value = reason instanceof Error ? reason.message : '催办失败，请重试。'
   } finally {
     busy.value = false
   }
@@ -162,6 +170,7 @@ function openAction(kind: 'reschedule' | 'end' | 'withdraw') {
 
 async function submitAction() {
   if (!detail.value || !modalKind.value || modalKind.value === 'copy' || busy.value) return
+  const id = detail.value.id
   const op = modalKind.value
   busy.value = true
   actionError.value = ''
@@ -173,12 +182,13 @@ async function submitAction() {
       due: op === 'reschedule' ? rescheduleDue.value : undefined,
       confirm: true,
     })
+    if (taskId.value !== id) return await session.load()
     modalKind.value = null
     feedback.value = op === 'reschedule' ? '截止日期已更新' : op === 'end' ? '任务已结束' : '任务已撤回'
     await session.load()
-    await loadDetail(false)
+    if (taskId.value === id) await loadDetail(false)
   } catch (reason) {
-    actionError.value = reason instanceof Error ? reason.message : '操作失败，请重试。'
+    if (taskId.value === id) actionError.value = reason instanceof Error ? reason.message : '操作失败，请重试。'
   } finally {
     busy.value = false
   }

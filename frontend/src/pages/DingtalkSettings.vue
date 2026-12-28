@@ -17,12 +17,19 @@ const noticeError = ref('')
 const deliveries = computed(() => (notices.value?.rows || []).map((row, key) => ({
   key, cells: [row.title, row.kind, row.person, row.state, new Date(row.created * 1000).toLocaleString('zh-CN')]
 })))
+let noticeRequest = 0
 async function refreshNotices() {
+  const request = ++noticeRequest
   loadingNotices.value = true
   noticeError.value = ''
-  try { notices.value = await academyApi.dingNotices() }
-  catch (e) { noticeError.value = (e as Error).message }
-  finally { loadingNotices.value = false }
+  try {
+    const data = await academyApi.dingNotices()
+    if (request === noticeRequest) notices.value = data
+  } catch (e) {
+    if (request === noticeRequest) noticeError.value = (e as Error).message
+  } finally {
+    if (request === noticeRequest) loadingNotices.value = false
+  }
 }
 onMounted(refreshNotices)
 
@@ -53,8 +60,9 @@ const receiptTone: Record<string, string> = {
 const callbackInputRef = ref<HTMLInputElement | null>(null)
 
 watch(
-  status,
-  value => {
+  [() => status.value.enabled, () => status.value.appKey, () => status.value.corpId],
+  () => {
+    const value = status.value
     configForm.enabled = Boolean(value.enabled)
     configForm.appKey = value.appKey || ''
     configForm.corpId = value.corpId || ''
@@ -63,8 +71,9 @@ watch(
 )
 
 watch(
-  deptMap,
-  list => {
+  () => JSON.stringify(deptMap.value),
+  () => {
+    const list = deptMap.value
     manualRows.value = list.map(item => ({ ding_dept_id: item.ding_dept_id, dept_name: item.dept_name }))
   },
   { immediate: true },
@@ -85,7 +94,7 @@ async function saveConfig() {
       corpId: configForm.corpId,
     })
     configForm.appSecret = ''
-    await session.load()
+    await Promise.all([session.load(), refreshNotices()])
     message.config = '已保存。接下来把地址贴到钉钉。'
   } catch (reason) {
     issue.config = reason instanceof Error ? reason.message : '保存失败，请重试。'

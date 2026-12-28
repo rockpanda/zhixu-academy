@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useRoute } from 'vue-router'
+import { useRouteTab } from '../domain/routeTab'
 import { computed, reactive, ref, watch } from 'vue'
 import {
   buildReportRows,
@@ -30,8 +30,7 @@ const filters = reactive({
   reportFrom: '',
   reportTo: '',
 })
-const initialTab = useRoute().query.tab
-const activeTab = ref<ReportTab>(initialTab === 'people' ? '人员明细' : initialTab === 'courses' ? '课程明细' : '部门汇总')
+const activeTab = useRouteTab<ReportTab>({ '': '部门汇总', people: '人员明细', courses: '课程明细', chapters: '章节明细' })
 const reportPage = ref(1)
 const deptPage = ref(1)
 
@@ -140,6 +139,13 @@ watch(
 watch([filters, activeTab], () => {
   reportPage.value = 1
   deptPage.value = 1
+})
+
+watch(() => tableData.value.rows.length, count => {
+  reportPage.value = Math.min(reportPage.value, Math.max(1, Math.ceil(count / 10)))
+})
+watch(() => departmentBars.value.length, count => {
+  deptPage.value = Math.min(deptPage.value, Math.max(1, Math.ceil(count / 8)))
 })
 
 function resetFilters() {

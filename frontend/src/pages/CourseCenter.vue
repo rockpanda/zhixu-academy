@@ -16,7 +16,7 @@ const route = useRoute()
 const initial: CourseFilters = { query:'',category:'',tag:'',dept:'',required:'',status:'',sort:'最新发布' }
 const filters = reactive({...initial})
 watch(() => route.query.q, value => {
-  if (typeof value === 'string') filters.query = value
+  filters.query = typeof value === 'string' ? value : ''
 }, { immediate: true })
 const snapshot = computed(() => session.snapshot)
 const courses = computed(() => snapshot.value ? filterCourses(snapshot.value,filters) : [])
