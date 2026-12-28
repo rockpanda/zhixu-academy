@@ -162,6 +162,19 @@ function Invoke-Checkpoint($operation, $token) {
     Invoke-Docker run --rm --network none --pull never --user 0:0 --mount $siteMount --mount $releaseMount $app python /release/upgrade.py $operation $token
 }
 function Update-Site {
+    # docker load can replace an existing tag, including postgres:16-alpine.
+    # Use stable references so repeated checks do not accumulate extra tags.
+    Assert-ProjectPath $root
+    $images = @{}
+    foreach ($item in @(Get-ProjectContainers)) {
+        if ($item.Image -notmatch '^sha256:[0-9a-f]{64}$') { throw '原镜像 ID 无效。' }
+        $pin = 'zhixu-rollback-image:' + $item.Image.Substring(7)
+        if ($images.ContainsKey($item.Tag) -and $images[$item.Tag] -ne $pin) {
+            throw "同一标签对应多个运行镜像，无法安全回退 $($item.Tag)"
+        }
+        Invoke-Docker image tag $item.Image $pin
+        $images[$item.Tag] = $pin
+    }
     Import-Images
     $legacy = Test-Upgrade
     $token = [Guid]::NewGuid().ToString('N')
@@ -177,13 +190,11 @@ function Update-Site {
         if ((Test-Upgrade) -ne $legacy -or (Read-Version $root) -ne $previous) { throw '预检后配置变化，已取消。' }
         $old = @(Get-ProjectContainers)
         $running = @($old | Where-Object { $_.Running } | ForEach-Object { $_.Id })
-        # Pin the exact old images, including PostgreSQL, before Compose replaces containers.
-        $images = @{}
         foreach ($item in $old) {
-            $name = $item.Config.Labels.'com.docker.compose.service'
-            $pin = "zhixu-rollback-${name}:$token"
-            Invoke-Docker image tag $item.Image $pin
-            $images[$item.Tag] = $pin
+            $pin = $images[$item.Tag]
+            if (!$pin -or (Invoke-Docker image inspect --format '{{.Id}}' $pin) -ne $item.Image) {
+                throw "原镜像已变化，取消升级 $($item.Tag)"
+            }
         }
         $verified = $false
         try {

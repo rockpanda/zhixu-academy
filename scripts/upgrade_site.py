@@ -109,12 +109,34 @@ def stop():
     run(*COMPOSE, 'stop', '--timeout', '120', 'postgres')
 
 
-def switch(old, image, token, previous):
+def verify_images(old, pinned=None):
+    seen = {}
+    for name, (_, image_id, original) in old.items():
+        if seen.setdefault(original, image_id) != image_id:
+            raise OpsError(f'{original} 对应多个运行镜像，无法安全回退，请先统一镜像。')
+        ref = pinned[name]['image'] if pinned else image_id
+        try:
+            actual = read('docker', 'image', 'inspect', '--format', '{{.Id}}', ref)
+        except subprocess.CalledProcessError as exc:
+            raise OpsError(f'{name} 的原镜像 {ref} 不可用，请先恢复原镜像。') from exc
+        if actual != image_id:
+            raise OpsError(f'{name} 回退镜像发生变化，已取消升级。')
+
+
+def build_with_rollback(old, token):
+    # Rebuilding an existing version can remove the last reference to its image.
     pinned = {}
     for name, (_, image_id, _) in old.items():
         tag = f'zhixu-rollback-{name}:{token}'
         run('docker', 'image', 'tag', image_id, tag)
         pinned[name] = {'image': tag}
+    verify_images(old, pinned)
+    run(*COMPOSE, 'build', 'academy', 'media-worker')
+    return pinned
+
+
+def switch(old, image, token, previous, pinned):
+    verify_images(old, pinned)
     history = ROOT / 'upgrade-history'
     if history.is_symlink():
         raise OpsError('备份目录不能为符号链接。')
@@ -158,6 +180,7 @@ def main():
         old = inspect_site(target)
         token = secrets.token_hex(16)
         print('当前镜像', *(v[2] for v in old.values()), '目标', target, commit[:12])
+        verify_images(old)
         snapshot(old['academy'][1], 'space', token)
         if args.check:
             print('预检通过，未停止服务。')
@@ -173,13 +196,13 @@ def main():
         run('npm', '--prefix', 'frontend', 'test')
         run('npm', '--prefix', 'frontend', 'run', 'build')
         run('node', '--test', 'tests/frontend.test.cjs')
-        run(*COMPOSE, 'build', 'academy', 'media-worker')
+        pinned = build_with_rollback(old, token)
         if inspect_site(target) != old or read('git', 'rev-parse', 'HEAD') != commit or read('git','status','--porcelain'):
             raise OpsError('构建期间站点或源码发生变化，请重新检查。')
         image = 'zhixu-academy-academy:' + target
         run('docker', 'run', '--rm', '--network', 'none', '--pull', 'never', image, 'python', '-c',
             "from pathlib import Path;assert Path('/app/dist/next/index.html').is_file()")
-        switch(old, image, token, previous)
+        switch(old, image, token, previous, pinned)
         run(*COMPOSE, 'ps')
         print('升级完成', target, '备份编号', token)
 

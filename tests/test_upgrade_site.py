@@ -32,10 +32,44 @@ class GitUpgrade(unittest.TestCase):
     def test_backup_error_restarts_original_containers_without_switch(self):
         import tempfile
         old = {key: (key, 'img', 'tag') for key in site.SERVICES}
-        with tempfile.TemporaryDirectory() as d, patch.object(site, 'ROOT', Path(d)), \
+        pinned = {key: {'image': key} for key in old}
+        with patch.object(site, 'read', return_value='img'), tempfile.TemporaryDirectory() as d, patch.object(site, 'ROOT', Path(d)), \
                 patch.object(site, 'run') as run, patch.object(site, 'stop'), \
                 patch.object(site, 'snapshot', side_effect=OSError('disk full')):
             with self.assertRaises(OSError):
-                site.switch(old, 'new', 'a'*32, b'compose')
+                site.switch(old, 'new', 'a'*32, b'compose', pinned)
             run.assert_called_with('docker', 'start', 'postgres', *site.WRITERS)
             self.assertFalse(any('up' in call.args for call in run.call_args_list))
+
+    def test_rebuild_preserves_original_and_failed_start_restores_it(self):
+        import tempfile
+        old = {'academy': ('container', 'old-id', 'app:v1')}
+        refs = {'old-id': 'old-id', 'app:v1': 'old-id'}
+        def command(*args):
+            if args[:3] == ('docker', 'image', 'tag'):
+                refs[args[-1]] = refs[args[-2]]
+            elif 'build' in args:
+                refs.pop('old-id')
+                refs['app:v1'] = 'new-id'
+            elif args == (*site.COMPOSE, *site.UP):
+                raise OSError('unhealthy')
+        with tempfile.TemporaryDirectory() as d, patch.object(site, 'ROOT', Path(d)), \
+                patch.object(site, 'run', side_effect=command), patch.object(site, 'stop'), \
+                patch.object(site, 'read', side_effect=lambda *args: refs[args[-1]]), \
+                patch.object(site, 'snapshot') as snapshot:
+            pinned = site.build_with_rollback(old, 'token')
+            self.assertEqual(refs['app:v1'], 'new-id')
+            with self.assertRaisesRegex(site.OpsError, '已恢复'):
+                site.switch(old, 'app:v1', 'token', b'compose', pinned)
+            snapshot.assert_called_with('app:v1', 'rollback', 'token')
+            self.assertEqual(refs['app:v1'], 'old-id')
+
+    def test_replaced_pin_blocks_shutdown(self):
+        with patch.object(site, 'read', return_value='wrong'), patch.object(site, 'stop') as stop:
+            with self.assertRaises(site.OpsError):
+                site.switch({'app': ('id', 'expected', 'app:v1')}, 'new', 'token', b'', {'app': {'image': 'pin'}})
+            stop.assert_not_called()
+
+    def test_conflicting_shared_tag_rejected(self):
+        with patch.object(site, 'read', return_value='one'), self.assertRaisesRegex(site.OpsError, '多个'):
+            site.verify_images({'app': ('a', 'one', 'shared'), 'worker': ('b', 'two', 'shared')})

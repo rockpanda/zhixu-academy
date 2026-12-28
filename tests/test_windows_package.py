@@ -14,6 +14,12 @@ class OfflinePackage(unittest.TestCase):
     version = 'v0.4.20-rc.6'
     revision = 'a' * 40
 
+    def test_pin_before_import_and_verify_before_stop(self):
+        script = (package.ROOT/'scripts/windows/deploy.ps1').read_text().split('function Update-Site {')[1]
+        self.assertLess(script.index('image tag $item.Image'), script.index('Import-Images'))
+        self.assertLess(script.index('image inspect'), script.index('stop --timeout'))
+        self.assertIn('image tag $images[$tag] $tag', script)
+
     def test_entries_and_hashes(self):
         files = package.bundle(self.version, self.revision, '0' * 64)
         for name, action in package.LAUNCHERS.items():
