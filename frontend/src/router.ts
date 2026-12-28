@@ -74,7 +74,7 @@ router.beforeEach(async (to, from) => {
   // Avoid replacing a playing lesson or an editor on a query-only change.
   if (!session.snapshot) await session.ensureFresh()
   else if (from.name && from.name !== 'learn' && from.name !== to.name) {
-    const live = ['notifications', 'reports', 'admin-home', 'task-detail', 'assign', 'tasks']
+    const live = ['home', 'courses', 'course-detail', 'my-learning', 'paths', 'notifications', 'reports', 'admin-home', 'task-detail', 'assign', 'tasks']
     await session.ensureFresh(live.includes(String(to.name)) ? 0 : 30000)
   }
   if (to.name === 'root') {
