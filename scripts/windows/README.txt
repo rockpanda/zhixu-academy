@@ -37,3 +37,6 @@ runtime\data\initial-passwords\admin.txt，首次登录后请立即改密。
 如果 Windows 提示执行策略阻止，请联系本机管理员按组织策略审核脚本，不要关闭系统防护。
 
 可选 Windows 登录组件在 windows-login 目录中，请按其中的 README.md 独立部署。默认不启用。
+
+后续在线升级
+在服务器原站点的 runtime 目录双击 05-online-update.bat。保持容器运行，按提示选择增量包或完整包。工具从 GitHub 正式版下载并校验，预检通过后仍需手动输入 Y 才停机升级。请先独立备份。网络不通时继续使用离线包。

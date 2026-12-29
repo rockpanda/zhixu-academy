@@ -209,6 +209,7 @@ export interface AcademyState {
   dingtalkSso?: boolean
   dingtalkDeptMap?: DingtalkDeptMapItem[]
   dingtalkStatus?: DingtalkStatus
+  siteVersion?: string
   siteSettings?: SiteSettingsInfo
   loginCopy?: LoginCopyInfo
   brandLogo?: number

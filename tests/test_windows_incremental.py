@@ -64,6 +64,8 @@ class Incremental(unittest.TestCase):
             archive.write(self.base,'old/runtime/images.tar')
         out = self.root/'out'
         repo = self.root/'repo'
+        (repo/'service').mkdir(parents=True)
+        (repo/'service/online_update.py').write_bytes((package.ROOT/'service/online_update.py').read_bytes())
         (repo/'docs').mkdir(parents=True)
         for name in ('windows-login.md', 'dingtalk-notices.md'):
             (repo/'docs'/name).touch()
@@ -81,6 +83,9 @@ class Incremental(unittest.TestCase):
                 package.main()
         for kind in ('offline','incremental'):
             path = out/f'zhixu-academy-v0.5.17-windows-{kind}.zip'
+            with zipfile.ZipFile(path) as archive:
+                for file in ['05-online-update.bat', 'online.ps1', 'online_update.py']:
+                    self.assertIn(path.stem+'/runtime/'+file, archive.namelist())
             self.assertEqual(path.with_suffix('.SHA256.txt').read_text().strip(),
                              incremental.sha(path)+'  '+path.name)
 

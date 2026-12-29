@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { academyApi } from '../api/client'
 import { useSessionStore } from '../stores/session'
+import SystemUpdate from '../components/SystemUpdate.vue'
 import PageHeader from '../components/PageHeader.vue'
 import UiBanner from '../components/UiBanner.vue'
 import UiButton from '../components/UiButton.vue'
@@ -17,7 +18,9 @@ const snapshot = computed(() => session.snapshot)
 
 const rules = computed(() => snapshot.value?.state.siteSettings)
 const loginCopy = computed(() => snapshot.value?.state.loginCopy)
-const activeTab = computed<'rules' | 'login'>(() => {
+const siteVersion = computed(() => snapshot.value?.state.siteVersion)
+const activeTab = computed<'rules' | 'login' | 'update'>(() => {
+  if (route.params.section === 'update' && siteVersion.value) return 'update'
   if ((route.name === 'login-copy' || route.params.section === 'login') && loginCopy.value) return 'login'
   return rules.value ? 'rules' : 'login'
 })
@@ -209,7 +212,7 @@ function onPickAsset(key: 'logo' | 'panel' | 'backdrop', event: Event) {
   <template v-if="snapshot">
     <PageHeader
       title="全站设置"
-      :description="activeTab === 'login' ? '配置登录页标题、欢迎语与展示图片。' : '配置全站通用的视频、课件、任务催办与回收站规则。'"
+      :description="activeTab === 'update' ? '检查官方发布版本，选择适合当前站点的升级方式。' : activeTab === 'login' ? '配置登录页标题、欢迎语与展示图片。' : '配置全站通用的视频、课件、任务催办与回收站规则。'"
     />
 
     <nav v-if="rules && loginCopy" class="tabbar platform-tabs" aria-label="全站设置">
@@ -229,12 +232,22 @@ function onPickAsset(key: 'logo' | 'panel' | 'backdrop', event: Event) {
       >
         登录页
       </RouterLink>
+      <RouterLink
+        v-if="siteVersion"
+        class="tab"
+        :class="{ sel: activeTab === 'update' }"
+        :to="{ name: 'site-settings', params: { section: 'update' } }"
+        :aria-current="activeTab === 'update' ? 'page' : undefined"
+      >
+        系统更新
+      </RouterLink>
     </nav>
 
     <UiBanner v-if="feedback">{{ feedback }}</UiBanner>
     <UiBanner v-if="error" tone="danger">{{ error }}</UiBanner>
 
-    <section v-if="activeTab === 'rules' && rules" class="panel pad platform-section">
+    <SystemUpdate v-if="activeTab === 'update' && siteVersion" :current="siteVersion" />
+    <section v-else-if="activeTab === 'rules' && rules" class="panel pad platform-section">
       <div class="sec-title"><h2>学习规则</h2></div>
       <form class="platform-form" @submit.prevent="submitRules">
         <div class="formgrid">

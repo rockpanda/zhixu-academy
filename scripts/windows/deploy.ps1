@@ -1,5 +1,5 @@
 # PowerShell 5.1 and Docker Desktop Linux containers. No administrator rights required.
-param([Parameter(Mandatory=$true)][ValidateSet('install','check','upgrade','start')][string]$Action)
+param([Parameter(Mandatory=$true)][ValidateSet('install','check','upgrade','start')][string]$Action, [string]$SiteRoot)
 $ErrorActionPreference = 'Stop'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = [Console]::OutputEncoding = $utf8
@@ -53,7 +53,7 @@ function Assert-ProjectPath($root) {
 }
 function Assert-Package {
     $files = Read-JsonOutput (Get-Content -LiteralPath (Join-Path $release 'checksums.json') -Raw -Encoding UTF8)
-    foreach ($name in @('VERSION','COMMIT','compose.yaml','rotate.sh','upgrade.py','deploy.ps1','env.example','04-start.bat','images.tar')) {
+    foreach ($name in @('VERSION','COMMIT','compose.yaml','rotate.sh','upgrade.py','deploy.ps1','env.example','04-start.bat','05-online-update.bat','online.ps1','online_update.py','images.tar')) {
         $actual = (Get-FileHash -LiteralPath (Join-Path $release $name) -Algorithm SHA256).Hash
         if ($actual -ne $files.$name) { throw "安装包文件损坏或版本错误 $name" }
     }
@@ -251,7 +251,8 @@ try {
     $worker = "zhixu-academy-media-worker:$version"
     $root = $release
     if ($Action -in @('check','upgrade')) {
-        $path = (Read-Host '拖入原运行目录（包含 compose.yaml 和 data），然后按回车').Trim().Trim('"')
+        $path = $SiteRoot
+        if (!$path) { $path = (Read-Host '拖入原运行目录（包含 compose.yaml 和 data），然后按回车').Trim().Trim('"') }
         if (!$path) { exit 0 }
         $root = (Get-Item -LiteralPath $path).FullName
         if (Test-Path -LiteralPath (Join-Path $root 'runtime\compose.yaml')) { $root = Join-Path $root 'runtime' }

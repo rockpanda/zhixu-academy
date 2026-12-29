@@ -27,7 +27,7 @@ class WindowsUpgrade(unittest.TestCase):
         (self.release / 'VERSION').write_text(self.version)
         (self.release / 'compose.yaml').write_text('new')
         (self.release / 'COMMIT').write_text('new revision')
-        for name in ('04-start.bat','deploy.ps1','env.example','rotate.sh'):
+        for name in ('04-start.bat','05-online-update.bat','online.ps1','online_update.py','deploy.ps1','env.example','rotate.sh'):
             (self.release / name).write_text(name)
         mount = lambda target, extra: dict(type='bind', target=target, source=self.root+'/data'+extra)
         services = {k:dict(volumes=[mount('/data','')], image=k+':'+self.version)
@@ -147,6 +147,8 @@ class WindowsUpgrade(unittest.TestCase):
         self.assertEqual(secret.read_text(),'1'*64)
         self.assertFalse((secret.parent/'rotate-postgres').exists())
         self.assertTrue((self.site/'04-start.bat').is_file())
+        for name in ('05-online-update.bat', 'online.ps1', 'online_update.py'):
+            self.assertEqual((self.site/name).read_text(), name)
 
     def test_unsupported_or_newer(self):
         (self.site/'VERSION').write_text('v0.5.0')

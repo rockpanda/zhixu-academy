@@ -109,6 +109,10 @@ def bundle(version, revision, archive_hash):
     for name in ('rotate.sh','upgrade.py','env.example'):
         runtime[name]=(HERE/name).read_bytes().replace(b'\r\n', b'\n')
     runtime['deploy.ps1']=windows_text((HERE/'deploy.ps1').read_text(encoding='utf-8'),True)
+    runtime['05-online-update.bat'] = windows_text(template.replace(r'.\deploy.ps1" -Action __ACTION__', r'.\online.ps1"'))
+    runtime['online.ps1'] = windows_text((HERE/'online.ps1').read_text(encoding='utf-8'), True)
+    runtime['online_update.py'] = (ROOT/'service/online_update.py').read_bytes()
+    files['05-online-update.bat'] = runtime['05-online-update.bat']
     sums={name:hashlib.sha256(data).hexdigest() for name,data in runtime.items()}
     sums['images.tar']=archive_hash
     runtime['checksums.json']=json.dumps(sums,sort_keys=True,indent=2).encode()
@@ -134,7 +138,7 @@ def select_base(version, output, explicit=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output',type=Path,default=ROOT.parent)
-    parser.add_argument('--reuse-rc3','--reuse-runtime',type=Path,help='Verified v0.4.20-rc.3 / rc.6 or v0.5.17 / v0.5.19 offline ZIP or its images.tar')
+    parser.add_argument('--reuse-rc3','--reuse-runtime',type=Path,help='Verified v0.4.20-rc.3 / rc.6 or v0.5.17 / v0.5.19 / v0.5.20 offline ZIP or its images.tar')
     parser.add_argument('--incremental-base', type=Path, help='Override automatic selection of the latest older Windows offline ZIP')
     args=parser.parse_args()
     check(not git('status','--porcelain','--untracked-files=all'), 'Commit pending changes before packaging')

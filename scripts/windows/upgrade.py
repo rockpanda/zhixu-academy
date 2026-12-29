@@ -125,7 +125,7 @@ def replace_small(path, content):
     os.replace(out.name, path)
 
 
-DESCRIPTORS = ('compose.yaml', 'COMMIT', 'deploy.ps1', '04-start.bat', 'env.example', 'rotate.sh', 'VERSION')
+DESCRIPTORS = ('compose.yaml', 'COMMIT', 'deploy.ps1', '04-start.bat','05-online-update.bat','online.ps1','online_update.py', 'env.example', 'rotate.sh', 'VERSION')
 
 
 def fingerprint(path):

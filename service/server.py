@@ -53,6 +53,8 @@ UPLOAD_CHUNK_BYTES=256*1024*1024
 PART_ID=re.compile(r"[0-9a-f]{32}")
 MEDIA_WORKER=os.environ.get("ACADEMY_MEDIA_WORKER")=="1"
 PUBLIC_ORIGIN=os.environ.get("ACADEMY_PUBLIC_ORIGIN","").rstrip("/")
+VERSION_FILE = Path(__file__).resolve().parents[1] / "VERSION"
+SITE_VERSION = os.environ.get("ACADEMY_VERSION") or (VERSION_FILE.read_text().strip() if VERSION_FILE.is_file() else "unknown")
 SAMPLE_POSTERS={str(Path(name).with_suffix(".jpg")): name for name in SAMPLE_MEDIA}
 STATUSES={200:"OK",201:"Created",202:"Accepted",206:"Partial Content",303:"See Other",400:"Bad Request",401:"Unauthorized",403:"Forbidden",404:"Not Found",405:"Method Not Allowed",409:"Conflict",413:"Payload Too Large",416:"Range Not Satisfiable",429:"Too Many Requests",500:"Internal Server Error",503:"Service Unavailable"}
 def reply(status,body=b"",kind="application/json; charset=utf-8",headers=()):
@@ -499,6 +501,7 @@ def site_snapshot(db,user,public_origin=""):
         state["managedPaths"] = paths
     state["dingtalkSso"] = sso_dingtalk.configured(db)
     if is_super(user):
+        state["siteVersion"] = SITE_VERSION
         state["dingtalkDeptMap"] = sso_dingtalk.list_dept_map(db)
         state["dingtalkStatus"] = sso_dingtalk.public_status(db, public_origin or PUBLIC_ORIGIN)
     state["renditions"] = media.rendition_status(db,state["courses"])
@@ -790,6 +793,13 @@ def routes(db,env):
         if next_index.is_file():
             return vue_entry(next_index)
         return legacy_entry()
+    if path == "/api/system-update" and method == "GET":
+        require(is_super(u), "仅超级管理员可检查更新。", 403)
+        import online_update
+        try:
+            return json_reply(online_update.discover(SITE_VERSION))
+        except ValueError as error:
+            return json_reply({"error": str(error)}, 503)
     if path == "/api/ding-notices" and method == "GET":
         import ding_notices
         require(is_super(u), "仅超级管理员可查看工作通知。", 403)

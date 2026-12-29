@@ -41,7 +41,24 @@ function command<T>(operation: string, payload: object) {
   })
 }
 
+interface UpdatePackage {
+  size: number
+  url: string
+  sha256: string
+  checksum: { url: string }
+}
+
+export interface UpdateInfo {
+  current: string
+  latest: string
+  available: boolean
+  recommended: 'incremental' | 'offline'
+  url: string
+  packages: { offline: UpdatePackage; incremental?: UpdatePackage }
+}
+
 export const academyApi = {
+  checkUpdate: () => requestJson<UpdateInfo>('/api/system-update', { signal: AbortSignal.timeout(20000) }),
   windowsList: (content: string) => command<{ rows: WindowsRosterRow[] }>('personnel', { action: 'windows-list', content }),
   personnelFile: (ids?: string[]) => command<{content: string}>('personnel', { action: ids ? 'export' : 'template', ids }),
   personnelPreview: (source: PersonnelSource) => command<PersonnelPreview>('personnel', { ...source, action: 'preview' }),

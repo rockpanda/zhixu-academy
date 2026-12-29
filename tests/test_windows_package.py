@@ -32,6 +32,12 @@ class OfflinePackage(unittest.TestCase):
         self.assertIn(b"/integrations/windows/sync", files["windows-login/Sync-Academy.ps1"])
         self.assertIn(b"LogonUserIdentity", files["windows-login/iis/Login.ashx"])
         self.assertIn(b"windows-login.json", files["windows-login/README.md"])
+        online = files['runtime/05-online-update.bat']
+        self.assertEqual(files['05-online-update.bat'], online)
+        self.assertIn(b'.\\online.ps1"', online)
+        self.assertNotIn(b'__ACTION__', online)
+        self.assertTrue(files['runtime/online.ps1'].startswith(b'\xef\xbb\xbf'))
+        self.assertEqual(files['runtime/online_update.py'], (package.ROOT/'service/online_update.py').read_bytes())
         self.assertEqual(files['04-start.bat'], files['runtime/04-start.bat'])
         self.assertTrue(files['runtime/deploy.ps1'].startswith(b'\xef\xbb\xbf'))
         self.assertNotIn(b'\r', files['runtime/rotate.sh'])

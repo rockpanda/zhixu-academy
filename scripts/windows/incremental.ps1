@@ -1,5 +1,5 @@
 # Windows PowerShell 5.1. Reconstruct the verified full archive before normal upgrade.
-param([Parameter(Mandatory=$true)][ValidateSet('check','upgrade')][string]$Action)
+param([Parameter(Mandatory=$true)][ValidateSet('check','upgrade')][string]$Action, [string]$SiteRoot)
 $ErrorActionPreference = 'Stop'
 $release = $PSScriptRoot
 
@@ -11,7 +11,7 @@ function Get-OnlyContainer([string]$service) {
 
 function Restore-Archive {
     $checks = Get-Content -LiteralPath (Join-Path $release 'delta-checksums.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    foreach ($name in @('incremental.py','incremental.ps1','deploy.ps1','checksums.json','delta.json','images.delta','VERSION','COMMIT','compose.yaml','upgrade.py','04-start.bat','rotate.sh','env.example')) {
+    foreach ($name in @('incremental.py','incremental.ps1','deploy.ps1','checksums.json','delta.json','images.delta','VERSION','COMMIT','compose.yaml','upgrade.py','04-start.bat','05-online-update.bat','online.ps1','online_update.py','rotate.sh','env.example')) {
         if ((Get-FileHash -LiteralPath (Join-Path $release $name) -Algorithm SHA256).Hash -ne $checks.$name) {
             throw "增量包文件损坏 $name"
         }
@@ -60,7 +60,7 @@ function Restore-Archive {
 
 try {
     Restore-Archive
-    & (Join-Path $release 'deploy.ps1') -Action $Action
+    & (Join-Path $release 'deploy.ps1') -Action $Action -SiteRoot $SiteRoot
     exit $LASTEXITCODE
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
