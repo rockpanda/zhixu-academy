@@ -20,6 +20,16 @@ const page = ref(1)
 const visible = computed(() => state.value?.history.slice((page.value - 1)*6, page.value*6) ?? [])
 const hasLegacy = computed(() => state.value?.history.some(p => p.encrypted))
 const intervals = [15,30,60,1440].map(value => ({ value, label: value === 1440 ? '每天' : value === 60 ? '每小时' : '每' + value + '分钟' }))
+const retentionOptions = [
+  { value: 'week', label: '保留最近 7 天' },
+  { value: 'count', label: '按份数保留' },
+] satisfies { value: BackupSettings['retention']; label: string }[]
+const weekHint = computed(() => {
+  const plan = draft.value
+  if (plan?.retention !== 'week') return undefined
+  const estimate = plan.enabled ? `按当前间隔，7 天约有 ${7 * 1440 / plan.interval} 份自动备份。` : ''
+  return estimate + '手动备份也保留 7 天。下次备份成功后清理超过 7 天的新格式恢复点。'
+})
 const schedule = computed(() => intervals.find(i => i.value === state.value?.settings.interval)?.label)
 const date = (v?: number) => v ? new Date(v * 1000).toLocaleString('zh-CN', {hour12:false}) : '暂无记录'
 const size = (v?: number) => !v ? '—' : v < 1048576 ? (v/1024).toFixed(1) + ' KiB' : (v/1048576).toFixed(1) + ' MiB'
@@ -88,7 +98,7 @@ onBeforeUnmount(() => { stopped = true; ++sequence; clearTimeout(timer) })
       </div>
       <div class="dr-grid">
         <div><span class="muted">最近本机备份</span><strong>{{ date(state.lastBackup) }}</strong>
-          <small>共 {{ state.history.length }} 份 · 新格式保留 {{ state.settings.keep }} 份</small></div>
+          <small>共 {{ state.history.length }} 份 · 新格式保留{{ state.settings.retention === 'week' ? '最近 7 天' : ` ${state.settings.keep} 份` }}</small></div>
         <div><span class="muted">自动备份</span><strong>{{ state.settings.enabled ? schedule : '已关闭' }}</strong>
           <small>钉钉异常提醒{{ state.settings.alert ? '已开启' : '未开启' }}</small></div>
         <div><span class="muted">异机副本 · 人工核对</span><strong>{{ state.offsite ? date(Number(state.offsite.point.split('-')[0])) : '尚未确认' }}</strong>
@@ -121,7 +131,10 @@ onBeforeUnmount(() => { stopped = true; ++sequence; clearTimeout(timer) })
       <form class="platform-form" @submit.prevent="submit('settings')">
         <UiCheck v-model="draft.enabled" label="开启自动备份"/>
         <UiField label="备份间隔"><UiSelect v-model="draft.interval" aria-label="备份间隔" :disabled="!draft.enabled" :options="intervals"/></UiField>
-        <UiField label="本地保留份数" hint="2 至 365 份。下次备份成功后只清理超出数量的新格式恢复点，请先确认异机副本。">
+        <UiField label="本地保留策略" :hint="weekHint">
+          <UiSelect v-model="draft.retention" aria-label="本地保留策略" :options="retentionOptions"/>
+        </UiField>
+        <UiField v-if="draft.retention === 'count'" label="本地保留份数" hint="2 至 365 份。下次备份成功后只清理超出数量的新格式恢复点，请先确认异机副本。">
           <input v-model.number="draft.keep" required type="number" min="2" max="365"/>
         </UiField>
         <UiCheck v-model="draft.alert" label="备份或校验失败时，通过钉钉通知我"/>

@@ -18,7 +18,7 @@ import recovery as dr
 
 
 class Recovery(unittest.TestCase):
-    version = 'v0.5.23'
+    version = 'v0.5.24'
     asset = 'cb2adfb9-91da-428e-82e0-c6160fa0304e'
     point = '1798617889-613f5e4eb375'
     admin = dict(id='ops', role=model.SUPER, name='管理员')
@@ -128,9 +128,9 @@ class Recovery(unittest.TestCase):
         damaged = dr.archive_files(self.base, points[1])['config']
         old = damaged.read_bytes()
         damaged.unlink()
-        self.assertEqual(len(jobs.history(self.base, keep=2)), 3)
+        self.assertEqual(len(jobs.prune(self.base, jobs.history(self.base), dict(jobs.DEFAULT, keep=2), points[-1])), 3)
         damaged.write_bytes(old)
-        rows = jobs.history(self.base, keep=2)
+        rows = jobs.prune(self.base, jobs.history(self.base), dict(jobs.DEFAULT, keep=2), points[-1])
         self.assertEqual([r['id'] for r in rows], points[:0:-1])
         self.assertFalse(any(p.exists() for p in dr.archive_files(self.base, points[0]).values()))
         self.assertTrue(self.media.exists())
@@ -178,7 +178,8 @@ class Recovery(unittest.TestCase):
         key_path, old = self.legacy_point()
         key_path.unlink()
         points = [self.publish(f'179861789{i}-613f5e4eb375') for i in range(3)]
-        rows = jobs.history(self.base, key_path=key_path, keep=2)
+        rows = jobs.prune(self.base, jobs.history(self.base, key_path=key_path),
+                          dict(jobs.DEFAULT, keep=2), points[-1])
         self.assertEqual([r['id'] for r in rows], [points[2], points[1], self.point])
         self.assertTrue(rows[-1]['keyRequired'])
         self.assertFalse(rows[0]['encrypted'])
@@ -196,6 +197,69 @@ class Recovery(unittest.TestCase):
 
     def run_tick(self):
         jobs.tick(self.root, self.base, self.home, self.version)
+
+    @patch('backup_jobs.audit')
+    def test_week_setting_is_opt_in_and_preserves_existing_count(self, audit):
+        old = dict(enabled=True, interval=30, keep=41, alert=False)
+        dr.write(self.root/'.recovery/state.json', dr.encode(dict(settings=old, history=[])))
+        self.assertEqual(jobs.status(self.root)['settings'], dict(old, retention='count'))
+        jobs.command(self.root, None, self.admin, dict(old, action='settings', keep=42))
+        with self.assertRaises(model.Problem):
+            jobs.command(self.root, None, self.admin, dict(old, action='settings', retention='invalid'))
+        jobs.command(self.root, None, self.admin, dict(old, action='settings', retention='week'))
+        self.assertIn('最近 7 天', audit.call_args.args[-1])
+        self.assertEqual(jobs.status(self.root)['settings'], dict(old, retention='week', keep=42))
+        jobs.command(self.root, None, self.admin, dict(old, action='settings', retention='count'))
+        self.assertEqual(jobs.status(self.root)['settings'], dict(old, retention='count'))
+
+    @patch('backup_jobs.audit')
+    def test_week_uses_completion_time_for_manual_and_scheduled_points(self, audit):
+        now = 1800000000
+        key, legacy = self.legacy_point()
+        key.unlink()
+        def publish_at(completed):
+            with patch('recovery.time.time', return_value=completed):
+                return self.publish(f'{completed - 15}-aaaabbbbcccc')
+        expired = publish_at(now - 7*86400 - 1)
+        boundary = publish_at(now - 7*86400)
+        recent = publish_at(now - 600)
+        with jobs.control(self.root) as state:
+            state['settings']['keep'] = 2
+        def auto(*args):
+            # An administrator switches policy during the export.
+            jobs.command(self.root, None, self.admin, dict(jobs.DEFAULT, action='settings', retention='week'))
+            return publish_at(now)
+        with patch('backup_jobs.create', side_effect=auto):
+            self.run_tick()
+        rows = jobs.status(self.root)['history']
+        self.assertEqual([r['id'] for r in rows[1:]], [recent, boundary, self.point])
+        self.assertFalse(any(p.exists() for p in dr.archive_files(self.base, expired).values()))
+        jobs.command(self.root, None, self.admin, dict(jobs.DEFAULT, action='settings', interval=1440, retention='week'))
+        jobs.command(self.root, None, self.admin, dict(action='backup'))
+        with patch('backup_jobs.create', side_effect=lambda *_: publish_at(now + 1)):
+            self.run_tick()
+        self.assertFalse(any(p.exists() for p in dr.archive_files(self.base, boundary).values()))
+        self.assertTrue(all(p.exists() for p in legacy.values()))
+        self.assertEqual(len(jobs.status(self.root)['history']), 4)
+        self.assertTrue(self.media.exists())
+
+    def test_week_does_not_prune_on_scan_failure_or_incomplete_point(self):
+        old = self.publish()
+        with jobs.control(self.root) as state:
+            state['settings'].update(retention='week', enabled=False)
+        with patch('recovery.time.time', return_value=time.time() + 8*86400):
+            new = self.publish('1898617999-613f5e4eb375')
+        jobs.tick(self.root, self.base, self.home, self.version, startup=True)
+        self.assertEqual(len(jobs.status(self.root)['history']), 2)
+        self.assertTrue(dr.archive_files(self.base, old)['database'].exists())
+        with jobs.control(self.root) as state:
+            state['settings']['enabled'] = True
+        with patch('backup_jobs.create', side_effect=OSError()), self.assertLogs(jobs.LOG, level='ERROR'):
+            self.run_tick()
+        dr.archive_files(self.base, new)['config'].unlink()
+        rows = jobs.prune(self.base, jobs.history(self.base), dict(jobs.DEFAULT, retention='week'), new)
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(dr.archive_files(self.base, old)['database'].exists())
 
     @patch('backup_jobs.audit')
     def test_scheduler_and_separate_confirmation(self, audit):

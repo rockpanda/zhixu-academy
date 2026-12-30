@@ -16,7 +16,8 @@ from recovery import (FORMAT, POINT, LegacyKeyError, RecoveryError, archive_file
                       check, encode, inventory, manifest, publish, verify, write)
 
 LOG = logging.getLogger(__name__)
-DEFAULT = dict(enabled=True, interval=15, keep=96, alert=False)
+DEFAULT = dict(enabled=True, interval=15, retention='count', keep=96, alert=False)
+WEEK_SECONDS = 7 * 24 * 60 * 60
 INTERVALS = (15, 30, 60, 1440)
 
 
@@ -31,6 +32,8 @@ def control(root):
     with (home/'lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = read(home/'state.json', dict(settings=DEFAULT.copy(), history=[]))
+        # Existing sites keep their custom count until an administrator opts in.
+        state['settings'].setdefault('retention', 'count')
         original = encode(state)
         yield state
         if original != encode(state):
@@ -57,8 +60,12 @@ def command(root, db, user, data):
         point = data.get('point')
         if action == 'settings':
             settings = {k: data.get(k) for k in DEFAULT}
+            settings['retention'] = data.get('retention', state['settings']['retention'])
+            if settings['retention'] == 'week':
+                settings['keep'] = state['settings']['keep']
             require(type(settings['enabled']) is bool and type(settings['alert']) is bool
                     and type(settings['interval']) is int and settings['interval'] in INTERVALS
+                    and settings['retention'] in ('count', 'week')
                     and type(settings['keep']) is int and 2 <= settings['keep'] <= 365, '备份参数无效。')
             if settings['alert']:
                 import ding_notices
@@ -70,7 +77,8 @@ def command(root, db, user, data):
                 state.pop('attempt', None)
                 state['enabledAt'] = now
             state['settings'] = settings
-            target = f"间隔 {settings['interval']} 分钟，保留 {settings['keep']} 份"
+            retention = '最近 7 天' if settings['retention'] == 'week' else f"{settings['keep']} 份"
+            target = f"间隔 {settings['interval']} 分钟，保留 {retention}"
         else:
             if action != 'backup':
                 record = next((h for h in state['history'] if h['id'] == point), None)
@@ -151,7 +159,7 @@ def create(root, base, spool, version):
     return point
 
 
-def history(base, *, key_path=None, keep=None):
+def history(base, *, key_path=None):
     rows = []
     for path in sorted((base/'manifest').glob('*.json'), reverse=True):
         point = path.stem
@@ -171,17 +179,30 @@ def history(base, *, key_path=None, keep=None):
             continue
         rows.append(dict(id=point, version=meta['version'], completed=meta['completed'], encrypted=legacy,
                          size=sum(v[0] for v in meta['parts'].values()), files=len(meta['files']), invalid=not complete))
-    # Old encrypted points are read-only. Their keys may be offline and they have their own lifecycle.
-    current = [row for row in rows if not row.get('encrypted')]
-    if keep and not any(row['invalid'] for row in current):
-        retired = {row['id'] for row in current[keep:]}
-        for point in retired:
-            paths = archive_files(base, point)
-            paths.pop('manifest').unlink()
-            for path in paths.values():
-                path.unlink()
-        rows = [row for row in rows if row['id'] not in retired]
     return rows
+
+
+def prune(base, rows, settings, published):
+    """Retire only complete new-format points after a successful publication."""
+    current = [row for row in rows if not row.get('encrypted')]
+    if any(row['invalid'] for row in current):
+        return rows
+    completed = next((row['completed'] for row in current if row['id'] == published), None)
+    if completed is None:
+        return rows
+    if settings['retention'] == 'week':
+        cutoff = completed - WEEK_SECONDS
+        retired = {row['id'] for row in current if row['completed'] < cutoff}
+    elif settings['retention'] == 'count':
+        retired = {row['id'] for row in current[settings['keep']:] if row['id'] != published}
+    else:
+        raise RecoveryError('本地保留策略无效，已暂停清理。')
+    for point in retired:
+        paths = archive_files(base, point)
+        paths.pop('manifest').unlink()
+        for path in paths.values():
+            path.unlink()
+    return [row for row in rows if row['id'] not in retired]
 
 
 def alert(recipient, reason):
@@ -222,9 +243,10 @@ def tick(root, base, spool, version, startup=False):
         elif action == 'verify':
             point = job['point']
             verify(base, root, point, key_path=legacy_key)
-        rows = history(base, key_path=legacy_key, keep=settings['keep'] if action == 'backup' else None)
+        rows = history(base, key_path=legacy_key)
         with control(root) as state:
-            state['history'] = rows
+            # The policy can change during a long export. Use the latest saved setting.
+            state['history'] = prune(base, rows, state['settings'], point) if action == 'backup' else rows
             if action != 'scan':
                 state.pop('job', None)
                 if action == 'backup' or state.get('error', {}).get('action') == 'verify':

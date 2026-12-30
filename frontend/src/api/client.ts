@@ -60,6 +60,7 @@ export interface UpdateInfo {
 export interface BackupSettings {
   enabled: boolean
   interval: number
+  retention: 'count' | 'week'
   keep: number
   alert: boolean
 }

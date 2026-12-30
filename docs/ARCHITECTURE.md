@@ -29,7 +29,8 @@ flowchart TD
 - 超级管理员通过 `GET /api/backups` 读取摘要，`POST /api/backups` 提交 `settings`、`backup`、`verify`、`confirm`。没有在线覆盖恢复、密钥读取或外部文件路径参数。人工确认按恢复点保存，不能作为自动复制凭据。
 - `service/backup_jobs.py` 在 notification-worker 中独立调度。状态目录为 `data/.recovery`，文件锁串行化命令与执行。内置数据库通过 `pg_export_snapshot()` 让资产清单和 `pg_dump` 使用同一快照。导出容器仅接收快照编号，使用已有 PostgreSQL 16 镜像，无 Docker 套接字权限。
 - `service/recovery.py` 的格式 2 使用 PostgreSQL 自定义归档、配置 JSON、对接凭据 JSON 及 SHA-256 清单。文件按恢复点编号关联，清单最后发布，退役时先移除清单。课件仅存大小和摘要，校验时重读实际内容。摘要用于发现意外损坏，恢复源必须可信。新格式不生成恢复密钥，不带入原 PostgreSQL 密码、登录会话、备份任务配置和人工核对记录。
-- v0.5.22 的格式 1 只读兼容，认证清单和密文仍需原密钥。新旧格式共用列表，保留份数仅适用于新格式。升级后若已启用计划，后台在启动时生成首个新格式恢复点。旧密钥缺失不阻塞新备份。
+- v0.5.22 的格式 1 只读兼容，认证清单和密文仍需原密钥。新旧格式共用列表，保留策略仅适用于新格式。首次切换格式时若已启用计划，后台在启动时生成首个新格式恢复点。旧密钥缺失不阻塞新备份。
+- `settings.retention` 为 `count` 或 `week`。旧站缺省按原有 `keep` 份数保留。手动或自动备份成功后，后台按最新保存的策略清理。按周以本次清单的完成时间为基准，保留最近 168 小时内完成的所有恢复点，含边界。设置保存、仅扫描、校验和备份失败均不触发清理，发现新格式恢复点异常时暂停清理。
 - 新机还原先在隔离容器和空目录核对版本及文件，导入数据库并处理未发送的通知。验收标志 `data/.recovery-hold` 未解除时暂停后台通知与 Windows 人员同步。详见 [Windows 恢复手册](../scripts/windows/recovery.txt)。
 
 - 前端选型已确认采用 Vue 3、TypeScript、Vite、Vue Router、Pinia。新代码按照 Vue 模块维护，沿用 Tahoe 主题和现有业务界面布局。
