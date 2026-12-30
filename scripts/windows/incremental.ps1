@@ -11,7 +11,7 @@ function Get-OnlyContainer([string]$service) {
 
 function Restore-Archive {
     $checks = Get-Content -LiteralPath (Join-Path $release 'delta-checksums.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    foreach ($name in @('incremental.py','incremental.ps1','deploy.ps1','checksums.json','delta.json','images.delta','VERSION','COMMIT','compose.yaml','upgrade.py','04-start.bat','05-online-update.bat','online.ps1','online_update.py','rotate.sh','env.example')) {
+    foreach ($name in @('incremental.py','incremental.ps1','deploy.ps1','checksums.json','delta.json','images.delta','VERSION','COMMIT','compose.yaml','upgrade.py','04-start.bat','05-online-update.bat','online.ps1','online_update.py','06-backup.bat','07-verify-backup.bat','08-restore.bat','09-resume.bat','recovery.ps1','rotate.sh','env.example')) {
         if ((Get-FileHash -LiteralPath (Join-Path $release $name) -Algorithm SHA256).Hash -ne $checks.$name) {
             throw "增量包文件损坏 $name"
         }

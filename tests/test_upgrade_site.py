@@ -55,7 +55,7 @@ class GitUpgrade(unittest.TestCase):
                 raise OSError('unhealthy')
         with tempfile.TemporaryDirectory() as d, patch.object(site, 'ROOT', Path(d)), \
                 patch.object(site, 'run', side_effect=command), patch.object(site, 'stop'), \
-                patch.object(site, 'read', side_effect=lambda *args: refs[args[-1]]), \
+                patch.object(site, 'read', side_effect=lambda *args: 'backup-export' if args[-1] == '--services' else refs[args[-1]]), \
                 patch.object(site, 'snapshot') as snapshot:
             pinned = site.build_with_rollback(old, 'token')
             self.assertEqual(refs['app:v1'], 'new-id')

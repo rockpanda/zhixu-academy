@@ -1,5 +1,5 @@
 # PowerShell 5.1 and Docker Desktop Linux containers. No administrator rights required.
-param([Parameter(Mandatory=$true)][ValidateSet('install','check','upgrade','start')][string]$Action, [string]$SiteRoot)
+param([Parameter(Mandatory=$true)][ValidateSet('install','check','upgrade','start','backup','verify','restore','resume')][string]$Action, [string]$SiteRoot)
 $ErrorActionPreference = 'Stop'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = [Console]::OutputEncoding = $utf8
@@ -53,7 +53,7 @@ function Assert-ProjectPath($root) {
 }
 function Assert-Package {
     $files = Read-JsonOutput (Get-Content -LiteralPath (Join-Path $release 'checksums.json') -Raw -Encoding UTF8)
-    foreach ($name in @('VERSION','COMMIT','compose.yaml','rotate.sh','upgrade.py','deploy.ps1','env.example','04-start.bat','05-online-update.bat','online.ps1','online_update.py','images.tar')) {
+    foreach ($name in @('VERSION','COMMIT','compose.yaml','rotate.sh','upgrade.py','deploy.ps1','env.example','04-start.bat','05-online-update.bat','online.ps1','online_update.py','06-backup.bat','07-verify-backup.bat','08-restore.bat','09-resume.bat','recovery.ps1','images.tar')) {
         $actual = (Get-FileHash -LiteralPath (Join-Path $release $name) -Algorithm SHA256).Hash
         if ($actual -ne $files.$name) { throw "安装包文件损坏或版本错误 $name" }
     }
@@ -79,7 +79,7 @@ function Read-Config {
     $cfg = Read-JsonOutput (Invoke-Docker @compose config --format json)
     if ($cfg.name -ne $project) { throw '请使用默认项目名 zhixu-academy。' }
     $settings = @(Invoke-Docker @compose config --environment)
-    if ($settings -cmatch '^(ACADEMY_DATA_DIR|DATABASE_URL)=.+') { throw '仅支持本地 data 和内置数据库。检测到自定义路径或数据库地址。' }
+    if ($settings -cmatch '^(ACADEMY_DATA_DIR|ACADEMY_BACKUP_DIR|ACADEMY_BACKUP_WORK|DATABASE_URL)=.+') { throw '仅支持本地 data、backup 和内置数据库。检测到自定义路径或数据库地址。' }
     $expected = [IO.Path]::GetFullPath((Join-Path $root 'data'))
     foreach ($key in @('academy','media-worker','notification-worker')) {
         $svc = $cfg.services.$key
@@ -116,7 +116,7 @@ function Test-Upgrade {
 }
 function Rotate-PendingPassword {
     if (!(Test-Path -LiteralPath 'data\.secrets\rotate-postgres')) { return }
-    Invoke-Docker @compose stop --timeout 120 academy media-worker notification-worker
+    Invoke-Docker @compose stop --timeout 120 academy media-worker notification-worker backup-export
     Invoke-Docker @compose up -d --no-build --pull never --wait postgres
     $scriptText = [IO.File]::ReadAllText((Join-Path $root 'rotate.sh')).Replace("`r",'')
     $encoded = [Convert]::ToBase64String($utf8.GetBytes($scriptText))
@@ -198,7 +198,7 @@ function Update-Site {
         }
         $verified = $false
         try {
-            Invoke-Docker @compose stop --timeout 120 academy media-worker notification-worker
+            Invoke-Docker @compose stop --timeout 120 academy media-worker notification-worker backup-export
             Invoke-Docker @compose stop --timeout 120 postgres
             Invoke-Checkpoint backup $token
             $verified = $true
@@ -219,8 +219,11 @@ function Update-Site {
             try {
                 # Use the verified release descriptor even if activation was interrupted.
                 $compose = @('compose','--project-directory',$root,'-f',(Join-Path $release 'compose.yaml'))
-                Invoke-Docker @compose stop --timeout 120 academy media-worker notification-worker
+                Invoke-Docker @compose stop --timeout 120 academy media-worker notification-worker backup-export
                 Invoke-Docker @compose stop --timeout 120 postgres
+                if (@($old | Where-Object { $_.Config.Labels.'com.docker.compose.service' -eq 'backup-export' }).Count -eq 0) {
+                    Invoke-Docker @compose rm -f backup-export
+                }
                 Invoke-Checkpoint rollback $token
                 foreach ($tag in $images.Keys) { Invoke-Docker image tag $images[$tag] $tag }
                 $env:ACADEMY_VERSION = $previous
@@ -267,6 +270,31 @@ try {
     $releaseMount = "type=bind,source=$release,target=/release,readonly"
     if ((Invoke-Docker info --format '{{.OSType}}') -ne 'linux') { throw '请切换到 Docker Desktop Linux 容器。' }
     Assert-ProjectPath $root
+    if ($Action -eq 'backup') {
+        $null = Read-Config
+        Assert-ImageRevision $root
+        Invoke-Docker @compose exec -T notification-worker python -B service/backup_jobs.py
+        exit 0
+    }
+    if ($Action -eq 'resume') {
+        $null = Read-Config
+        Assert-ImageRevision $root
+        if (!(Test-Path -LiteralPath 'data\.recovery-hold' -PathType Leaf)) { throw '当前未处于恢复验收状态。' }
+        if ((Read-Host '确认原站已隔离且已核对配置，输入 RESUME 恢复外部服务') -ceq 'RESUME') {
+            Start-Site
+            Remove-Item -LiteralPath 'data\.recovery-hold'
+        }
+        exit 0
+    }
+    if ($Action -in @('verify','restore')) {
+        $lock = Join-Path $root 'data.launch-lock'
+        New-Item -ItemType Directory -Path $lock | Out-Null
+        try {
+            . (Join-Path $root 'recovery.ps1')
+            Test-RecoverySource
+        } finally { Remove-Item -LiteralPath $lock }
+        exit 0
+    }
     if ($Action -eq 'install') {
         $lock = Join-Path $root 'data.launch-lock'
         New-Item -ItemType Directory -Path $lock | Out-Null

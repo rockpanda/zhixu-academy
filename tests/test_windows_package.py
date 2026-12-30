@@ -39,6 +39,12 @@ class OfflinePackage(unittest.TestCase):
         self.assertTrue(files['runtime/online.ps1'].startswith(b'\xef\xbb\xbf'))
         self.assertEqual(files['runtime/online_update.py'], (package.ROOT/'service/online_update.py').read_bytes())
         self.assertEqual(files['04-start.bat'], files['runtime/04-start.bat'])
+        for name in ('06-backup.bat', '07-verify-backup.bat', '08-restore.bat', '09-resume.bat'):
+            self.assertEqual(files[name], files['runtime/' + name])
+        recovery = files['runtime/recovery.ps1'].decode('utf-8-sig')
+        self.assertIn('--single-transaction', recovery)
+        self.assertLess(recovery.index('pg_restore'), recovery.index('[IO.Directory]::Move'))
+        self.assertLess(recovery.index("Test-Path -LiteralPath 'data'"), recovery.index('Import-Images'))
         self.assertTrue(files['runtime/deploy.ps1'].startswith(b'\xef\xbb\xbf'))
         self.assertNotIn(b'\r', files['runtime/rotate.sh'])
         self.assertEqual(files['runtime/VERSION'].decode().strip(), self.version)

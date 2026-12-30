@@ -57,7 +57,37 @@ export interface UpdateInfo {
   packages: { offline: UpdatePackage; incremental?: UpdatePackage }
 }
 
+export interface BackupSettings {
+  enabled: boolean
+  interval: number
+  keep: number
+  alert: boolean
+}
+export interface BackupPoint {
+  id: string
+  completed?: number
+  size?: number
+  version?: string
+  files?: number
+  invalid: boolean
+}
+export interface BackupStatus {
+  settings: BackupSettings
+  workerOnline: boolean
+  keyReady: boolean
+  hold: boolean
+  overdue: boolean
+  lastBackup?: number
+  history: BackupPoint[]
+  job?: { action: 'backup' | 'verify'; started?: number }
+  error?: { message: string; at: number }
+  verified?: { point: string; at: number }
+  offsite?: { point: string; at: number; by: string }
+}
 export const academyApi = {
+  backups: () => requestJson<BackupStatus>('/api/backups'),
+  backupAction: (action:'backup' | 'verify' | 'confirm' | 'settings', payload:object = {}) =>
+    command<{ok:boolean}>('backups', { ...payload, action }),
   checkUpdate: () => requestJson<UpdateInfo>('/api/system-update', { signal: AbortSignal.timeout(20000) }),
   windowsList: (content: string) => command<{ rows: WindowsRosterRow[] }>('personnel', { action: 'windows-list', content }),
   personnelFile: (ids?: string[]) => command<{content: string}>('personnel', { action: ids ? 'export' : 'template', ids }),

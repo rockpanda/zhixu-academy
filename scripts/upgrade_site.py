@@ -106,6 +106,8 @@ def snapshot(image, action, token):
 
 def stop():
     run(*COMPOSE, 'stop', '--timeout', '120', *reversed(WRITERS))
+    if 'backup-export' in read(*COMPOSE, 'config', '--services').splitlines():
+        run(*COMPOSE, 'stop', '--timeout', '120', 'backup-export')
     run(*COMPOSE, 'stop', '--timeout', '120', 'postgres')
 
 
@@ -150,8 +152,12 @@ def switch(old, image, token, previous, pinned):
         snapshot(image, 'backup', token)
     except (Exception, KeyboardInterrupt):
         run('docker', 'start', *(old[n][0] for n in ('postgres', *WRITERS)))
+        if 'backup-export' in read(*COMPOSE, 'ps', '--all', '--services').splitlines():
+            run(*COMPOSE, 'start', 'backup-export')
         raise
     try:
+        for name in ('backup', '.backup-work'):
+            (ROOT / name).mkdir(mode=0o700, exist_ok=True)
         run(*COMPOSE, *UP)
         run(*COMPOSE, 'exec', '-T', 'academy', 'python', '-c',
             "import json,urllib.request;assert json.load(urllib.request.urlopen('http://127.0.0.1:8765/healthz',timeout=5))['ready']")
@@ -162,6 +168,8 @@ def switch(old, image, token, previous, pinned):
         for name, (_, _, original) in old.items():
             run('docker', 'image', 'tag', pinned[name]['image'], original)
         overrides.write_text(json.dumps({'services': {k: {'image': v[2]} for k,v in old.items()}}))
+        if b'backup-export:' not in previous and 'backup-export' in read(*COMPOSE, 'config', '--services').splitlines():
+            run(*COMPOSE, 'rm', '-f', 'backup-export')
         run('docker', 'compose', '--project-directory', str(ROOT), '-f', str(descriptor), '-f', str(overrides), *UP)
         raise OpsError('已恢复旧数据和容器，Git 源码保留目标版本，请排查后再升级。') from error
 

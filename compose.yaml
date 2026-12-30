@@ -11,14 +11,15 @@ x-runtime: &runtime
   cap_drop:
     - ALL
   volumes:
-    - type: bind
+    - &data-mount
+      type: bind
       source: ${ACADEMY_DATA_DIR:-./data}
       target: /data
       bind:
         create_host_path: false
 
 x-image-labels: &image-labels
-  org.opencontainers.image.version: "${ACADEMY_VERSION:-v0.5.21}"
+  org.opencontainers.image.version: "${ACADEMY_VERSION:-v0.5.22}"
 
 x-db-env: &db-env
   DATABASE_URL: "${DATABASE_URL:-}"
@@ -52,7 +53,7 @@ services:
       start_period: 10s
   academy:
     <<: *runtime
-    image: &academy-image "zhixu-academy-academy:${ACADEMY_VERSION:-v0.5.21}"
+    image: &academy-image "zhixu-academy-academy:${ACADEMY_VERSION:-v0.5.22}"
     build:
       context: .
       target: academy
@@ -61,7 +62,7 @@ services:
       - "${ACADEMY_HOST:-127.0.0.1}:${ACADEMY_PORT:-8765}:8765"
     environment:
       <<: *db-env
-      ACADEMY_VERSION: "${ACADEMY_VERSION:-v0.5.21}"
+      ACADEMY_VERSION: "${ACADEMY_VERSION:-v0.5.22}"
       ACADEMY_WECHAT_NOTICES: "${ACADEMY_WECHAT_NOTICES:-0}"
       ACADEMY_DEMO: "${ACADEMY_DEMO:-0}"
       ACADEMY_MEDIA_WORKER: "1"
@@ -84,7 +85,7 @@ services:
       start_period: 40s
   media-worker:
     <<: *runtime
-    image: "zhixu-academy-media-worker:${ACADEMY_VERSION:-v0.5.21}"
+    image: "zhixu-academy-media-worker:${ACADEMY_VERSION:-v0.5.22}"
     build:
       context: .
       target: media-worker
@@ -100,8 +101,24 @@ services:
     <<: *runtime
     image: *academy-image
     command: ["python", "service/notification_worker.py"]
+    volumes:
+      - *data-mount
+      - &backup-work
+        type: bind
+        source: ${ACADEMY_BACKUP_WORK:-./.backup-work}
+        target: /spool
+      - type: bind
+        source: ${ACADEMY_BACKUP_DIR:-./backup}
+        target: /backup
     environment:
       <<: *db-env
+      ACADEMY_VERSION: "${ACADEMY_VERSION:-v0.5.22}"
+      ACADEMY_BACKUP: /backup
+      ACADEMY_PORT: "${ACADEMY_PORT:-8765}"
+      ACADEMY_HOST: "${ACADEMY_HOST:-127.0.0.1}"
+      ACADEMY_COURSE_UPLOAD_MAX_GIB: "${ACADEMY_COURSE_UPLOAD_MAX_GIB:-5}"
+      DINGTALK_AGENT_ID: "${DINGTALK_AGENT_ID:-}"
+      DINGTALK_REDIRECT_URI: "${DINGTALK_REDIRECT_URI:-}"
       ACADEMY_WECHAT_NOTICES: "${ACADEMY_WECHAT_NOTICES:-0}"
       ACADEMY_PUBLIC_ORIGIN: "${ACADEMY_PUBLIC_ORIGIN:-}"
       ACADEMY_SSO_MOCK: "${ACADEMY_SSO_MOCK:-0}"
@@ -113,3 +130,43 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+  # Only accepts a PostgreSQL snapshot identifier. No arbitrary command, SQL or Docker socket.
+  backup-export:
+    image: postgres:16-alpine
+    user: "${ACADEMY_UID:-1000}:${ACADEMY_GID:-1000}"
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - *backup-work
+      - type: bind
+        source: ${ACADEMY_DATA_DIR:-./data}/.secrets/postgres
+        target: /run/secrets/postgres
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        cd /spool
+        while :; do
+          sleep 2
+          test -f request || continue
+          id=$$(cat request) || continue
+          echo "$$id" | grep -Eq '^[0-9A-F]{8}-[0-9A-F]{8}-[0-9]+$$' || continue
+          job=./$$id
+          test -d "$$job" && test ! -L "$$job" || continue
+          test ! -f "$$job/ready" && test ! -f "$$job/failed" || continue
+          touch "$$job/started" || continue
+          if PGPASSWORD="$$(cat /run/secrets/postgres)" PGCONNECT_TIMEOUT=10 timeout 1800 pg_dump -w -h postgres -U zhixu -d zhixu -Fc --no-owner --no-privileges --snapshot="$$id" --lock-wait-timeout=15s --exclude-table-data=public.sessions --exclude-table-data=public.throttle --exclude-table-data=public.study_clock --exclude-table-data=public.sso_login_states --exclude-table-data=public.windows_login --exclude-table-data=public.wechat_challenges -f "$$job/database.dump" && pg_restore -l "$$job/database.dump" >/dev/null; then
+            touch "$$job/ready" || true
+          else
+            touch "$$job/failed" || true
+          fi
+        done

@@ -548,6 +548,9 @@ EXTRA_COMMANDS = {
 }
 
 def command(db,u,name,v):
+    if name == "backups":
+        import backup_jobs
+        return backup_jobs.command(CONFIG, db, u, v)
     if name == "personnel":
         from personnel import personnel_command
         return personnel_command(db, u, v)
@@ -674,6 +677,7 @@ def routes(db,env):
         return json_reply({"ready":True})
     if path=="/login":return login(db,env) if method=="POST" else login_page(db)
     if path == "/integrations/windows/sync":
+        require(not (CONFIG/".recovery-hold").exists(), "恢复验收中，暂不接收同步。", 503)
         from windows_sync import synchronize
         require(method == "POST", "请求方法无效。", 405)
         require(env.get("CONTENT_TYPE","").split(";")[0] == "application/json", "请提交 JSON。")
@@ -793,6 +797,10 @@ def routes(db,env):
         if next_index.is_file():
             return vue_entry(next_index)
         return legacy_entry()
+    if path == "/api/backups" and method == "GET":
+        import backup_jobs
+        require(is_super(u), "仅超级管理员可管理备份。", 403)
+        return json_reply(backup_jobs.status(CONFIG))
     if path == "/api/system-update" and method == "GET":
         require(is_super(u), "仅超级管理员可检查更新。", 403)
         import online_update

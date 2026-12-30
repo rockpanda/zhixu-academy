@@ -15,7 +15,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 LAUNCHERS = {'01-install.bat':'install', '02-check-upgrade.bat':'check',
-             '03-upgrade.bat':'upgrade', '04-start.bat':'start'}
+             '03-upgrade.bat':'upgrade', '04-start.bat':'start', '06-backup.bat':'backup',
+             '07-verify-backup.bat':'verify', '08-restore.bat':'restore','09-resume.bat':'resume'}
 PG = 'postgres:16-alpine'
 
 
@@ -97,6 +98,7 @@ def bundle(version, revision, archive_hash):
     template = (HERE/'launcher.bat').read_text(encoding='utf-8')
     files = {name: windows_text(template.replace('__ACTION__',action)) for name,action in LAUNCHERS.items()}
     note = (HERE/'README.txt').read_text(encoding='utf-8')
+    files['recovery.txt'] = windows_text((HERE/'recovery.txt').read_text(encoding='utf-8'), True)
     files['README.txt'] = windows_text(note.replace('__VERSION__',version).replace('__COMMIT__',revision), True)
     files['dingtalk-notices.md'] = windows_text((ROOT/'docs/dingtalk-notices.md').read_text(encoding='utf-8'), True)
     files['windows-login/Sync-Academy.ps1'] = windows_text((HERE/'Sync-Academy.ps1').read_text(encoding='utf-8'), True)
@@ -110,6 +112,10 @@ def bundle(version, revision, archive_hash):
         runtime[name]=(HERE/name).read_bytes().replace(b'\r\n', b'\n')
     runtime['deploy.ps1']=windows_text((HERE/'deploy.ps1').read_text(encoding='utf-8'),True)
     runtime['05-online-update.bat'] = windows_text(template.replace(r'.\deploy.ps1" -Action __ACTION__', r'.\online.ps1"'))
+    for name in LAUNCHERS:
+        if name[:2] >= '06':
+            runtime[name] = files[name]
+    runtime['recovery.ps1'] = windows_text((HERE/'recovery.ps1').read_text(encoding='utf-8'), True)
     runtime['online.ps1'] = windows_text((HERE/'online.ps1').read_text(encoding='utf-8'), True)
     runtime['online_update.py'] = (ROOT/'service/online_update.py').read_bytes()
     files['05-online-update.bat'] = runtime['05-online-update.bat']

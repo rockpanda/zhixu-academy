@@ -25,6 +25,12 @@ class FrontendPreview(unittest.TestCase):
     def request(self, path):
         return server.routes(None, {'PATH_INFO': path, 'REQUEST_METHOD': 'GET'})
 
+    def test_backup_status_requires_super_admin(self):
+        self.current_user.return_value = dict(must_change_password=False, role='培训管理员')
+        with self.assertRaises(Problem) as error:
+            self.request('/api/backups')
+        self.assertEqual(error.exception.status, 403)
+
     def test_preview_and_asset_use_authenticated_session(self):
         status, headers, body = self.request('/next/')
         self.assertEqual(status, 200)

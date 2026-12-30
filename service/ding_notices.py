@@ -57,7 +57,7 @@ def status(db):
     rows = db.execute("""SELECT person,title,state,created,kind FROM ding_outbox
                          ORDER BY created DESC LIMIT 20""")
     return dict(enabled=bool(cfg), ready=ready, count=len(cfg["recipients"]) if cfg else 0,
-                rows=[dict(person=r["person"], kind={"assigned":"指派","due":"到期","remind":"催办"}[r["kind"]], title=r["title"], state=LABELS[r["state"]],
+                rows=[dict(person=r["person"], kind={"assigned":"指派","due":"到期","remind":"催办","backup":"备份异常"}[r["kind"]], title=r["title"], state=LABELS[r["state"]],
                            created=r["created"]) for r in rows])
 
 
@@ -89,8 +89,14 @@ def process_one():
         cfg = settings()
         person, uid = row["person"], row["recipient"]
         sending = row["state"] == "pending"
+        if sending and row["kind"] == "backup":
+            from model import is_super
+            account = db.execute("SELECT * FROM users WHERE id=? AND status='active'", (person,)).fetchone()
+            valid = account and is_super(account)
+        else:
+            valid = not sending or wechat.applicable(db, row)
         if not cfg or cfg["scope"] != row["scope"] or cfg["recipients"].get(person) != uid or (
-                sending and not wechat.applicable(db, row)):
+                not valid):
             db.execute("UPDATE ding_outbox SET state='cancelled' WHERE id=?", (row["id"],))
             return True
         app = ding.active_config(db)
@@ -108,7 +114,7 @@ def process_one():
         payload = {"agent_id":cfg["agentId"]}
         if sending:
             payload.update(userid_list=uid, to_all_user=False,
-                           msg={"msgtype":"text","text":{"content":wechat.message(row)}})
+                           msg={"msgtype":"text","text":{"content":("【知序学堂】备份异常：" + row["title"] if row["kind"] == "backup" else wechat.message(row))}})
             # Do not repeat a POST whose response may have been lost.
             state = "unknown"
             response = ding._http_json(API + "asyncsend_v2" + query, payload)

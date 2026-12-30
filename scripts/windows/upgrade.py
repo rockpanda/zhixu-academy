@@ -97,7 +97,10 @@ def preflight(site, root, version, config, containers):
         if c['Config'].get('LegacyDb'):
             require(source_version == '0.4.14' or (site / 'data/.secrets/rotate-postgres').exists()
                     or (site / 'upgrade-history').is_dir(), '无法确认旧版数据库配置。')
-        if svc == 'postgres':
+        if svc == 'backup-export':
+            same_mount(c['Mounts'], '/spool', ntpath.join(root, '.backup-work'))
+            same_mount(c['Mounts'], '/run/secrets/postgres', ntpath.join(data, '.secrets/postgres'))
+        elif svc == 'postgres':
             same_mount(c['Mounts'], '/var/lib/postgresql/data', pg)
         else:
             same_mount(c['Mounts'], '/data', data)
@@ -125,7 +128,7 @@ def replace_small(path, content):
     os.replace(out.name, path)
 
 
-DESCRIPTORS = ('compose.yaml', 'COMMIT', 'deploy.ps1', '04-start.bat','05-online-update.bat','online.ps1','online_update.py', 'env.example', 'rotate.sh', 'VERSION')
+DESCRIPTORS = ('compose.yaml', 'COMMIT', 'deploy.ps1', '04-start.bat','05-online-update.bat','online.ps1','online_update.py','06-backup.bat','07-verify-backup.bat','08-restore.bat','09-resume.bat','recovery.ps1', 'env.example', 'rotate.sh', 'VERSION')
 
 
 def fingerprint(path):

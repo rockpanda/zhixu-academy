@@ -156,7 +156,15 @@ def run(root, owner):
 
 
 def main(root):
+    import os
+    if os.environ.get('ACADEMY_BACKUP') and not os.environ.get('DATABASE_URL'):
+        from threading import Thread
+        import backup_jobs
+        Thread(target=backup_jobs.run, args=(root,), name='backup', daemon=True).start()
     while True:
+        if (root/'.recovery-hold').exists():
+            time.sleep(10)
+            continue
         if not wechat.ENABLED and not ding_notices.settings():
             time.sleep(30)
             continue

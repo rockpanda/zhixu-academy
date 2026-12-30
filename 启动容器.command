@@ -176,7 +176,7 @@ if [ -n "$source_dir" ] && [ "$source_dir" != "$data_dir" ]; then
     staging_dir=$(mktemp -d "$(dirname "$data_dir")/.zhixu-academy-migrate.XXXXXX")
     if [ -n "$old_dir" ]; then
         restart_containers=$running_containers
-        docker compose stop notification-worker media-worker academy
+        docker compose stop notification-worker media-worker academy backup-export
     fi
     pg_id=$(docker compose ps --quiet postgres)
     if [ -n "$pg_id" ]; then
@@ -223,9 +223,9 @@ if [ ! -e "$secret_dir/postgres" ]; then
 fi
 [ -s "$secret_dir/postgres" ] || fail '数据库密码文件为空，请从备份恢复。'
 chmod 600 "$secret_dir/postgres"
-mkdir -p "$data_dir/postgres"
+mkdir -p "$data_dir/postgres" "${ACADEMY_BACKUP_DIR:-./backup}" "${ACADEMY_BACKUP_WORK:-./.backup-work}"
 if [ -f "$secret_dir/rotate-postgres" ]; then
-    docker compose stop notification-worker media-worker academy
+    docker compose stop notification-worker media-worker academy backup-export
     docker compose up -d --no-build --pull never --wait postgres
     # psql encrypts the password client-side. No secret in argv, SQL history or logs.
     docker compose exec -T postgres sh -ec '

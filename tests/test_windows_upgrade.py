@@ -27,7 +27,7 @@ class WindowsUpgrade(unittest.TestCase):
         (self.release / 'VERSION').write_text(self.version)
         (self.release / 'compose.yaml').write_text('new')
         (self.release / 'COMMIT').write_text('new revision')
-        for name in ('04-start.bat','05-online-update.bat','online.ps1','online_update.py','deploy.ps1','env.example','rotate.sh'):
+        for name in ('04-start.bat','05-online-update.bat','online.ps1','online_update.py','06-backup.bat','07-verify-backup.bat','08-restore.bat','09-resume.bat','recovery.ps1','deploy.ps1','env.example','rotate.sh'):
             (self.release / name).write_text(name)
         mount = lambda target, extra: dict(type='bind', target=target, source=self.root+'/data'+extra)
         services = {k:dict(volumes=[mount('/data','')], image=k+':'+self.version)

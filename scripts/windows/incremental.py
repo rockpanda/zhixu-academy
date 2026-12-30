@@ -137,6 +137,7 @@ def build(source, baseline, output):
         stem = 'zhixu-academy-'+version+'-windows-incremental'
         dest = output/(stem+'.zip')
         parts = {n:data for n,data in files.items() if n.startswith('runtime/') and '/' not in n[8:]}
+        parts['recovery.txt'] = (HERE/'recovery.txt').read_text(encoding='utf-8').replace('\n','\r\n').encode('utf-8-sig')
         for name in ('02-check-upgrade.bat','03-upgrade.bat'):
             original = files[name]
             marker = b'.\\deploy.ps1'
