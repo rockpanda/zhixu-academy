@@ -39,6 +39,6 @@ async function mark(id: string | null) {
       </div>
       <button v-if="!notice.read" type="button" class="linkbtn" :disabled="saving" @click="mark(notice.id)">标为已读</button>
     </div>
-    <EmptyState v-if="!notices.length" message="暂无通知" />
+    <EmptyState v-if="!notices.length" message="暂无通知。" />
   </div>
 </template>

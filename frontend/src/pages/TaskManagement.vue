@@ -124,7 +124,7 @@ async function handleAssigned(message: string) {
 </script>
 
 <template>
-  <PageHeader title="任务管理" description="查看指派进度、管理截止日期和催办未完成人员。">
+  <PageHeader title="任务管理" description="查看任务进度、调整截止日期，提醒尚未完成任务的学员。">
     <div class="actions desk-actions">
       <UiButton icon="book" :disabled="!!session.error" @click="showOnboarding = true">入职包</UiButton>
       <UiButton v-if="sourceTasks.length" primary icon="plus" :disabled="!!session.error" @click="showAssign = true">

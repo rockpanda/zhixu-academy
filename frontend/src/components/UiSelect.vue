@@ -1,6 +1,7 @@
 <script setup lang="ts" generic="T extends string | number = string | number">
 import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import UiIcon from './UiIcon.vue'
+import { positionMenuPopup } from './menuPosition'
 
 export interface SelectOption<V extends string | number = string | number> {
   value: V
@@ -55,21 +56,7 @@ function positionMenu() {
   const menu = menuRef.value
   const trigger = triggerRef.value
   if (!menu || !trigger || !menu.matches(':popover-open')) return
-  const rect = trigger.getBoundingClientRect()
-  const vw = document.documentElement.clientWidth
-  const vh = document.documentElement.clientHeight
-  const gap = 6
-  const edge = 8
-  const below = vh - rect.bottom - gap - edge
-  const above = rect.top - gap - edge
-  menu.style.minWidth = `${Math.max(props.variant === 'video' ? 116 : 148, Math.round(rect.width))}px`
-  menu.style.maxHeight = `${Math.max(96, Math.min(280, Math.max(below, above)))}px`
-  const preferred = props.align === 'right' ? rect.right - menu.offsetWidth : rect.left
-  const left = Math.max(edge, Math.min(preferred, vw - menu.offsetWidth - edge))
-  const top = menu.offsetHeight <= below || below >= above ? rect.bottom + gap : rect.top - gap - menu.offsetHeight
-  menu.style.left = `${left}px`
-  menu.style.top = `${Math.max(edge, top)}px`
-  menu.dataset.positioned = ''
+  positionMenuPopup(menu, trigger, props.align, props.variant === 'video' ? 116 : 148)
 }
 
 function openMenu() {
@@ -224,7 +211,7 @@ onBeforeUnmount(() => {
       @click.prevent.stop="onTriggerClick"
       @keydown="onTriggerKeyDown"
     >
-      <span class="site-select-value" :class="{ 'is-placeholder': selectedIndex < 0 }">{{ selectedLabel }}</span>
+      <span class="site-select-value" :title="selectedLabel" :class="{ 'is-placeholder': selectedIndex < 0 }">{{ selectedLabel }}</span>
       <UiIcon name="down" />
     </button>
     <div

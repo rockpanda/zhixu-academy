@@ -151,9 +151,12 @@ function resumeDetails(course: Course) {
             <div class="focus-cover"><CourseCover :course="focusCourse" :state="snapshot.state" /></div>
             <div class="focus-copy">
               <h3 :title="focusCourse.title">{{ focusCourse.title }}</h3>
-              <p>{{ resume ? [resume.chapterLabel, resume.position].filter(Boolean).join(' · ') : [focusCourse.author, focusCourse.category].filter(Boolean).join(' · ') }}</p>
-              <div v-if="resume" class="tinyrow">
-                <div class="track grow"><i :style="{ width: resume.pct + '%' }" /></div>{{ resume.pct }}%
+              <p v-if="resume" :title="resume.chapterLabel">{{ resume.chapterLabel }}</p>
+              <p v-else>{{ [focusCourse.author, focusCourse.category].filter(Boolean).join(' · ') }}</p>
+              <div v-if="resume" class="tinyrow resume-progress">
+                <span v-if="resume.position" class="resume-position">{{ resume.position }}</span>
+                <div class="track grow"><i :style="{ width: resume.pct + '%' }" /></div>
+                <span>{{ resume.pct }}%</span>
               </div>
               <RouterLink class="btn primary" :to="resume ? { name: 'learn', params: { id: focusCourse.id, chapter: resume.chapterId } } : { name: 'course-detail', params: { id: focusCourse.id } }">
                 <UiIcon name="play" />{{ resume ? '继续学习' : '查看课程' }}

@@ -326,7 +326,7 @@ onBeforeUnmount(() => {
   <template v-if="course && chapter && snapshot && visible && effectiveState">
     <PageHeader
       :title="course.title"
-      :description="`第 ${chapterIndex + 1} 节 / 共 ${course.chapters.length} 节 · ${chapter.title}`"
+      :description="`第 ${chapterIndex + 1} 节，共 ${course.chapters.length} 节`"
     >
       <RouterLink class="btn" :to="{ name: 'course-detail', params: { id: course.id } }">
         <UiIcon name="back" />课程详情
@@ -356,7 +356,7 @@ onBeforeUnmount(() => {
           :to="{ name: 'learn', params: { id: course.id, chapter: item.id } }"
         >
           <UiIcon :name="record(effectiveState, course, item).done ? 'check' : item.kind === 'video' ? 'video' : 'ppt'" />
-          <span>{{ index + 1 }}. {{ item.title }}</span>
+          <span :title="item.title">{{ index + 1 }}. {{ item.title }}</span>
         </RouterLink>
       </aside>
 

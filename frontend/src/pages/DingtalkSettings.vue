@@ -257,7 +257,7 @@ async function saveDeptMapping() {
 
     <section class="panel pad platform-section ding-section">
       <div class="sec-title"><h2><span class="count">3</span>关联部门</h2></div>
-      <p class="footnote">为钉钉部门选择对应的学堂部门。未关联部门的员工暂时无法通过钉钉登录。</p>
+      <p class="footnote">选择每个钉钉部门对应的学堂部门。员工所属部门未关联时，无法通过钉钉登录。</p>
 
       <template v-if="depts.length">
         <div class="actions">

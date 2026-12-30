@@ -11,6 +11,12 @@ import QuizDialog from '../components/QuizDialog.vue'
 const session=useSessionStore(),snapshot=computed(()=>session.snapshot),quizCourse=ref('')
 const tabs=['待完成','已逾期','已完成','已结束'] as const,tab=useRouteTab({ '': '待完成', late: '已逾期', done: '已完成', ended: '已结束' })
 const groups = computed(() => learnerTasks(snapshot.value))
+const emptyMessages = {
+  待完成: '暂无待完成的任务。',
+  已逾期: '暂无逾期任务。',
+  已完成: '完成任务后，可在这里查看记录。',
+  已结束: '暂无已结束的任务。',
+}
 </script>
 
 <template>
@@ -43,7 +49,7 @@ const groups = computed(() => learnerTasks(snapshot.value))
         {{ row.closed ? '查看课程' : row.done ? '复习课程' : '去学习' }}
       </RouterLink>
     </div>
-    <EmptyState v-if="!groups[tab].length" message="当前没有此状态的学习任务。" />
+    <EmptyState v-if="!groups[tab].length" :message="emptyMessages[tab]" />
   </section>
   <QuizDialog v-if="quizCourse" :course="quizCourse" @close="quizCourse = ''" />
 </template>

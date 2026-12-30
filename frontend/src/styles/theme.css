@@ -3028,3 +3028,67 @@ dialog .quiz-answer {
   #main .introhead > .desk-actions { grid-area: 1 / 2; }
   #main .introhead:has(> .desk-actions) p { grid-column: 1 / -1; }
 }
+
+/* A long chapter name may wrap, but the resume point and percentage stay visible. */
+.study-focus .resume-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.study-focus .resume-position { flex: none; font-variant-numeric: tabular-nums; }
+.study-focus .resume-progress .track { flex: 1 1 58px; min-width: 48px; }
+.learnlayout > .media, .learnlayout .subheading h2,
+.learnlist .row > span, .batch-choice-copy, .dialogbody .field,
+.dialogbody .ui-surface, .dialogbody .footnote { min-width: 0; overflow-wrap: anywhere; }
+.learnlayout .subheading { align-items: flex-start; gap: 10px; }
+.learnlayout .subheading h2 { margin: 0; }
+.learnlayout #learn-status, .learnlist .row > .icon { flex: none; }
+.learnlist .row { align-items: flex-start; }
+.learnlist .row > .icon { margin-top: 2px; }
+
+/* The header button extends 6px past each cell inset. Include that padding in its limit. */
+.tablewrap th .head-filter { max-width: calc(100% + 12px); }
+.tablewrap th .head-filter-text { min-width: 2em; }
+.tablewrap th .head-filter.is-active .head-filter-text { max-width: 12em; }
+@media (min-width: 701px) {
+  .library-table table.mobile-library th:nth-child(3) { min-width: 80px; }
+  .library-table table.mobile-library td:nth-child(3) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 11em;
+  }
+}
+.dialogtitle h2 { margin: 0; max-height: 20dvh; overflow-y: auto; }
+.dialogbody { scroll-padding-block-start: 12px; }
+.dialogbody .ui-dialog-footer { flex-wrap: wrap; }
+.dialogbody .ui-dialog-footer > .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.batch-preview > strong { scroll-margin-top: 16px; }
+.site-select-menu, .row-action-menu { overscroll-behavior: contain; overflow-y: auto; }
+@media (max-width: 600px) {
+  .dialogbody .ui-dialog-footer > .btn { min-height: 40px; }
+  .dialogtitle .iconbtn { min-width: 40px; min-height: 40px; }
+}
+
+.course-detail-layout .listplain li, .course-detail-layout .prompt,
+.course-detail-layout .learner-overview .chip { overflow-wrap: anywhere; white-space: normal; }
+.catalog-grid .cardname, .study-tasks .desk-row b, .overview-tasks .desk-row b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+}
+@container (max-width: 320px) {
+  .catalog-grid .course-tile .coursebody {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "type" "title" "details";
+  }
+  .catalog-grid .course-tile .coursebottom {
+    flex-flow: row wrap;
+    justify-content: start;
+    gap: 4px 12px;
+  }
+}
+@media (max-width: 620px) {
+  .study-tasks .desk-row { row-gap: 4px; }
+  .study-tasks .desk-row .chip { align-self: start; }
+  .learnlayout .media .subheading { display: grid; grid-template-columns: minmax(0,1fr) auto; }
+  .learnlayout .media .subheading h2 { font-size: 16px; line-height: 1.45; }
+}

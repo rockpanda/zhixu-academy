@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import UiIcon from './UiIcon.vue'
+import { positionMenuPopup } from './menuPosition'
 
 defineProps<{ label: string }>()
 
@@ -16,15 +17,7 @@ function position() {
     delete menu.dataset.positioned
     return
   }
-  const rect = button.getBoundingClientRect()
-  const gap = 6
-  const edge = 8
-  const below = document.documentElement.clientHeight - rect.bottom - gap - edge
-  const above = rect.top - gap - edge
-  menu.style.maxHeight = `${Math.max(0, Math.min(280, Math.max(below, above)))}px`
-  menu.style.left = `${Math.max(edge, Math.min(rect.right - menu.offsetWidth, document.documentElement.clientWidth - menu.offsetWidth - edge))}px`
-  menu.style.top = `${Math.max(edge, menu.offsetHeight <= below || below >= above ? rect.bottom + gap : rect.top - gap - menu.offsetHeight)}px`
-  menu.dataset.positioned = ''
+  positionMenuPopup(menu, button, 'right')
 }
 
 function hide() {

@@ -39,6 +39,10 @@ const busy = ref(false)
 const previewing = ref(false)
 const error = ref('')
 const preview = ref<TaskAssignmentPreview | null>(null)
+const previewHeading = ref<HTMLElement>()
+watch(preview, summary => {
+  if (summary) previewHeading.value?.scrollIntoView({ block: 'start', inline: 'nearest' })
+}, { flush: 'post' })
 const confirmation = ref<(TaskAssignmentCommand & { id: string; token: string }) | null>(null)
 
 const form = reactive({
@@ -100,7 +104,7 @@ const jobChoices = computed(() =>
 const audienceCount = computed(() => form.people.length + form.departments.length + form.jobs.length)
 const selectionSummary = computed(() => {
   const parts = [
-    form.people.length ? `手选 ${form.people.length} 人` : '',
+    form.people.length ? `单独选择 ${form.people.length} 人` : '',
     form.departments.length ? `${form.departments.length} 个部门` : '',
     form.jobs.length ? `${form.jobs.length} 个岗位` : '',
   ].filter(Boolean)
@@ -250,7 +254,8 @@ onBeforeUnmount(() => controller.abort())
           <UiChoiceList
             v-else
             v-model="form.people"
-            legend="手选人员"
+            legend="单独选择人员"
+            placeholder="搜索姓名、账号或部门"
             :items="peopleChoices"
             searchable
           />
@@ -258,7 +263,7 @@ onBeforeUnmount(() => controller.abort())
 
         <details v-if="!recipient" class="ui-disclosure batch-audience">
           <summary><span>{{ audienceTitle }}</span><UiIcon name="down" /></summary>
-          <p class="footnote">同时选择部门和岗位时，匹配所选部门内的所选岗位，再合并手选人员。</p>
+          <p class="footnote">同时选择部门和岗位时，学员需满足这两个条件。单独勾选的学员也会加入名单。</p>
           <div class="batch-columns">
             <UiChoiceList v-model="form.departments" legend="部门" :items="deptChoices" searchable />
             <UiChoiceList v-model="form.jobs" legend="岗位" :items="jobChoices" searchable />
@@ -291,8 +296,8 @@ onBeforeUnmount(() => controller.abort())
       </fieldset>
 
       <UiBanner v-if="preview" class="batch-preview" aria-live="polite">
-        <strong>将指派给 {{ preview.people }} 人</strong>
-        <p>{{ preview.assignments }} 人次 · {{ preview.courses.filter(item => item.assigned).length }} 门课程</p>
+        <strong ref="previewHeading">{{ preview.assignments ? `将指派给 ${preview.people} 人` : '没有可新增的指派，请调整课程或人员。' }}</strong>
+        <p v-if="preview.assignments">{{ preview.assignments }} 人次 · {{ preview.courses.filter(item => item.assigned).length }} 门课程</p>
         <ul>
           <li v-for="item in preview.courses" :key="item.id">
             <span>{{ item.title }}</span>
@@ -304,7 +309,7 @@ onBeforeUnmount(() => controller.abort())
           </li>
         </ul>
         <p v-if="preview.courses.some(item => item.duplicate || item.unavailable)" class="footnote">
-          已有进行中任务和无权学习该课程的人员会跳过。
+          学员已有该课程的进行中任务，或没有课程学习权限时，系统会跳过该学员。
         </p>
       </UiBanner>
 
@@ -315,7 +320,7 @@ onBeforeUnmount(() => controller.abort())
         <UiButton v-if="pack" :disabled="busy || previewing" @click="emit('back')">返回</UiButton>
         <UiButton v-else :disabled="busy || previewing" @click="emit('close')">取消</UiButton>
         <UiButton :primary="!confirmation" :disabled="previewDisabled" @click="runPreview">
-          {{ previewing ? '正在预览…' : '预览人数' }}
+          {{ previewing ? '正在预览…' : preview ? '重新预览' : '预览指派人数' }}
         </UiButton>
         <UiButton v-if="confirmation" primary type="submit" :disabled="busy">
           {{ busy ? '正在指派…' : '确认指派' }}

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import UiIcon from './UiIcon.vue'
+import { positionMenuPopup } from './menuPosition'
 
 const props = defineProps<{
   label: string
@@ -25,20 +26,7 @@ function positionMenu() {
   const menu = menuRef.value
   const trigger = triggerRef.value
   if (!menu || !trigger || !menu.matches(':popover-open')) return
-  const rect = trigger.getBoundingClientRect()
-  const vw = document.documentElement.clientWidth
-  const vh = document.documentElement.clientHeight
-  const gap = 6
-  const edge = 8
-  const below = vh - rect.bottom - gap - edge
-  const above = rect.top - gap - edge
-  menu.style.minWidth = `${Math.max(144, Math.round(rect.width))}px`
-  menu.style.maxHeight = `${Math.max(96, Math.min(280, Math.max(below, above)))}px`
-  const left = Math.max(edge, Math.min(rect.left, vw - menu.offsetWidth - edge))
-  const top = menu.offsetHeight <= below || below >= above ? rect.bottom + gap : rect.top - gap - menu.offsetHeight
-  menu.style.left = `${left}px`
-  menu.style.top = `${Math.max(edge, top)}px`
-  menu.dataset.positioned = ''
+  positionMenuPopup(menu, trigger, 'left', 144)
 }
 
 function openMenu() {
@@ -161,7 +149,7 @@ onBeforeUnmount(() => {
     @click.prevent.stop="onClick"
     @keydown="onKeyDown"
   >
-    <span class="head-filter-text">{{ currentLabel }}</span>
+    <span class="head-filter-text" :title="currentLabel">{{ currentLabel }}</span>
     <UiIcon name="down" />
   </button>
   <div
