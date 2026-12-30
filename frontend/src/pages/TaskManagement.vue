@@ -125,7 +125,7 @@ async function handleAssigned(message: string) {
 
 <template>
   <PageHeader title="任务管理" description="查看指派进度、管理截止日期和催办未完成人员。">
-    <div class="actions">
+    <div class="actions desk-actions">
       <UiButton icon="book" :disabled="!!session.error" @click="showOnboarding = true">入职包</UiButton>
       <UiButton v-if="sourceTasks.length" primary icon="plus" :disabled="!!session.error" @click="showAssign = true">
         指派任务
@@ -135,42 +135,45 @@ async function handleAssigned(message: string) {
 
   <UiBanner v-if="feedback">{{ feedback }}</UiBanner>
 
-  <template v-if="sourceTasks.length">
-    <form class="panel filterbar task-filterbar" aria-label="任务筛选" @submit.prevent>
-      <div class="task-filter-controls">
-        <UiSearch
-          v-model="filters.query"
-          class="task-search"
-          placeholder="搜索任务或课程"
-          label="搜索任务或课程"
-        />
-        <UiSelect
-          v-model="filters.phase"
-          aria-label="任务状态"
-          :active="Boolean(filters.phase)"
-          :options="phaseOptions"
-        />
-        <UiSelect
-          v-model="filters.course"
-          aria-label="任务课程"
-          :active="Boolean(filters.course)"
-          :options="[
-            { value: '', label: '全部课程' },
-            ...courseOptions.map(([id, title]) => ({ value: id, label: title })),
-          ]"
-        />
-        <UiDateRange
-          id="task-due-range"
-          :from="filters.from"
-          :to="filters.to"
-          placeholder="截止日期范围"
-          @change="filters.from = $event.from; filters.to = $event.to"
-        />
+  <section v-if="snapshot" class="panel pad assignment-list">
+    <div class="assignment-toolbar">
+      <div class="sec-title">
+        <h2>已指派任务 <span class="count">{{ filtered.length }}</span></h2>
       </div>
-      <button v-if="hasFilters" type="button" class="linkbtn" @click="resetFilters">清除筛选</button>
-    </form>
-
-    <div v-if="activeTags.length" class="filter-tags" role="group" aria-label="已选筛选条件">
+      <form v-if="sourceTasks.length" class="task-filterbar" aria-label="任务筛选" @submit.prevent>
+        <div class="task-filter-controls">
+          <UiSearch
+            v-model="filters.query"
+            class="task-search"
+            placeholder="搜索任务或课程"
+            label="搜索任务或课程"
+          />
+          <UiSelect
+            v-model="filters.phase"
+            aria-label="任务状态"
+            :active="Boolean(filters.phase)"
+            :options="phaseOptions"
+          />
+          <UiSelect
+            v-model="filters.course"
+            aria-label="任务课程"
+            :active="Boolean(filters.course)"
+            :options="[
+              { value: '', label: '全部课程' },
+              ...courseOptions.map(([id, title]) => ({ value: id, label: title })),
+            ]"
+          />
+          <UiDateRange
+            id="task-due-range"
+            :from="filters.from"
+            :to="filters.to"
+            placeholder="截止日期范围"
+            @change="filters.from = $event.from; filters.to = $event.to"
+          />
+        </div>
+      </form>
+    </div>
+    <div v-if="hasFilters" class="filter-tags" role="group" aria-label="已选筛选条件">
       <button
         v-for="tag in activeTags"
         :key="tag.key"
@@ -182,12 +185,7 @@ async function handleAssigned(message: string) {
         <span>{{ tag.label }}</span>
         <i aria-hidden="true"><UiIcon name="x" /></i>
       </button>
-    </div>
-  </template>
-
-  <section v-if="snapshot" class="panel pad assignment-list">
-    <div class="sec-title">
-      <h2>已指派任务 <span class="count">{{ filtered.length }}</span></h2>
+      <button type="button" class="linkbtn" @click="resetFilters">清除筛选</button>
     </div>
 
     <template v-if="paged.length">

@@ -143,118 +143,122 @@ function resumeDetails(course: Course) {
       <span class="date home-date"><UiIcon name="cal" />{{ todayDisplay }}</span>
     </PageHeader>
 
-    <div class="study-desk">
-      <section v-if="focusCourse" class="panel study-focus">
-        <div class="sec-title"><h2>{{ focusLabel }}</h2></div>
-        <div class="focus-main">
-          <div class="focus-cover"><CourseCover :course="focusCourse" :state="snapshot.state" /></div>
-          <div class="focus-copy">
-            <h3 :title="focusCourse.title">{{ focusCourse.title }}</h3>
-            <p>{{ resume ? [resume.chapterLabel, resume.position].filter(Boolean).join(' · ') : [focusCourse.author, focusCourse.category].filter(Boolean).join(' · ') }}</p>
-            <div v-if="resume" class="tinyrow">
-              <div class="track grow"><i :style="{ width: resume.pct + '%' }" /></div>{{ resume.pct }}%
+    <div class="study-desk desk-columns">
+      <div class="desk-stack">
+        <section v-if="focusCourse" class="panel study-focus">
+          <div class="sec-title"><h2>{{ focusLabel }}</h2></div>
+          <div class="focus-main">
+            <div class="focus-cover"><CourseCover :course="focusCourse" :state="snapshot.state" /></div>
+            <div class="focus-copy">
+              <h3 :title="focusCourse.title">{{ focusCourse.title }}</h3>
+              <p>{{ resume ? [resume.chapterLabel, resume.position].filter(Boolean).join(' · ') : [focusCourse.author, focusCourse.category].filter(Boolean).join(' · ') }}</p>
+              <div v-if="resume" class="tinyrow">
+                <div class="track grow"><i :style="{ width: resume.pct + '%' }" /></div>{{ resume.pct }}%
+              </div>
+              <RouterLink class="btn primary" :to="resume ? { name: 'learn', params: { id: focusCourse.id, chapter: resume.chapterId } } : { name: 'course-detail', params: { id: focusCourse.id } }">
+                <UiIcon name="play" />{{ resume ? '继续学习' : '查看课程' }}
+              </RouterLink>
             </div>
-            <RouterLink class="btn primary" :to="resume ? { name: 'learn', params: { id: focusCourse.id, chapter: resume.chapterId } } : { name: 'course-detail', params: { id: focusCourse.id } }">
-              <UiIcon name="play" />{{ resume ? '继续学习' : '查看课程' }}
+          </div>
+        </section>
+        <EmptyState v-else message="暂无可见课程。" />
+
+        <section class="panel pad study-tasks">
+          <div class="sec-title">
+            <h2>我的任务</h2>
+            <RouterLink class="linkbtn" :to="taskLink">全部任务<UiIcon name="chevr" /></RouterLink>
+          </div>
+          <RouterLink v-for="row in pending.slice(0, 3)" :key="row.task.id" class="desk-row"
+            :to="row.missed || row.quizPending ? { name: 'tasks', query: { tab: row.days < 0 ? 'late' : 'pending' } } : { name: 'course-detail', params: { id: row.course.id } }">
+            <span class="desk-symbol"><UiIcon name="task" /></span>
+            <b :title="row.task.title || row.course.title">{{ row.task.title || row.course.title }}</b>
+            <span class="chip" :class="row.tone">{{ row.label }}</span>
+            <small :class="{ 'task-alert': row.missed || row.quizPending }">{{ row.missed ? '已停止计入' : row.quizPending ? '待测验' : row.task.due }}</small>
+            <UiIcon name="chevr" />
+          </RouterLink>
+          <p v-if="!pending.length" class="overview-empty">暂无待完成任务。</p>
+        </section>
+      </div>
+
+      <div class="desk-stack">
+        <section class="panel study-summary" aria-label="学习概览">
+          <div class="sec-title"><h2>学习概览</h2></div>
+          <div class="summary-main">
+            <RouterLink class="completion-ring" :to="{ name: 'my-learning' }"
+              :aria-label="startedCount ? `已开始 ${startedCount} 门，已完成 ${completedCount} 门，完成率 ${completionRate}%` : '暂无学习记录'">
+              <svg viewBox="0 0 120 120" aria-hidden="true">
+                <defs>
+                  <linearGradient id="completion-color" x1="0" y1="0" x2="1" y2="1">
+                    <stop stop-color="var(--brand)" />
+                    <stop offset="1" stop-color="var(--brand-mid)" />
+                  </linearGradient>
+                </defs>
+                <circle cx="60" cy="60" r="54" stroke="var(--line)" />
+                <circle v-if="completionRate" cx="60" cy="60" r="54" pathLength="100"
+                  stroke="url(#completion-color)" stroke-linecap="round" stroke-dasharray="100"
+                  :stroke-dashoffset="100 - completionRate" transform="rotate(-90 60 60)" />
+              </svg>
+              <strong>{{ startedCount ? completionRate + '%' : '—' }}</strong>
+              <small>{{ startedCount ? '课程完成率' : '尚未开始' }}</small>
+            </RouterLink>
+            <div class="summary-details">
+              <RouterLink :to="{ name: 'my-learning' }"><span>进行中</span><b>{{ inProgressCourses.length }} 门</b></RouterLink>
+              <RouterLink :to="{ name: 'my-learning', query: { tab: 'done' } }"><span>已完成</span><b>{{ completedCount }} 门</b></RouterLink>
+              <div><span>学习时长</span><b>{{ studyParts.join(' ') }}</b></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel home-board">
+          <div class="sec-title">
+            <h2>通知公告</h2>
+            <RouterLink class="linkbtn" :to="{ name: 'notifications' }">
+              通知中心<UiIcon name="chevr" />
             </RouterLink>
           </div>
-        </div>
-      </section>
-      <EmptyState v-else message="暂无可见课程。" />
-
-      <section class="panel study-summary" aria-label="学习概览">
-        <div class="sec-title"><h2>学习概览</h2></div>
-        <div class="summary-main">
-          <RouterLink class="completion-ring" :to="{ name: 'my-learning' }"
-            :aria-label="startedCount ? `已开始 ${startedCount} 门，已完成 ${completedCount} 门，完成率 ${completionRate}%` : '暂无学习记录'">
-            <svg viewBox="0 0 120 120" aria-hidden="true">
-              <defs>
-                <linearGradient id="completion-color" x1="0" y1="0" x2="1" y2="1">
-                  <stop stop-color="var(--brand)" />
-                  <stop offset="1" stop-color="var(--brand-mid)" />
-                </linearGradient>
-              </defs>
-              <circle cx="60" cy="60" r="54" stroke="var(--line)" />
-              <circle v-if="completionRate" cx="60" cy="60" r="54" pathLength="100"
-                stroke="url(#completion-color)" stroke-linecap="round" stroke-dasharray="100"
-                :stroke-dashoffset="100 - completionRate" transform="rotate(-90 60 60)" />
-            </svg>
-            <strong>{{ startedCount ? completionRate + '%' : '—' }}</strong>
-            <small>{{ startedCount ? '课程完成率' : '尚未开始' }}</small>
-          </RouterLink>
-          <div class="summary-details">
-            <RouterLink :to="{ name: 'my-learning' }"><span>进行中</span><b>{{ inProgressCourses.length }} 门</b></RouterLink>
-            <RouterLink :to="{ name: 'my-learning', query: { tab: 'done' } }"><span>已完成</span><b>{{ completedCount }} 门</b></RouterLink>
-            <div><span>学习时长</span><b>{{ studyParts.join(' ') }}</b></div>
-          </div>
-        </div>
-      </section>
-
-      <section class="panel pad study-tasks">
-        <div class="sec-title">
-          <h2>我的任务</h2>
-          <RouterLink class="linkbtn" :to="taskLink">全部任务<UiIcon name="chevr" /></RouterLink>
-        </div>
-        <RouterLink v-for="row in pending.slice(0, 3)" :key="row.task.id" class="desk-row"
-          :to="row.missed || row.quizPending ? { name: 'tasks', query: { tab: row.days < 0 ? 'late' : 'pending' } } : { name: 'course-detail', params: { id: row.course.id } }">
-          <span class="desk-symbol"><UiIcon name="task" /></span>
-          <b :title="row.task.title || row.course.title">{{ row.task.title || row.course.title }}</b>
-          <span class="chip" :class="row.tone">{{ row.label }}</span>
-          <small :class="{ 'task-alert': row.missed || row.quizPending }">{{ row.missed ? '已停止计入' : row.quizPending ? '待测验' : row.task.due }}</small>
-          <UiIcon name="chevr" />
-        </RouterLink>
-        <p v-if="!pending.length" class="overview-empty">暂无待完成任务。</p>
-      </section>
-
-      <section class="panel home-board">
-        <div class="sec-title">
-          <h2>通知公告</h2>
-          <RouterLink class="linkbtn" :to="{ name: 'notifications' }">
-            通知中心<UiIcon name="chevr" />
-          </RouterLink>
-        </div>
-        <div class="home-board-list">
-          <template v-if="publishedAnnouncements.length">
-            <button
-              v-for="post in publishedAnnouncements"
-              :key="post.id"
-              type="button"
-              class="home-news-item"
-              @click="activeAnnouncement = post"
-            >
-              <span class="desk-symbol"><UiIcon name="notice" /></span>
-              <span class="home-news-copy">
-                <b>{{ plainText(post.title) || '公告' }}</b>
-                <span v-if="plainText(post.content) && plainText(post.content) !== plainText(post.title)" class="home-news-excerpt">
-                  {{ plainText(post.content) }}
+          <div class="home-board-list">
+            <template v-if="publishedAnnouncements.length">
+              <button
+                v-for="post in publishedAnnouncements"
+                :key="post.id"
+                type="button"
+                class="home-news-item"
+                @click="activeAnnouncement = post"
+              >
+                <span class="desk-symbol"><UiIcon name="notice" /></span>
+                <span class="home-news-copy">
+                  <b>{{ plainText(post.title) || '公告' }}</b>
+                  <span v-if="plainText(post.content) && plainText(post.content) !== plainText(post.title)" class="home-news-excerpt">
+                    {{ plainText(post.content) }}
+                  </span>
                 </span>
-              </span>
-              <small>{{ shortDate(post.updated) }}</small>
-            </button>
-          </template>
-          <template v-else-if="topNotices.length">
-            <RouterLink
-              v-for="notice in topNotices"
-              :key="notice.id"
-              class="home-news-item"
-              :to="{ name: 'notifications' }"
-            >
-              <span class="desk-symbol"><UiIcon name="notice" /></span>
-              <span class="home-news-copy">
-                <b>{{ plainText(notice.title) || '通知' }}</b>
-              </span>
-              <small>{{ shortDate(notice.date) }}</small>
-            </RouterLink>
-          </template>
-          <p v-else class="home-board-empty">
-            <span class="home-board-mark"><UiIcon name="notice" /></span>
-            暂无公告。
-          </p>
-        </div>
-      </section>
+                <small>{{ shortDate(post.updated) }}</small>
+              </button>
+            </template>
+            <template v-else-if="topNotices.length">
+              <RouterLink
+                v-for="notice in topNotices"
+                :key="notice.id"
+                class="home-news-item"
+                :to="{ name: 'notifications' }"
+              >
+                <span class="desk-symbol"><UiIcon name="notice" /></span>
+                <span class="home-news-copy">
+                  <b>{{ plainText(notice.title) || '通知' }}</b>
+                </span>
+                <small>{{ shortDate(notice.date) }}</small>
+              </RouterLink>
+            </template>
+            <p v-else class="home-board-empty">
+              <span class="home-board-mark"><UiIcon name="notice" /></span>
+              暂无公告。
+            </p>
+          </div>
+        </section>
+      </div>
     </div>
 
-    <section v-if="highlights.length" class="section panel study-picks">
+    <section v-if="highlights.length" class="section study-picks" :class="{ 'single-pick': highlights.length === 1 }">
       <div class="sec-title"><h2>精选课程</h2><RouterLink class="linkbtn" :to="{ name: 'courses' }">课程中心<UiIcon name="chevr" /></RouterLink></div>
       <div class="coursegrid recommend-grid">
         <RouterLink v-for="course in highlights" :key="course.id" class="course course-tile" :to="{ name: 'course-detail', params: { id: course.id } }">
@@ -263,7 +267,7 @@ function resumeDetails(course: Course) {
       </div>
     </section>
 
-    <section v-if="candidates.length" class="section">
+    <section v-if="candidates.length" class="section study-recommendations">
       <div class="sec-title">
         <h2>推荐课程</h2>
         <div class="sectabs">

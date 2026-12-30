@@ -2512,14 +2512,7 @@ dialog .quiz-answer {
 @media (max-width: 800px) {
   .workspace-switch a { min-height: 40px; font-size: 14px; }
 }
-.study-desk {
-  display: grid;
-  gap: 16px;
-  grid-template-columns: minmax(0, 1.7fr) minmax(285px, 1fr);
-}
-.study-desk > * { min-width: 0; grid-area: auto; align-self: stretch; }
-.study-desk > .panel, .study-picks { padding: 20px; }
-.study-focus, .study-summary { display: flex; flex-direction: column; gap: 12px; }
+.study-focus, .study-summary { display: flex; flex-direction: column; }
 .study-desk .sec-title h2 { font-size: 18px; font-weight: 650; }
 .study-desk .home-board .home-news-item { border-radius: 0; padding-inline: 0; }
 .study-desk .home-board .home-news-item + .home-news-item { border-top: 1px solid var(--line); }
@@ -2601,24 +2594,16 @@ dialog .quiz-answer {
 .study-picks .recommend-grid .cover { aspect-ratio: 16/9; }
 .study-picks .recommend-grid .cover img { object-fit: contain; }
 @media (max-width: 1120px) {
-  .study-desk { grid-template-columns: minmax(0,1fr); }
   .focus-main { grid-template-columns: minmax(0, 44%) minmax(0, 1fr); }
   .summary-main { grid-template-columns: 135px minmax(0,1fr); }
 }
 @media (max-width: 620px) {
-  .study-desk { gap: 12px; }
-  .study-desk > .panel, .study-picks { padding: 15px; }
-  .focus-main { grid-template-columns: minmax(0,1fr); gap: 14px; }
   .summary-main { grid-template-columns: 39% minmax(0,1fr); gap: 12px; }
   .summary-details { padding-left: 10px; }
   .summary-details b { font-size: 14px; }
-  .study-tasks .desk-row small { display: none; }
   .study-tasks .desk-row { display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; }
-  .study-tasks .desk-row small.task-alert { display: block; grid-column: 2 / -1; grid-row: 2; text-align: left; }
+  .study-tasks .desk-row small { grid-column: 2 / -1; grid-row: 2; text-align: left; }
   .desk-row { gap: 7px; }
-  .admin-overview .desk-row:has(.track) { display: grid; grid-template-columns: minmax(0,1fr) auto; }
-  .admin-overview .desk-row .track { width: 100%; grid-column: 1 / -1; grid-row: 3; }
-  .admin-overview .desk-row small { grid-column: 1 / -1; grid-row: 2; }
 }
 
 @media (max-width: 800px) {
@@ -2888,4 +2873,158 @@ dialog .quiz-answer {
   font: inherit;
   font-weight: 600;
   cursor: pointer;
+}
+
+/* Keep the workspace switch above the scrolling business groups. */
+.sidebar .workspace-nav {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.workspace-nav .workspace-switch { margin: 8px 8px 6px; }
+.workspace-nav .side-scroll { min-height: 0; }
+@media (min-width: 801px) and (max-height: 980px) {
+  .management-space .sidebar .brand { height: 54px; }
+  .management-space .sidebar .sidefoot { padding-block: 8px; }
+  .management-space .sidebar .navlink { margin-block: 0; }
+  .management-space:not(.nav-collapsed) .navgroup.admin { margin-block: 4px 2px; padding-block: 4px 0; }
+}
+@media (min-width: 801px) and (max-height: 840px) {
+  .management-space .sidebar .brand { height: 49px; }
+  .management-space .workspace-switch { margin-block: 2px 4px; }
+  .management-space .sidebar .sidefoot { padding-block: 5px; }
+  .management-space .sidebar .navlink { min-height: 36px; padding-block: 6px; }
+  .management-space .sidebar .side-scroll { padding-block: 1px 3px; }
+}
+
+/* The two workspaces have a work column and a secondary information column. */
+.desk-columns, .desk-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  align-content: start;
+  gap: 16px;
+  min-width: 0;
+}
+.desk-stack > * { min-width: 0; }
+.desk-stack > .panel { padding: 20px; }
+.desk-stack > .panel .sec-title { margin-bottom: 12px; }
+.desk-stack > .panel .overview-empty { margin: 0; }
+.admin-overview .overview-stat { min-height: 0; gap: 6px; padding: 15px 18px; }
+.admin-overview .overview-stat > strong { overflow-wrap: anywhere; }
+.admin-overview .overview-stat > small { grid-column: 1 / -1; }
+.admin-overview .overview-tasks .desk-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 12px;
+}
+.overview-tasks .desk-row small { grid-area: 2 / 1; }
+.overview-tasks .desk-row > .icon { grid-area: 1 / 2 / span 3; }
+.overview-tasks .desk-row .track { grid-area: 3 / 1; width: 100%; }
+.desk-columns .overview-insights .sec-title { flex-wrap: wrap; gap: 6px; }
+.overview-insights .dept-result > span { overflow-wrap: anywhere; }
+.study-desk .home-board { margin: 0; min-width: 0; }
+.study-picks.section { margin-block-start: 20px; padding: 0; }
+.study-picks.single-pick .recommend-grid { grid-template-columns: minmax(0, 1fr); }
+.study-picks.single-pick .course-tile { display: grid; grid-template-columns: minmax(120px, 22%) minmax(0,1fr); align-items: center; }
+.study-picks.single-pick .coursebody { min-width: 0; }
+.study-picks.single-pick .coursebottom { justify-content: start; gap: 16px; flex-wrap: wrap; }
+.study-recommendations .sec-title { flex-wrap: wrap; gap: 10px 16px; }
+.study-recommendations .sec-title h2 { flex: none; }
+.study-recommendations .sectabs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
+.study-recommendations .pill { flex: none; max-width: 100%; overflow-wrap: anywhere; }
+@media (min-width: 1100px) {
+  .desk-columns:has(> :nth-child(2)) { grid-template-columns: minmax(0, 1.55fr) minmax(320px, 1fr); }
+  .desk-columns > .overview-insights:only-child { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-overview .overview-stat { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .admin-overview .overview-stat > span { flex-wrap: wrap; gap: 6px; }
+}
+@media (min-width: 780px) and (max-width: 1099px) {
+  .desk-columns > .overview-insights, .study-desk .desk-stack:last-child { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 1100px) {
+  .admin-overview .overview-stat { padding: 12px; }
+}
+@media (max-width: 620px) {
+  .desk-columns, .desk-stack, .admin-overview { gap: 12px; }
+  .desk-stack > .panel { padding: 15px; }
+  .study-desk .focus-main { grid-template-columns: 35% minmax(0, 1fr); gap: 10px 12px; }
+  .study-desk .focus-copy { display: contents; }
+  .study-desk .focus-cover { grid-area: 1 / 1 / span 2; align-self: center; }
+  .study-desk .focus-copy h3 { align-self: end; }
+  .study-desk .focus-copy p { align-self: start; }
+  .study-desk .focus-copy :is(.tinyrow, .btn) { grid-column: 1 / -1; }
+  .study-desk .focus-copy .btn { justify-self: stretch; }
+  .study-picks.single-pick .course-tile { grid-template-columns: minmax(0, 35%) minmax(0, 1fr); }
+  .study-picks.single-pick .coursebody { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 12px; }
+  .study-picks.single-pick .coursebottom { flex-direction: row; align-items: center; gap: 4px 10px; }
+  .study-recommendations .sectabs { flex-basis: 100%; }
+}
+
+/* Keep actions at the edge of the results they operate on. */
+.catalog-bar .catalog-toolbar { padding-inline: 0; }
+@media (min-width: 801px) {
+  .admin-course-page .catalog-tools .list-search { margin-inline-end: auto; }
+}
+.assignment-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  margin-bottom: 16px;
+}
+.assignment-toolbar .sec-title { margin: 0; }
+.assignment-toolbar .task-filterbar {
+  flex: 1 1 650px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+}
+.assignment-list .filter-tags { margin: 0 0 12px; }
+.assignment-list .filter-tags .linkbtn { margin-inline-start: auto; }
+.learner-tasks .learner-task {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) minmax(116px, 16%) minmax(120px, 20%) auto;
+  gap: 12px 20px;
+  padding: 16px 0;
+}
+.learner-task .grow { min-width: 0; overflow-wrap: anywhere; }
+.learner-task :is(h3, p) { margin: 0; }
+.learner-task p { margin-top: 5px; }
+.learner-task .learner-progress { display: grid; gap: 6px; }
+.learner-task .btn { min-width: 86px; }
+.learner-tasks .learner-task:first-child { padding-top: 0; }
+.learner-tasks .learner-task:last-child { padding-bottom: 0; }
+#main .report-body { grid-template-columns: minmax(0, 1fr) minmax(270px, 29%); }
+#main .report-stats .stat {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 8px;
+  align-items: center;
+  padding: 14px 18px;
+}
+#main .report-stats .stat strong { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 1120px) {
+  #main .report-body { grid-template-columns: minmax(0, 1fr); }
+  #main .report-dept-panel { position: static; }
+}
+@media (max-width: 960px) {
+  .learner-tasks .learner-task { grid-template-columns: minmax(0,1fr) auto; gap: 12px; }
+  .learner-task .grow { grid-column: 1 / -1; }
+  .learner-task .badgeicon { display: none; }
+  .learner-task .learner-deadline { display: flex; align-items: center; gap: 10px; grid-column: 1 / -1; flex-wrap: wrap; }
+  .learner-task .learner-deadline p { margin: 0; }
+}
+@media (max-width: 620px) {
+  #main .report-stats .stat { padding: 10px 12px; }
+  #main .report-stats { margin-bottom: 12px; }
+}
+@media (min-width: 380px) and (max-width: 620px) {
+  #main .introhead:has(> .desk-actions) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  #main .introhead:has(> .desk-actions) > div:first-child { display: contents; }
+  #main .introhead > .desk-actions { grid-area: 1 / 2; }
+  #main .introhead:has(> .desk-actions) p { grid-column: 1 / -1; }
 }

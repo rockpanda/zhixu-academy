@@ -104,29 +104,31 @@ onBeforeUnmount(() => { stopped = true; ++sequence; clearTimeout(timer) })
         <div><span class="muted">异机副本 · 人工核对</span><strong>{{ state.offsite ? date(Number(state.offsite.point.split('-')[0])) : '尚未确认' }}</strong>
           <small>{{ state.offsite ? state.offsite.by + ' 于 ' + date(state.offsite.at) + ' 核对' : '请在备份软件中核对后记录' }}</small></div>
       </div>
-      <div class="dr-guide">
-        <strong>换机恢复准备</strong>
-        <p>新备份未加密，包含业务数据和对接凭据。请限制本机和异机备份目录的访问权限。</p>
+      <p class="muted">新备份未加密，包含业务数据和对接凭据。请限制本机和异机备份目录的访问权限。</p>
+    </section>
+    <div class="dr-layout">
+      <section class="panel pad platform-section dr-panel">
+        <div class="dr-row"><h2>本机恢复点</h2><UiButton :disabled="busy" @click="refresh">刷新</UiButton></div>
+        <p class="muted">大小不含课件。校验会读取本机课件，历史课件已被删除时请用异机副本校验。</p>
+        <p v-if="!visible.length">暂无恢复点。首次备份完成后会在这里显示。</p>
+        <div v-for="p in visible" :key="p.id" class="dr-row dr-file">
+          <div><strong>{{ asTime(p) }}</strong> <span class="muted">{{ p.version }}</span><small>{{ p.id }}<template v-if="p.encrypted !== undefined"> · {{ p.encrypted ? '旧版加密' : '未加密' }}</template></small></div>
+          <div v-if="p.keyRequired">请核对旧版恢复密钥和清单</div>
+          <div v-else-if="p.invalid">文件异常，请检查备份目录</div>
+          <div v-else>{{ size(p.size) }} · {{ p.files }} 个配套文件<small>{{ state.verified?.point === p.id ? '校验通过 · ' + date(state.verified.at) : '未记录最近校验' }}</small></div>
+          <div class="actions">
+            <UiButton :disabled="busy || !!state.job || !state.workerOnline" @click="submit('verify', p)">校验</UiButton>
+            <UiButton :disabled="busy || p.invalid" @click="confirming = p">{{ state.offsite?.point === p.id ? '已核对异机副本' : '核对异机副本' }}</UiButton>
+          </div>
+        </div>
+        <UiPagination :page="page" :page-size="6" :total="state.history.length" @change="page=$event"/>
+      </section>
+      <div class="panel pad dr-panel dr-guide">
+        <h2>换机恢复准备</h2>
         <p>一起备份 <code>backup</code>、<code>data/media</code> 和 <code>data/rendered</code>。在原站用 <code>07-verify-backup.bat</code> 校验副本，在新机解压同版本完整包，运行 <code>08-restore.bat</code>，无需恢复密钥。</p>
         <p v-if="hasLegacy">旧版加密备份仍需原 <code>recovery.key</code> 和 v0.5.22 完整包，不参与自动清理。</p>
       </div>
-    </section>
-    <section class="panel pad platform-section dr-panel">
-      <div class="dr-row"><h2>本机恢复点</h2><UiButton :disabled="busy" @click="refresh">刷新</UiButton></div>
-      <p class="muted">大小不含课件。校验会读取本机课件，历史课件已被删除时请用异机副本校验。</p>
-      <p v-if="!visible.length">暂无恢复点。首次备份完成后会在这里显示。</p>
-      <div v-for="p in visible" :key="p.id" class="dr-row dr-file">
-        <div><strong>{{ asTime(p) }}</strong> <span class="muted">{{ p.version }}</span><small>{{ p.id }}<template v-if="p.encrypted !== undefined"> · {{ p.encrypted ? '旧版加密' : '未加密' }}</template></small></div>
-        <div v-if="p.keyRequired">请核对旧版恢复密钥和清单</div>
-        <div v-else-if="p.invalid">文件异常，请检查备份目录</div>
-        <div v-else>{{ size(p.size) }} · {{ p.files }} 个配套文件<small>{{ state.verified?.point === p.id ? '校验通过 · ' + date(state.verified.at) : '未记录最近校验' }}</small></div>
-        <div class="actions">
-          <UiButton :disabled="busy || !!state.job || !state.workerOnline" @click="submit('verify', p)">校验</UiButton>
-          <UiButton :disabled="busy || p.invalid" @click="confirming = p">{{ state.offsite?.point === p.id ? '已核对异机副本' : '核对异机副本' }}</UiButton>
-        </div>
-      </div>
-      <UiPagination :page="page" :page-size="6" :total="state.history.length" @change="page=$event"/>
-    </section>
+    </div>
     <UiDialog v-if="draft" title="备份设置" :busy="busy" @close="close">
       <form class="platform-form" @submit.prevent="submit('settings')">
         <UiCheck v-model="draft.enabled" label="开启自动备份"/>
@@ -161,7 +163,20 @@ onBeforeUnmount(() => { stopped = true; ++sequence; clearTimeout(timer) })
 .dr-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 16px; }
 .dr-grid strong { display: block; margin: 6px 0; font-size: 16px; }
 .dr-panel small { display: block; color: var(--muted); margin-top: 4px; }
-.dr-guide, .dr-file { padding-top: 16px; border-top: 1px solid var(--line); }
-.dr-guide p { margin-top: 6px; line-height: 1.65; color: var(--muted); }
+.dr-file { padding-top: 16px; border-top: 1px solid var(--line); }
+.dr-guide p { line-height: 1.65; color: var(--muted); }
 .dr-guide code { color: var(--ink); }
+.dr-layout { display: grid; align-items: start; gap: 16px; margin-top: 16px; }
+.dr-layout > .dr-panel { min-width: 0; margin: 0; max-width: none; }
+.dr-file { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; }
+@media (min-width: 1200px) {
+  .dr-layout { grid-template-columns: minmax(0, 1fr) minmax(260px, 27%); }
+}
+@media (max-width: 950px), (min-width: 1200px) and (max-width: 1260px) {
+  .dr-file { grid-template-columns: minmax(0, 1fr) auto; }
+  .dr-file .actions { grid-column: 1 / -1; }
+}
+@media (max-width: 520px) {
+  .dr-file { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
 </style>

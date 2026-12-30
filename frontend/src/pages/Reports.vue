@@ -226,7 +226,7 @@ function removeTag(key: 'reportDept' | 'reportCourse' | 'reportTask' | 'date') {
       </button>
     </div>
 
-    <div class="stats">
+    <div class="stats report-stats">
       <div v-for="stat in stats" :key="stat.label" class="stat">
         <small>{{ stat.label }}</small>
         <strong>
@@ -237,22 +237,6 @@ function removeTag(key: 'reportDept' | 'reportCourse' | 'reportTask' | 'date') {
     </div>
 
     <div class="report-body">
-      <section class="panel pad report-dept-panel">
-        <h2>{{ dataset.optionalTask ? '部门任务完成率' : '部门必修任务完成率' }}</h2>
-        <div class="report-dept-bars">
-          <template v-if="pagedDepts.length">
-            <div v-for="row in pagedDepts" :key="row.dept" class="barrow">
-              <span>{{ row.dept }}</span>
-              <span class="track"><i :style="{ width: `${row.assigned ? (100 * row.completed) / row.assigned : 0}%` }" /></span>
-              <b>{{ row.rate }}</b>
-            </div>
-          </template>
-          <p v-else class="footnote">当前筛选范围内没有已指派的任务。</p>
-        </div>
-        <UiPagination :page="deptPage" :total="departmentBars.length" :page-size="8" @change="deptPage = $event" />
-        <p v-if="pagedDepts.length" class="footnote">按指派人次统计。同一人参加多项任务时按任务分别计数。</p>
-      </section>
-
       <section class="panel pad report-detail-panel">
         <div class="tabbar report-detail-tabs" role="group" aria-label="报表明细">
           <button
@@ -293,6 +277,22 @@ function removeTag(key: 'reportDept' | 'reportCourse' | 'reportTask' | 'date') {
           <UiPagination :page="reportPage" :total="tableData.rows.length" :page-size="10" @change="reportPage = $event" />
         </template>
         <EmptyState v-else message="当前筛选范围没有学习记录。" />
+      </section>
+
+      <section class="panel pad report-dept-panel">
+        <h2>{{ dataset.optionalTask ? '部门任务完成率' : '部门必修任务完成率' }}</h2>
+        <div class="report-dept-bars">
+          <template v-if="pagedDepts.length">
+            <div v-for="row in pagedDepts" :key="row.dept" class="barrow">
+              <span>{{ row.dept }}</span>
+              <span class="track"><i :style="{ width: `${row.assigned ? (100 * row.completed) / row.assigned : 0}%` }" /></span>
+              <b>{{ row.rate }}</b>
+            </div>
+          </template>
+          <p v-else class="footnote">当前筛选范围内没有已指派的任务。</p>
+        </div>
+        <UiPagination :page="deptPage" :total="departmentBars.length" :page-size="8" @change="deptPage = $event" />
+        <p v-if="pagedDepts.length" class="footnote">按指派人次统计。同一人参加多项任务时按任务分别计数。</p>
       </section>
     </div>
   </template>

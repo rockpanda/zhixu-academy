@@ -118,7 +118,7 @@ onBeforeUnmount(() => {
         <RouterLink v-if="brandLogo" class="brand brand-logo" :to="{ name: workspaceHome }" :aria-label="`${brand}首页`"><img class="sidebar-logo" :src="`/login-logo?v=${brandLogo}`" alt="" /></RouterLink>
         <RouterLink v-else class="brand oen-lockup" :to="{ name: workspaceHome }" :aria-label="`${brand}首页`"><span class="oen-wordmark"><strong>{{ brand }}</strong><small>ORANGE<br>ENGLISH</small></span></RouterLink>
         <button class="iconbtn mobile-close" type="button" aria-label="收起导航" @click="mobileOpen = false"><UiIcon name="x" /></button>
-        <nav class="side-scroll" aria-label="主导航">
+        <nav class="workspace-nav" aria-label="主导航">
           <div v-if="canSwitch" class="workspace-switch" aria-label="切换空间" role="group">
             <RouterLink v-for="space in [{ name: 'home', label: '学习空间', icon: 'book' }, { name: 'admin-home', label: '管理中心', icon: 'grid' }]"
               :key="space.name" :to="{ name: space.name }" :aria-current="workspaceHome === space.name ? 'true' : undefined"
@@ -126,20 +126,22 @@ onBeforeUnmount(() => {
               <UiIcon :name="space.icon" /><span>{{ space.label }}</span>
             </RouterLink>
           </div>
-          <template v-for="group in groups" :key="group.title">
-            <div v-if="group.title !== '管理中心' && (!canSwitch || group.title !== '学习空间')" class="navgroup" :class="{ admin: group.title !== '学习空间' }"><span>{{ group.title }}</span></div>
-            <RouterLink
-              v-for="item in group.items"
-              :key="item.route"
-              class="navlink"
-              :to="{ name: item.route }"
-              :aria-current="(route.meta.active || route.name) === item.route ? 'page' : undefined"
-              :title="item.title"
-            >
-              <span class="navicon"><UiIcon :name="item.icon" /></span>
-              <span class="nav-label">{{ item.title }}</span>
-            </RouterLink>
-          </template>
+          <div class="side-scroll" :key="workspaceHome">
+            <template v-for="group in groups" :key="group.title">
+              <div v-if="group.title !== '管理中心' && (!canSwitch || group.title !== '学习空间')" class="navgroup" :class="{ admin: group.title !== '学习空间' }"><span>{{ group.title }}</span></div>
+              <RouterLink
+                v-for="item in group.items"
+                :key="item.route"
+                class="navlink"
+                :to="{ name: item.route }"
+                :aria-current="(route.meta.active || route.name) === item.route ? 'page' : undefined"
+                :title="item.title"
+              >
+                <span class="navicon"><UiIcon :name="item.icon" /></span>
+                <span class="nav-label">{{ item.title }}</span>
+              </RouterLink>
+            </template>
+          </div>
         </nav>
         <div class="sidefoot"><RouterLink class="user-box" :to="{ name: 'profile' }" aria-label="个人设置"><span class="avatar"><img v-if="user.profile?.hasAvatar" :src="`/api/profile-avatar?v=${user.profile.revision}`" alt="" /><template v-else>{{ user.name.slice(-1) }}</template></span><span class="user-info"><b>{{ user.name }}</b><small>{{ user.dept }} · {{ shownRoles(user.roles).join('、') }}</small></span></RouterLink></div>
       </aside>
