@@ -156,7 +156,9 @@ node --test tests/frontend.test.cjs
 git status --short
 ```
 
-Python 接口和迁移回归需要 PostgreSQL 16 测试库。将 `DATABASE_URL` 指向独立测试数据库，安装 `requirements-container.txt` 中的 Python 依赖后，执行 `python3 -m unittest discover -s tests -q`。容器升级、重启和恢复演练见[试点说明](试点说明.md#试点验收)。
+Python 接口和迁移回归需要独立的 PostgreSQL 16 测试库。Mac / Linux 上已具备当前版本的 `academy` 镜像、`postgres:16-alpine`、Docker Compose 和 Python 3 时，在仓库根目录运行 `./scripts/test-postgres.sh`。脚本会核对数据库和备份导出容器的挂载，在隔离网络中使用临时内存库，不映射主机端口。测试容器只读挂载源码和测试素材，不挂载站点数据。大文件上传用例需要 Docker 有至少 3 GiB 的临时磁盘空间。测试结束自动清理本次创建的容器。
+
+也可自行准备独立测试库，将 `DATABASE_URL` 指向该库，安装 `requirements-container.txt` 中的 Python 依赖后执行 `python3 -m unittest discover -s tests -q`。容器升级、重启和恢复演练见[试点说明](试点说明.md#试点验收)。
 
 在一次性测试实例中，可运行 `python3 tests/smoke_http.py 8765 data/initial-passwords/admin.txt` 检查首次改密、登录及 Excel 导出。该脚本会修改测试管理员密码，切勿对生产实例执行。
 
