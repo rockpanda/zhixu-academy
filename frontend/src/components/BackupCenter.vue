@@ -18,6 +18,7 @@ const error = ref('')
 const feedback = ref('')
 const page = ref(1)
 const visible = computed(() => state.value?.history.slice((page.value - 1)*6, page.value*6) ?? [])
+const hasLegacy = computed(() => state.value?.history.some(p => p.encrypted))
 const intervals = [15,30,60,1440].map(value => ({ value, label: value === 1440 ? '每天' : value === 60 ? '每小时' : '每' + value + '分钟' }))
 const schedule = computed(() => intervals.find(i => i.value === state.value?.settings.interval)?.label)
 const date = (v?: number) => v ? new Date(v * 1000).toLocaleString('zh-CN', {hour12:false}) : '暂无记录'
@@ -87,7 +88,7 @@ onBeforeUnmount(() => { stopped = true; ++sequence; clearTimeout(timer) })
       </div>
       <div class="dr-grid">
         <div><span class="muted">最近本机备份</span><strong>{{ date(state.lastBackup) }}</strong>
-          <small>{{ state.history.length }} 个恢复点 · 保留 {{ state.settings.keep }} 份</small></div>
+          <small>共 {{ state.history.length }} 份 · 新格式保留 {{ state.settings.keep }} 份</small></div>
         <div><span class="muted">自动备份</span><strong>{{ state.settings.enabled ? schedule : '已关闭' }}</strong>
           <small>钉钉异常提醒{{ state.settings.alert ? '已开启' : '未开启' }}</small></div>
         <div><span class="muted">异机副本 · 人工核对</span><strong>{{ state.offsite ? date(Number(state.offsite.point.split('-')[0])) : '尚未确认' }}</strong>
@@ -95,17 +96,19 @@ onBeforeUnmount(() => { stopped = true; ++sequence; clearTimeout(timer) })
       </div>
       <div class="dr-guide">
         <strong>换机恢复准备</strong>
-        <p>将 <code>backup</code>、<code>data/media</code> 和 <code>data/rendered</code> 纳入异机备份。请单独保管 <code>data/.secrets/recovery.key</code>，丢失后无法解密。</p>
-        <p>在原站运行 <code>07-verify-backup.bat</code> 校验异机副本。在新机解压对应版本完整包，运行 <code>08-restore.bat</code>。网页不覆盖现有站点。</p>
+        <p>新备份未加密，包含业务数据和对接凭据。请限制本机和异机备份目录的访问权限。</p>
+        <p>一起备份 <code>backup</code>、<code>data/media</code> 和 <code>data/rendered</code>。在原站用 <code>07-verify-backup.bat</code> 校验副本，在新机解压同版本完整包，运行 <code>08-restore.bat</code>，无需恢复密钥。</p>
+        <p v-if="hasLegacy">旧版加密备份仍需原 <code>recovery.key</code> 和 v0.5.22 完整包，不参与自动清理。</p>
       </div>
     </section>
     <section class="panel pad platform-section dr-panel">
       <div class="dr-row"><h2>本机恢复点</h2><UiButton :disabled="busy" @click="refresh">刷新</UiButton></div>
-      <p class="muted">大小仅含加密数据及配置。校验会读取对应的本机课件，历史课件已被删除时请用异机副本校验。</p>
+      <p class="muted">大小不含课件。校验会读取本机课件，历史课件已被删除时请用异机副本校验。</p>
       <p v-if="!visible.length">暂无恢复点。首次备份完成后会在这里显示。</p>
       <div v-for="p in visible" :key="p.id" class="dr-row dr-file">
-        <div><strong>{{ asTime(p) }}</strong> <span class="muted">{{ p.version }}</span><small>{{ p.id }}</small></div>
-        <div v-if="p.invalid">文件异常，请检查备份目录</div>
+        <div><strong>{{ asTime(p) }}</strong> <span class="muted">{{ p.version }}</span><small>{{ p.id }}<template v-if="p.encrypted !== undefined"> · {{ p.encrypted ? '旧版加密' : '未加密' }}</template></small></div>
+        <div v-if="p.keyRequired">请核对旧版恢复密钥和清单</div>
+        <div v-else-if="p.invalid">文件异常，请检查备份目录</div>
         <div v-else>{{ size(p.size) }} · {{ p.files }} 个配套文件<small>{{ state.verified?.point === p.id ? '校验通过 · ' + date(state.verified.at) : '未记录最近校验' }}</small></div>
         <div class="actions">
           <UiButton :disabled="busy || !!state.job || !state.workerOnline" @click="submit('verify', p)">校验</UiButton>
@@ -118,7 +121,7 @@ onBeforeUnmount(() => { stopped = true; ++sequence; clearTimeout(timer) })
       <form class="platform-form" @submit.prevent="submit('settings')">
         <UiCheck v-model="draft.enabled" label="开启自动备份"/>
         <UiField label="备份间隔"><UiSelect v-model="draft.interval" aria-label="备份间隔" :disabled="!draft.enabled" :options="intervals"/></UiField>
-        <UiField label="本地保留份数" hint="2 至 365 份。下次成功备份后会清理超出数量的旧恢复点，请先确认异机副本。">
+        <UiField label="本地保留份数" hint="2 至 365 份。下次备份成功后只清理超出数量的新格式恢复点，请先确认异机副本。">
           <input v-model.number="draft.keep" required type="number" min="2" max="365"/>
         </UiField>
         <UiCheck v-model="draft.alert" label="备份或校验失败时，通过钉钉通知我"/>
@@ -129,7 +132,7 @@ onBeforeUnmount(() => { stopped = true; ++sequence; clearTimeout(timer) })
     </UiDialog>
     <UiDialog v-if="confirming" title="核对异机副本" :busy="busy" @close="close">
       <form class="platform-form" @submit.prevent="submit('confirm', confirming)">
-        <p>请先在备份软件确认恢复点 {{ confirming.id }} 的清单、数据库、配置、密钥包及对应课件已复制到独立设备。</p>
+        <p>请先在备份软件确认恢复点 {{ confirming.id }} 的清单、数据库、配置、对接凭据及课件已复制到独立设备。</p>
         <UiBanner tone="warn">此操作仅记录人工核对结果，不执行复制或自动检测 NAS。</UiBanner>
         <UiBanner v-if="error" tone="danger">{{ error }}</UiBanner>
         <UiDialogFooter label="已核对，记录结果" :busy="busy" @cancel="close"/>

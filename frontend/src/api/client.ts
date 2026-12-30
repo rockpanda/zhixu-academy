@@ -65,6 +65,8 @@ export interface BackupSettings {
 }
 export interface BackupPoint {
   id: string
+  encrypted?: boolean
+  keyRequired?: boolean
   completed?: number
   size?: number
   version?: string
@@ -74,7 +76,6 @@ export interface BackupPoint {
 export interface BackupStatus {
   settings: BackupSettings
   workerOnline: boolean
-  keyReady: boolean
   hold: boolean
   overdue: boolean
   lastBackup?: number

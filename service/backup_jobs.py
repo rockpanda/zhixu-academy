@@ -11,10 +11,9 @@ import shutil
 from threading import Event, Thread
 import time
 
-from cryptography.fernet import Fernet
 from model import audit, database, is_super, require
-from recovery import (RecoveryError, POINT, archive_files, capture_config, check, encode,
-                      inventory, manifest, publish, regular, verify, write)
+from recovery import (FORMAT, POINT, LegacyKeyError, RecoveryError, archive_files, capture_config,
+                      check, encode, inventory, manifest, publish, verify, write)
 
 LOG = logging.getLogger(__name__)
 DEFAULT = dict(enabled=True, interval=15, keep=96, alert=False)
@@ -46,7 +45,6 @@ def status(root):
     last = result.get('lastBackup') or result.get('enabledAt', now)
     return dict(result, workerOnline=now-result.get('heartbeat', 0) < 90,
                 overdue=result['settings']['enabled'] and now-last > period*2,
-                keyReady=(root/'.secrets/recovery.key').is_file(),
                 hold=(root/'.recovery-hold').exists())
 
 
@@ -91,27 +89,6 @@ def command(root, db, user, data):
     return {'ok': True}
 
 
-def get_key(root, base, *, publishing=False):
-    location = regular(root, '.secrets/recovery.key')
-    existing = sorted((path.stem for path in (base/'manifest').glob('*.json')
-                       if POINT.fullmatch(path.stem)), reverse=True)
-    if not location.exists():
-        check(not existing, '恢复密钥丢失，请从独立保管处找回。')
-        write(location, Fernet.generate_key()+b'\n')
-    key = location.read_bytes().strip()
-    Fernet(key)
-    if existing and publishing:
-        for point in existing:
-            try:
-                manifest(base, point, key)
-                break
-            except RecoveryError:
-                continue
-        else:
-            raise RecoveryError('无法解密已有恢复点，请核对密钥及清单。')
-    return key
-
-
 def wait_dump(spool, snapshot):
     check(re.fullmatch('[0-9A-F]{8}-[0-9A-F]{8}-[0-9]+', snapshot), '快照编号异常。')
     job = spool/snapshot
@@ -134,7 +111,7 @@ def cleanup(spool):
             shutil.rmtree(item)
 
 
-def create(root, base, spool, version, key):
+def create(root, base, spool, version):
     import psycopg
     import db
     from bootstrap import LOCK_KEY
@@ -168,34 +145,42 @@ def create(root, base, spool, version, key):
         files = inventory(root, assets, cache)
         check(capture_config(root) == config, '备份期间配置发生变化，请重试。')
         write(cache_file, encode({str(root/k):cache[str(root/k)] for k in files}))
-        publish(base, point, version, key, dump, files, config)
+        publish(base, point, version, dump, files, config)
     finally:
         cleanup(spool)
     return point
 
 
-def history(base, key, keep=None):
+def history(base, *, key_path=None, keep=None):
     rows = []
     for path in sorted((base/'manifest').glob('*.json'), reverse=True):
         point = path.stem
         if not POINT.fullmatch(point):
             continue
         try:
-            meta = manifest(base, point, key)
-        except RecoveryError:
+            meta, _ = manifest(base, point, key_path=key_path)
+            legacy = meta['format'] == 1
+            parts = archive_files(base, point, legacy=legacy)
+            complete = all(parts[k].is_file() and parts[k].stat().st_size == v[0]
+                           for k, v in meta['parts'].items())
+        except LegacyKeyError:
+            rows.append(dict(id=point, encrypted=True, keyRequired=True, invalid=True))
+            continue
+        except (RecoveryError, OSError):
             rows.append(dict(id=point, invalid=True))
             continue
-        parts = archive_files(base, point)
-        complete = all(parts[k].is_file() and parts[k].stat().st_size == v[0] for k,v in meta['parts'].items())
-        rows.append(dict(id=point, version=meta['version'], completed=meta['completed'],
+        rows.append(dict(id=point, version=meta['version'], completed=meta['completed'], encrypted=legacy,
                          size=sum(v[0] for v in meta['parts'].values()), files=len(meta['files']), invalid=not complete))
-    if keep and not any(r['invalid'] for r in rows):
-        for row in rows[keep:]:
-            paths = archive_files(base, row['id'])
+    # Old encrypted points are read-only. Their keys may be offline and they have their own lifecycle.
+    current = [row for row in rows if not row.get('encrypted')]
+    if keep and not any(row['invalid'] for row in current):
+        retired = {row['id'] for row in current[keep:]}
+        for point in retired:
+            paths = archive_files(base, point)
             paths.pop('manifest').unlink()
             for path in paths.values():
                 path.unlink()
-        rows = rows[:keep]
+        rows = [row for row in rows if row['id'] not in retired]
     return rows
 
 
@@ -217,6 +202,9 @@ def tick(root, base, spool, version, startup=False):
         state['heartbeat'] = now
         settings = state['settings']
         job = state.get('job')
+        if startup and state.get('format') != FORMAT:
+            state['format'] = FORMAT
+            state.pop('attempt', None)
         if not job and settings['enabled'] and now-state.get('attempt', 0) >= settings['interval']*60:
             job = dict(action='backup', queued=now, point=None)
         if not job and not startup:
@@ -228,13 +216,13 @@ def tick(root, base, spool, version, startup=False):
                 state['attempt'] = now
     action = job['action'] if job else 'scan'
     try:
-        key = get_key(root, base, publishing=action == 'backup')
+        legacy_key = root/'.secrets/recovery.key'
         if action == 'backup':
-            point = create(root, base, spool, version, key)
+            point = create(root, base, spool, version)
         elif action == 'verify':
             point = job['point']
-            verify(base, root, point, key)
-        rows = history(base, key, settings['keep'] if action == 'backup' else None)
+            verify(base, root, point, key_path=legacy_key)
+        rows = history(base, key_path=legacy_key, keep=settings['keep'] if action == 'backup' else None)
         with control(root) as state:
             state['history'] = rows
             if action != 'scan':
@@ -303,7 +291,7 @@ def request_backup(root):
             check(not result.get('error'), result.get('error', {}).get('message', '备份失败。'))
             check(result.get('lastBackup', 0) >= now, '请到全站设置核对任务结果。')
             print('本机恢复点已生成：', result['history'][0]['id'])
-            print('请单独保管 data/.secrets/recovery.key，并确认异机已复制 backup、data/media 和 data/rendered。')
+            print('新备份未加密，包含对接凭据。请限制访问，确认异机已复制 backup、data/media 和 data/rendered。')
             return
     raise RecoveryError('等待超时，请在全站设置核对任务状态。')
 

@@ -1,14 +1,23 @@
 # Called from deploy.ps1 with the verified runtime directory selected.
 function Test-RecoverySource {
     $inputPath = (Read-Host '拖入从备份软件还原的文件夹（含 backup 和 data）').Trim().Trim('"')
-    $filePath = (Read-Host '拖入单独保管的 recovery.key 文件').Trim().Trim('"')
     $point = (Read-Host '输入恢复点编号（manifest 下 JSON 文件名，不含扩展名）').Trim()
-    if (!$inputPath -or !$filePath -or $point -cnotmatch '^[0-9]{10}-[0-9a-f]{12}$') { throw '恢复点编号或路径无效。' }
+    if (!$inputPath -or $point -cnotmatch '^[0-9]{10}-[0-9a-f]{12}$') { throw '恢复点编号或路径无效。' }
     $source = (Get-Item -LiteralPath $inputPath).FullName
-    $key = (Get-Item -LiteralPath $filePath).FullName
-    if (($source + $key + $root).Contains(',') -or !(Test-Path -LiteralPath $key -PathType Leaf)) { throw '密钥或目录路径无效。' }
+    if (($source + $root).Contains(',')) { throw '目录路径不能包含逗号。' }
     if (!(Test-Path -LiteralPath (Join-Path $source "backup\manifest\$point.json") -PathType Leaf)) { throw '没有找到指定清单。' }
-    $mounts = @('--mount',"type=bind,source=$source,target=/source,readonly",'--mount',"type=bind,source=$key,target=/key,readonly")
+    $mounts = @('--mount',"type=bind,source=$source,target=/source,readonly")
+    if (Test-Path -LiteralPath (Join-Path $source "backup\database\$point.dump.enc") -PathType Leaf) {
+        if ($Action -eq 'restore') { throw '旧版加密备份请用 v0.5.22 完整包及原 recovery.key 恢复。' }
+        $filePath = (Read-Host '这是旧版加密备份。请拖入原 recovery.key 文件').Trim().Trim('"')
+        if (!$filePath -or !(Test-Path -LiteralPath $filePath -PathType Leaf)) { throw '未找到旧版恢复密钥。' }
+        $key = (Get-Item -LiteralPath $filePath).FullName
+        if ($key.Contains(',')) { throw '密钥路径不能包含逗号。' }
+        $mounts += @('--mount',"type=bind,source=$key,target=/key,readonly")
+    }
+    if ($Action -eq 'restore' -and !(Test-Path -LiteralPath (Join-Path $source "backup\database\$point.dump") -PathType Leaf)) {
+        throw '缺少指定恢复点的数据库文件。'
+    }
     $run = @('run','--rm','--network','none','--read-only','--user','0:0','--cap-drop','ALL','--pull','never')
     if ($Action -eq 'verify') {
         Assert-ImageRevision $root
@@ -19,7 +28,7 @@ function Test-RecoverySource {
         throw '仅支持在新主机的全新解压目录恢复。禁止覆盖原站、已有数据或 .env。'
     }
     $null = Read-Config
-    Write-Host "将恢复 $point 至 $root。启动后仅本机访问，通知和 Windows 同步暂时冻结。"
+    Write-Host "将恢复 $point 至 $root。请确认备份来源可信，已限制目录访问。启动后仅本机访问，通知和 Windows 同步暂时冻结。"
     if ((Read-Host '确认旧站已隔离，输入 RESTORE 继续') -cne 'RESTORE') { return }
     Import-Images
     $name = 'academy-restore-' + [guid]::NewGuid().ToString('N')

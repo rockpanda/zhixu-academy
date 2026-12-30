@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import shutil
 import sys
 import tempfile
 import time
@@ -23,7 +22,9 @@ CONFIG = ('windows-login.json', 'dingtalk-notices.json')
 ENV = ('ACADEMY_HOST', 'ACADEMY_PORT', 'ACADEMY_PUBLIC_ORIGIN', 'ACADEMY_WECHAT_NOTICES',
        'ACADEMY_COURSE_UPLOAD_MAX_GIB', 'DINGTALK_APP_KEY', 'DINGTALK_APP_SECRET',
        'DINGTALK_CORP_ID', 'DINGTALK_AGENT_ID', 'DINGTALK_REDIRECT_URI')
-PARTS = {'database': '.dump.enc', 'config': '.enc', 'secrets': '.enc', 'manifest': '.json'}
+FORMAT = 2
+PARTS = {'database': '.dump', 'config': '.json', 'secrets': '.json', 'manifest': '.json'}
+LEGACY_PARTS = {'database': '.dump.enc', 'config': '.enc', 'secrets': '.enc', 'manifest': '.json'}
 BLOCK = 1024 * 1024
 
 
@@ -69,9 +70,10 @@ def encode(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(',', ':')).encode()
 
 
-def archive_files(base, point):
+def archive_files(base, point, *, legacy=False):
     check(isinstance(point, str) and POINT.fullmatch(point), '恢复点编号无效。')
-    return {kind: regular(base, kind + '/' + point + suffix) for kind, suffix in PARTS.items()}
+    suffixes = LEGACY_PARTS if legacy else PARTS
+    return {kind: regular(base, kind + '/' + point + suffix) for kind, suffix in suffixes.items()}
 
 
 def fingerprint(path, output=None, cache=None):
@@ -141,84 +143,116 @@ def capture_config(root):
     return payload
 
 
-def crypt_dump(source, output, key, point, tag=None):
-    # One random key per archive, sealed in the authenticated manifest.
-    with source.open('rb') as src:
-        nonce = src.read(12) if tag else os.urandom(12)
-        cipher = Cipher(algorithms.AES(key), modes.GCM(nonce, tag))
-        ctx = cipher.decryptor() if tag else cipher.encryptor()
-        ctx.authenticate_additional_data(point.encode())
-        if not tag:
-            output.write(nonce)
-        for buf in iter(lambda: src.read(BLOCK), b''):
-            output.write(ctx.update(buf))
-        output.write(ctx.finalize())
-        if not tag:
-            return ctx.tag
-
-
-def publish(base, point, version, key, dump, files, config):
+def publish(base, point, version, dump, files, config):
+    """Publish a new PostgreSQL custom archive and its sidecars, then the commit marker."""
     parts = archive_files(base, point)
     check(not any(p.exists() for p in parts.values()), '恢复点已存在。')
-    for path in parts.values():
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    seal = Fernet(key)
-    db_key = os.urandom(32)
-    meta = dict(format=1, point=point, version=version, files=files, key=db_key.hex())
+    meta = dict(version=version, format=FORMAT, point=point, files=files, parts={})
     try:
         with atomic_output(parts['database']) as out:
-            meta['tag'] = crypt_dump(dump, out, db_key, point).hex()
+            meta['parts']['database'] = fingerprint(dump, out)
         for name, allowed in [('config', CONFIG), ('secrets', KEYS)]:
             data = {k: config[k] for k in allowed if k in config}
             if name == 'secrets':
                 data['environment'] = {k: os.environ[k] for k in ENV if k in os.environ}
-            write(parts[name], seal.encrypt(encode(data)))
-        meta['parts'] = {k: fingerprint(path) for k, path in parts.items() if k != 'manifest'}
+            write(parts[name], encode(data))
+            meta['parts'][name] = fingerprint(parts[name])
         meta['completed'] = int(time.time())
-        # A replacement host can identify the required offline package before decryption.
-        write(parts['manifest'], encode({'version': version, 'sealed': seal.encrypt(encode(meta)).decode()}))
+        # An unkeyed checksum detects copying errors. Only restore from trusted storage.
+        meta['sha256'] = hashlib.sha256(encode(meta)).hexdigest()
+        write(parts['manifest'], encode(meta))
     except BaseException:
         for path in parts.values():
             path.unlink(missing_ok=True)
         raise
 
 
-def manifest(base, point, key):
-    parts = archive_files(base, point)
+class LegacyKeyError(RecoveryError):
+    """Only v0.5.22 archives need an external recovery key."""
+
+
+def _legacy_manifest(header, key_path):
     try:
-        header = json.loads(parts['manifest'].read_bytes())
-        blob = header['sealed']
-        meta = json.loads(Fernet(key).decrypt(blob.encode()))
+        if not key_path or key_path.is_symlink() or not key_path.is_file():
+            raise LegacyKeyError('此旧版加密备份需要原 recovery.key 文件。')
+        key = key_path.read_bytes().strip()
+        meta = json.loads(Fernet(key).decrypt(header['sealed'].encode()))
     except (OSError, InvalidToken, ValueError, AttributeError, KeyError, TypeError) as exc:
-        raise RecoveryError('无法校验清单，请检查恢复密钥和备份文件。') from exc
-    check(meta.get('format') == 1 and meta.get('point') == point and header.get('version', meta['version']) == meta['version'] and
-          set(meta['parts']) == {'database', 'config', 'secrets'}, '备份格式或编号不匹配。')
-    return meta
+        raise LegacyKeyError('旧版加密备份无法解密，请核对原恢复密钥和清单。') from exc
+    check(meta.get('format') == 1 and header.get('version', meta['version']) == meta['version'],
+          '旧版清单格式或版本不匹配。')
+    return meta, key
 
 
-def verify(base, root, point, key, stage=None, version=None):
-    meta = manifest(base, point, key)
+def _valid_digest(value):
+    return (isinstance(value, list) and len(value) == 2 and type(value[0]) is int
+            and value[0] >= 0 and isinstance(value[1], str) and re.fullmatch('[0-9a-f]{64}', value[1]))
+
+
+def manifest(base, point, *, key_path=None):
+    path = archive_files(base, point)['manifest']
+    try:
+        header = json.loads(path.read_bytes())
+        check(isinstance(header, dict), '备份清单格式无效。')
+        if 'sealed' in header:
+            meta, key = _legacy_manifest(header, key_path)
+        else:
+            meta, key = header, None
+            checksum = meta.pop('sha256', None)
+            check(meta.get('format') == FORMAT and checksum == hashlib.sha256(encode(meta)).hexdigest(),
+                  '备份清单不完整或校验失败。')
+        check(meta['point'] == point and re.fullmatch(r'v[0-9]+[.][0-9]+[.][0-9]+', meta['version'])
+              and type(meta['completed']) is int and set(meta['parts']) == {'database', 'config', 'secrets'}
+              and all(_valid_digest(v) for v in meta['parts'].values())
+              and all(_valid_digest(v) for v in meta['files'].values()), '备份格式或编号不匹配。')
+        return meta, key
+    except (OSError, ValueError, AttributeError, KeyError, TypeError, RecursionError) as exc:
+        raise RecoveryError('无法校验清单，请检查备份文件。') from exc
+
+
+def _decrypt_legacy_dump(path, output, meta):
+    with path.open('rb') as src:
+        cipher = Cipher(algorithms.AES(bytes.fromhex(meta['key'])),
+                        modes.GCM(src.read(12), bytes.fromhex(meta['tag'])))
+        ctx = cipher.decryptor()
+        ctx.authenticate_additional_data(meta['point'].encode())
+        for buf in iter(lambda: src.read(BLOCK), b''):
+            output.write(ctx.update(buf))
+        output.write(ctx.finalize())
+
+
+def verify(base, root, point, *, key_path=None, stage=None, version=None):
+    meta, key = manifest(base, point, key_path=key_path)
     check(not version or version == meta['version'], f"请使用与恢复点相同版本的完整包（{meta['version']}）。")
-    paths = archive_files(base, point)
-    for kind, expected in meta['parts'].items():
-        path = paths[kind]
-        check(path.is_file() and fingerprint(path) == expected, '备份文件缺失或校验失败。')
-    seal = Fernet(key)
+    paths = archive_files(base, point, legacy=key is not None)
+    seal = Fernet(key) if key is not None else None
     for name, allowed in [('config', CONFIG), ('secrets', KEYS)]:
-        content = json.loads(seal.decrypt(paths[name].read_bytes()))
+        path = paths[name]
+        check(path.is_file(), '备份配置或凭据缺失。')
+        raw = path.read_bytes()
+        check([len(raw), hashlib.sha256(raw).hexdigest()] == meta['parts'][name], '配置或凭据校验失败。')
+        content = json.loads(seal.decrypt(raw) if seal else raw)
+        check(isinstance(content, dict), '配置清单异常。')
         if name == 'secrets':
-            env = content.pop('environment')
-            check(set(env) <= set(ENV), '部署配置异常。')
+            env = content.pop('environment', None)
+            check(isinstance(env, dict) and set(env) <= set(ENV)
+                  and all(isinstance(v, str) for v in env.values()), '部署配置异常。')
             if stage:
-                # Review on the new machine before re-enabling external connections.
                 write(stage/'environment.json', encode(env))
         check(set(content) <= set(allowed), '配置清单异常。')
         for relative, value in content.items():
             raw = base64.b64decode(value, validate=True)
             if stage:
                 write(stage/'data'/relative, raw)
+    dump = paths['database']
+    check(dump.is_file(), '数据库备份缺失。')
     with (stage/'database.dump').open('xb') if stage else open(os.devnull, 'wb') as out:
-        crypt_dump(paths['database'], out, bytes.fromhex(meta['key']), point, bytes.fromhex(meta['tag']))
+        check(fingerprint(dump, None if seal else out) == meta['parts']['database'], '数据库备份校验失败。')
+        if seal:
+            _decrypt_legacy_dump(dump, out, meta)
+        else:
+            with dump.open('rb') as stream:
+                check(stream.read(5) == b'PGDMP', '数据库备份格式异常。')
     for name, expected in meta['files'].items():
         check((MEDIA.fullmatch(name) or RENDER.fullmatch(name)) and '..' not in name, '课件清单路径异常。')
         path = regular(root, name)
@@ -234,14 +268,12 @@ def verify(base, root, point, key, stage=None, version=None):
     return meta
 
 
-def prepare(source, key_path, point, stage, version):
-    key = key_path.read_bytes().strip()
+def prepare(source, point, stage, version, *, key_path=None):
     check(not any(stage.iterdir()), '恢复目标必须为空。')
     for name in ('media', 'rendered', '.secrets'):
         (stage/'data'/name).mkdir(mode=0o700, parents=True)
-    verify(source/'backup', source/'data', point, key, stage, version)
+    verify(source/'backup', source/'data', point, key_path=key_path, stage=stage, version=version)
     write(stage/'data/.secrets/postgres', (secrets.token_hex(32)+'\n').encode())
-    write(stage/'data/.secrets/recovery.key', key + b'\n')
     write(stage/'data/.recovery-hold', point.encode())
     write(stage/'data/.academy-volume', b'')
 
@@ -249,13 +281,13 @@ def prepare(source, key_path, point, stage, version):
 if __name__ == '__main__':
     try:
         if sys.argv[1] == 'prepare':
-            prepare(Path('/source'), Path('/key'), sys.argv[2], Path('/stage'), sys.argv[3])
+            prepare(Path('/source'), sys.argv[2], Path('/stage'), sys.argv[3], key_path=Path('/key'))
         elif sys.argv[1] == 'verify':
-            verify(Path('/source/backup'), Path('/source/data'), sys.argv[2], Path('/key').read_bytes().strip())
+            verify(Path('/source/backup'), Path('/source/data'), sys.argv[2], key_path=Path('/key'))
         else:
             raise RecoveryError('未知操作。')
         print('恢复点和课件校验通过。')
     except RecoveryError as error:
         sys.exit(str(error))
     except Exception:
-        sys.exit('恢复失败，请核对文件、权限、空间与恢复密钥。')
+        sys.exit('恢复失败，请核对备份文件、权限和磁盘空间。')
